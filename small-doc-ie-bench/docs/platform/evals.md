@@ -90,7 +90,7 @@ The in-process target uses whatever the build has:
   suite is skipped.
 
 The report's `target.pii_analyzer` field records which PII analyzer ran. Numbers
-for both builds:
+for both builds (guardrail rows: `guardrails.py` at 5eca1d8):
 
 | Metric | `agents.pii` only | With PII detection service + guardrail heuristics |
 |---|---|---|
