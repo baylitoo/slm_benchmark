@@ -2467,6 +2467,10 @@ serving_functions = [
     pin_deployment_job,
 ]
 
+from docie_bench.platform.documents.batch_functions import batch_functions  # noqa: E402
+
+worker_functions.extend(batch_functions)
+
 # Single-process default (local dev without the compose split): everything.
 functions = [*worker_functions, *serving_functions]
 

@@ -1,0 +1,227 @@
+"""Document batch jobs: /v1/documents/batches API, per-file runner, exports."""
+
+from __future__ import annotations
+
+import asyncio
+import io
+import json
+import zipfile
+from pathlib import Path
+from typing import Any
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+
+from docie_bench import api
+from docie_bench.platform.documents import batch_runner, batch_store
+from docie_bench.storage.db import dispose_engine, init_engine
+from docie_bench.studio import store as studio_store
+
+CLASSIFY = "/v1/documents/classify"
+
+
+@pytest.fixture(autouse=True)
+def database(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    init_engine(f"sqlite:///{tmp_path / 'batch.db'}")
+    blobs = studio_store.ArtifactBlobStore(tmp_path / "artifacts")
+    monkeypatch.setattr(studio_store, "default_blob_store", lambda: blobs)
+    monkeypatch.setenv("DOCIE_DOCUMENT_BATCH_EXECUTION", "inline")
+    yield blobs
+    dispose_engine()
+
+
+class FakePlatform:
+    """Stands in for the platform's operation routes."""
+
+    def __init__(self, routes: set[str]) -> None:
+        self.routes = routes
+        self.calls: list[tuple[str, dict[str, Any], str | None]] = []
+        self.fail: set[str] = set()
+        self.throttle_once: set[str] = set()
+
+    def handler(self, request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content or b"{}")
+        text = body.get("text", "")
+        self.calls.append((request.url.path, body, request.headers.get("x-api-key")))
+        if text in self.throttle_once:
+            self.throttle_once.discard(text)
+            return httpx.Response(429, json={"detail": "slow down"}, headers={"Retry-After": "0"})
+        if text in self.fail:
+            return httpx.Response(422, json={"detail": "no text found in the document"})
+        return httpx.Response(200, json={"top": "invoice", "labels": [{"label": "invoice"}]})
+
+    def runtime(self) -> batch_runner.Runtime:
+        async def no_sleep(_: float) -> None:
+            return None
+
+        return batch_runner.Runtime(
+            client_factory=lambda key: httpx.AsyncClient(
+                transport=httpx.MockTransport(self.handler),
+                base_url="http://platform.test",
+                headers={"x-api-key": key} if key else {},
+            ),
+            routes=lambda: self.routes,
+            sleep=no_sleep,
+        )
+
+
+@pytest.fixture
+def platform(monkeypatch: pytest.MonkeyPatch) -> FakePlatform:
+    from docie_bench import security
+    from docie_bench.security import TenantQuotaManager
+
+    monkeypatch.setattr(
+        security,
+        "get_quota_manager",
+        lambda: TenantQuotaManager(
+            api_keys={"key-a": "tenant-a"},
+            auth_required=True,
+            requests_per_window=100,
+            window_seconds=60,
+            max_concurrent=10,
+            issued_key_lookup=lambda k: ("tenant-b", "key-id-b") if k == "client-b" else None,
+        ),
+    )
+    fake = FakePlatform({CLASSIFY})
+    monkeypatch.setattr(batch_runner, "available_routes", lambda: fake.routes)
+    monkeypatch.setattr(
+        batch_runner, "resolve_credential", lambda c: {"tenant-a": "key-a"}.get(c.get("tenant_id"))
+    )
+    original = batch_runner.process_item
+
+    async def process(job_id: str, position: int, runtime: Any = None) -> dict[str, Any]:
+        return await original(job_id, position, fake.runtime())
+
+    monkeypatch.setattr(batch_runner, "process_item", process)
+    return fake
+
+
+def _start(client: TestClient, files: dict[str, str], **form: str) -> dict[str, Any]:
+    response = client.post(
+        "/v1/documents/batches",
+        headers={"x-api-key": "key-a"},
+        data={"operation": "classify", **form},
+        files=[("files", (name, text.encode(), "text/plain")) for name, text in files.items()],
+    )
+    assert response.status_code == 202, response.text
+    return response.json()
+
+
+def test_batch_runs_every_file_and_exports_results(platform: FakePlatform) -> None:
+    platform.fail.add("not a document")
+    client = TestClient(api.app)
+    started = _start(
+        client,
+        {"a.txt": "Invoice INV-7", "b.txt": "not a document"},
+        params=json.dumps({"backend": "rules"}),
+        name="March intake",
+    )
+    assert started["mode"] == "inline"
+    job_id = started["job"]["id"]
+
+    job = client.get(f"/v1/documents/batches/{job_id}", headers={"x-api-key": "key-a"}).json()
+    assert job["status"] == "completed"
+    assert job["counts"] == {
+        "total": 2, "pending": 0, "running": 0, "done": 1, "failed": 1, "cancelled": 0
+    }
+    failed = next(i for i in job["items"] if i["status"] == "failed")
+    assert "no text found" in failed["error"]
+    # Called as the job's owner, with the documents' text and the job's params.
+    assert {c[2] for c in platform.calls} == {"key-a"}
+    assert platform.calls[0][1]["backend"] == "rules"
+
+    other = client.get(f"/v1/documents/batches/{job_id}", headers={"x-api-key": "client-b"})
+    assert other.status_code == 404
+
+    headers = {"x-api-key": "key-a"}
+    jsonl = client.get(f"/v1/documents/batches/{job_id}/results?format=jsonl", headers=headers)
+    rows = [json.loads(line) for line in jsonl.text.splitlines()]
+    assert rows[0]["result"]["top"] == "invoice"
+    assert rows[1]["result"] is None
+    csv_url = f"/v1/documents/batches/{job_id}/results?format=csv"
+    csv_text = client.get(csv_url, headers=headers).text
+    assert csv_text.splitlines()[0].startswith("position,filename,status")
+    assert "result.top" in csv_text.splitlines()[0]
+    archive = client.get(f"/v1/documents/batches/{job_id}/results?format=zip", headers=headers)
+    names = zipfile.ZipFile(io.BytesIO(archive.content)).namelist()
+    assert "results.jsonl" in names
+    assert "results/0000-a.txt.json" in names
+
+    platform.fail.clear()
+    retried = client.post(f"/v1/documents/batches/{job_id}/retry-failed", headers=headers)
+    assert retried.status_code == 200, retried.text
+    job = client.get(f"/v1/documents/batches/{job_id}", headers=headers).json()
+    assert job["status"] == "completed"
+    assert job["counts"]["done"] == 2
+    assert next(i for i in job["items"] if i["filename"] == "b.txt")["attempts"] == 2
+
+
+def test_missing_route_and_bad_params_are_clean_errors(
+    platform: FakePlatform, database: studio_store.ArtifactBlobStore
+) -> None:
+    client = TestClient(api.app)
+    headers = {"x-api-key": "key-a"}
+    response = client.post(
+        "/v1/documents/batches",
+        headers=headers,
+        data={"operation": "summarize", "params": "{}"},
+        files=[("files", ("a.txt", b"hello", "text/plain"))],
+    )
+    assert response.status_code == 422
+    assert "model" in response.json()["detail"]
+
+    response = client.post(
+        "/v1/documents/batches",
+        headers=headers,
+        data={"operation": "pii", "params": "{}"},
+        files=[("files", ("a.txt", b"hello", "text/plain"))],
+    )
+    assert response.status_code == 501
+    ops = {o["id"]: o["available"] for o in client.get(
+        "/v1/documents/batches/operations", headers=headers
+    ).json()}
+    assert ops["classify"] is True
+    assert ops["pii"] is False
+
+    # A route that disappears between submit and run fails its file, not the job.
+    relkey = database.put(name="note.txt", content=b"hi").relkey
+    job = batch_store.create_job(
+        tenant_id="tenant-a", name="x", operation="pii", params={}, source="upload",
+        credential={"kind": "anonymous"}, mode="inline",
+        files=[{"filename": "note.txt", "input_relkey": relkey}],
+    )
+    asyncio.run(batch_runner.run_job(job["id"]))
+    items, _ = batch_store.list_items(job["id"])
+    assert items[0]["status"] == "failed"
+    assert "operation not available" in items[0]["error"]
+
+
+def test_rate_limited_file_is_retried_and_cancel_stops_pending(
+    platform: FakePlatform, database: studio_store.ArtifactBlobStore
+) -> None:
+    platform.throttle_once.add("Invoice INV-9")
+    relkey = database.put(name="a.txt", content=b"Invoice INV-9").relkey
+    job = batch_store.create_job(
+        tenant_id="tenant-a", name="x", operation="classify", params={}, source="upload",
+        credential={"kind": "operator", "tenant_id": "tenant-a"}, mode="inline",
+        files=[{"filename": "a.txt", "input_relkey": relkey}],
+    )
+    asyncio.run(batch_runner.run_job(job["id"]))
+    item = batch_store.list_items(job["id"])[0][0]
+    assert item["status"] == "done"
+    assert item["attempts"] == 2
+
+    queued = batch_store.create_job(
+        tenant_id="tenant-a", name="y", operation="classify", params={}, source="upload",
+        credential={"kind": "anonymous"}, mode="inline",
+        files=[{"filename": "a.txt", "input_relkey": relkey}] * 3,
+    )
+    cancelled = batch_store.cancel_job(queued["id"], tenant_id="tenant-a")
+    assert cancelled is not None
+    assert cancelled["counts"]["cancelled"] == 3
+    calls = len(platform.calls)
+    final = asyncio.run(batch_runner.run_job(queued["id"]))
+    assert final is not None
+    assert final["status"] == "cancelled"
+    assert len(platform.calls) == calls
