@@ -3,22 +3,29 @@
 from __future__ import annotations
 
 import asyncio
+import sys
+import types
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
 from docie_bench.api import app
 from docie_bench.platform.workflows import step_runners
 from docie_bench.platform.workflows.contracts import WorkflowSpec
-from docie_bench.platform.workflows.executor import execute, render
+from docie_bench.platform.workflows.executor import DefaultDefinitionSource, execute, render
 from docie_bench.storage.db import dispose_engine, init_engine
 
 SPEC = {
     "name": "invoice-intake",
     "steps": [
-        {"id": "extract", "kind": "extract", "params": {"text": "{{input.text}}"}},
+        {
+            "id": "extract",
+            "kind": "extract",
+            "params": {"schema": "invoice", "model": "nuextract3", "input": "{{input.text}}"},
+        },
         {
             "id": "summary",
             "kind": "chat",
@@ -77,14 +84,33 @@ def test_missing_template_path_fails_the_step_cleanly() -> None:
     assert "input.nope" in (run.steps[0].error or "")
 
 
-def test_stub_platform_endpoint_is_a_clean_step_error() -> None:
-    runners = step_runners.build_runners()
+def test_missing_platform_endpoint_is_a_clean_step_error() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(404, json={"detail": "Not Found"})
+
+    runners = step_runners.build_runners(
+        client_factory=lambda: httpx.AsyncClient(
+            transport=httpx.MockTransport(handler), base_url="http://platform.test"
+        )
+    )
     spec = WorkflowSpec.model_validate(
-        {"name": "x", "steps": [{"id": "p", "kind": "parse", "params": {"url": "s3://a.pdf"}}]}
+        {"name": "x", "steps": [{"id": "p", "kind": "pii_detect", "params": {"input": "hi"}}]}
     )
     run = asyncio.run(execute(spec, {}, runners))
     assert run.status == "failed"
     assert "not available on this platform (HTTP 404)" in (run.steps[0].error or "")
+
+
+def test_default_definition_source_reads_the_definition_store(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    saved = WorkflowSpec.model_validate(SPEC)
+    store = types.ModuleType("docie_bench.platform.workflows.definition_store")
+    store.get_workflow_spec = lambda name: saved if name == "invoice-intake" else None  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, store.__name__, store)
+    source = DefaultDefinitionSource()
+    assert asyncio.run(source.get("invoice-intake")) == saved
+    assert asyncio.run(source.get("never-saved")) is None
 
 
 @pytest.fixture

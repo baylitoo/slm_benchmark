@@ -165,7 +165,8 @@ async def execute(
 
 
 class DefaultDefinitionSource:
-    """Saved definitions from ``definition_store`` when that module exists."""
+    """Saved definitions via ``definition_store.get_workflow_spec``; None while
+    that module is absent (inline specs still run)."""
 
     async def get(self, name: str) -> WorkflowSpec | None:
         try:
@@ -174,27 +175,7 @@ class DefaultDefinitionSource:
             )
         except ImportError:
             return None
-        for attr in ("get_definition", "get_workflow", "load_definition", "get"):
-            getter = getattr(definition_store, attr, None)
-            if callable(getter):
-                break
-        else:
-            return None
-        found = getter(name)
-        if isinstance(found, Awaitable):
-            found = await found
-        return _coerce_spec(found)
-
-
-def _coerce_spec(found: Any) -> WorkflowSpec | None:
-    if found is None or isinstance(found, WorkflowSpec):
-        return found
-    spec = getattr(found, "spec", None)
-    if isinstance(spec, WorkflowSpec):
-        return spec
-    if isinstance(found, Mapping):
-        payload = found.get("spec", found)
-        return WorkflowSpec.model_validate(payload)
-    if hasattr(found, "model_dump"):
-        return WorkflowSpec.model_validate(found.model_dump())
-    return None
+        found = definition_store.get_workflow_spec(name)
+        if found is None or isinstance(found, WorkflowSpec):
+            return found
+        return WorkflowSpec.model_validate(found)
