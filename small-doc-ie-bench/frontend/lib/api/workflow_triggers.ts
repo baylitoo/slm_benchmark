@@ -1,0 +1,113 @@
+// Workflow triggers: signed webhooks and watched buckets/folders that start
+// workflow runs (src/docie_bench/platform/workflows/triggers_api.py).
+
+import { request } from "./core";
+
+export type TriggerKind = "webhook" | "s3_watch" | "folder_watch";
+export type HookAuth = "hmac" | "api_key";
+
+export interface S3WatchConfig {
+  endpoint_url?: string | null;
+  bucket: string;
+  prefix?: string;
+  region?: string;
+  access_key_id?: string;
+  suffixes?: string[];
+  path_style?: boolean;
+  fire_existing?: boolean;
+}
+
+export interface FolderWatchConfig {
+  path: string;
+  pattern?: string;
+  recursive?: boolean;
+  fire_existing?: boolean;
+}
+
+export interface TriggerView {
+  id: string;
+  tenant_id: string;
+  name: string;
+  workflow: string;
+  kind: TriggerKind;
+  auth: HookAuth | "none";
+  enabled: boolean;
+  config: Record<string, unknown>;
+  input: Record<string, unknown>;
+  has_secret: boolean;
+  has_credential: boolean;
+  /** Webhooks only: path of the public endpoint, relative to the API base. */
+  hook_path: string | null;
+  baseline_at: string | null;
+  last_polled_at: string | null;
+  last_fired_at: string | null;
+  last_error: string | null;
+  fire_count: number;
+  created_at: string | null;
+  updated_at: string | null;
+}
+
+export interface TriggerList {
+  triggers: TriggerView[];
+  /** False when API_KEY_ENCRYPTION_KEY is unset: signed webhooks cannot be created. */
+  encryption_configured: boolean;
+  /** Folders the server may watch; empty = folder watching is off. */
+  watch_roots: string[];
+  signature_header: string;
+  timestamp_header: string;
+}
+
+export interface TriggerCreate {
+  name: string;
+  workflow: string;
+  kind: TriggerKind;
+  auth?: HookAuth;
+  enabled?: boolean;
+  config?: S3WatchConfig | FolderWatchConfig | Record<string, never>;
+  input?: Record<string, unknown>;
+  secret_access_key?: string;
+}
+
+export type TriggerUpdate = Partial<Omit<TriggerCreate, "kind">>;
+
+/** `secret` is present only on create and rotate, and only for signed webhooks. */
+export interface TriggerWithSecret {
+  trigger: TriggerView;
+  secret: string | null;
+}
+
+export interface TriggerTestResult {
+  ok: boolean;
+  detail: string;
+  event_ids: string[];
+  total: number;
+  new: number;
+  sample: { key: string; size: number; modified: string; new: boolean }[];
+}
+
+const BASE = "/v1/workflows/triggers";
+const path = (id: string) => `${BASE}/${encodeURIComponent(id)}`;
+
+export function listTriggers(): Promise<TriggerList> {
+  return request(BASE);
+}
+
+export function createTrigger(body: TriggerCreate): Promise<TriggerWithSecret> {
+  return request(BASE, { method: "POST", body: JSON.stringify(body) });
+}
+
+export function updateTrigger(id: string, body: TriggerUpdate): Promise<TriggerWithSecret> {
+  return request(path(id), { method: "PATCH", body: JSON.stringify(body) });
+}
+
+export function deleteTrigger(id: string): Promise<null> {
+  return request(path(id), { method: "DELETE" });
+}
+
+export function testTrigger(id: string): Promise<TriggerTestResult> {
+  return request(`${path(id)}/test`, { method: "POST" });
+}
+
+export function rotateTriggerSecret(id: string): Promise<TriggerWithSecret> {
+  return request(`${path(id)}/rotate-secret`, { method: "POST" });
+}
