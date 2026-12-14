@@ -363,6 +363,99 @@ export interface EmbedModel {
   ready: boolean;
 }
 
+export interface CollectionParams {
+  /** Lowercase letters, digits, `-` and `_`; up to 64 characters. */
+  name: string;
+  description?: string;
+  /** Embedding deployment; omit for keyword-only search. */
+  embedding_model?: string | null;
+  /** 200-8000. Default 1200. */
+  chunk_size?: number;
+  /** Less than half of `chunk_size`. Default 150. */
+  chunk_overlap?: number;
+}
+
+export interface Collection {
+  name: string;
+  description: string;
+  embedding_model: string | null;
+  chunk_size: number;
+  chunk_overlap: number;
+  doc_count: number;
+  chunk_count: number;
+  created_at: string | null;
+  updated_at: string | null;
+}
+
+export interface CollectionDocument {
+  id: number;
+  filename: string;
+  size_bytes: number;
+  /** Indexing state; documents are parsed, chunked and embedded in the background. */
+  status: string;
+  error: string | null;
+  pages: number;
+  chunk_count: number;
+  created_at: string | null;
+  updated_at: string | null;
+}
+
+/** A PDF, TXT or MD file to index, optionally with its name. */
+export type CollectionUpload = FileInput | { file: FileInput; filename?: string };
+
+export interface SearchParams {
+  query: string;
+  /** 1-50. Default 8. */
+  top_k?: number;
+  rerank_model?: string | null;
+}
+
+export interface SearchHit {
+  chunk_id: number;
+  document_id: number;
+  filename: string;
+  page: number;
+  text: string;
+  snippet: string;
+  score: number;
+  rerank_score: number | null;
+  bm25_rank: number | null;
+  vector_rank: number | null;
+  signals: string[];
+}
+
+export interface SearchResponse {
+  query: string;
+  hits: SearchHit[];
+  warnings: string[];
+}
+
+export interface AskParams {
+  question: string;
+  /** Chat deployment that writes the answer. */
+  model: string;
+  /** 1-20. Default 6. */
+  top_k?: number;
+  rerank_model?: string | null;
+}
+
+export interface AskSource extends SearchHit {
+  /** The `[n]` marker used in the answer. */
+  n: number;
+  cited: boolean;
+}
+
+export interface AskResponse {
+  answer: string | null;
+  /** True when nothing relevant was retrieved; `reason` says why. */
+  refused: boolean;
+  reason: string | null;
+  citations: AskSource[];
+  sources: AskSource[];
+  model: string;
+  warnings: string[];
+}
+
 // ---- AI Security --------------------------------------------------------------
 
 export type PiiAnalyzer = "regex" | "model";
@@ -684,4 +777,45 @@ export interface SchedulePreview {
 export interface ScheduleTrigger {
   schedule_id: string;
   event_ids: string[];
+}
+
+export type TemplateIndustry =
+  | "finance"
+  | "procurement"
+  | "logistics"
+  | "banking"
+  | "legal"
+  | "hr"
+  | "support"
+  | "privacy"
+  | "insurance"
+  | "productivity";
+
+export interface TemplateSummary {
+  id: string;
+  title: string;
+  industry: TemplateIndustry;
+  summary: string;
+  step_kinds: StepKind[];
+  schema_names: string[];
+  models: string[];
+}
+
+export interface WorkflowTemplate {
+  id: string;
+  title: string;
+  industry: TemplateIndustry;
+  summary: string;
+  description: string;
+  inputs: Array<{ name: string; description: string; example: string }>;
+  workflow: WorkflowSpec;
+  schemas: DynamicSchema[];
+  sample_output: JsonObject;
+  recommended_models: Array<{ model: string; label: string; role: string }>;
+}
+
+export interface TemplateInstallResult {
+  template: string;
+  workflow: WorkflowSpec;
+  schemas: Array<{ name: string; status: "created" | "exists" }>;
 }

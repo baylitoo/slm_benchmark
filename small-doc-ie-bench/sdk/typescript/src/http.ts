@@ -36,7 +36,7 @@ export interface RequestOptions {
 export type Query = Record<string, string | number | boolean | null | undefined>;
 
 export interface Call<T> {
-  method: "GET" | "POST" | "PUT" | "DELETE";
+  method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
   path: string;
   query?: Query;
   json?: unknown;

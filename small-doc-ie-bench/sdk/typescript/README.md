@@ -51,11 +51,11 @@ await adbi.schedules.create({ name: "Nightly", workflow: "invoice-intake", cron:
 | `chat.completions` | `create` (`stream: true` returns an async iterator) |
 | `embeddings`, `rerank` | `create` / `rerank(...)` on a deployed model |
 | `documents` | `parse`, `parseStrategies`, `chunk`, `chunkStrategies`, `embed`, `embedModels` |
-| `collections` | `list`, `create`, `get`, `delete`, `addDocument`, `search`, `ask` |
+| `collections` | `list`, `create`, `get`, `update`, `delete`, `addDocuments`, `documents`, `deleteDocument`, `search`, `ask` |
 | `security` | `detectPii`, `piiEntities`, `piiModels`, `anonymize`, `anonymizeOptions`, `deanonymize`, `checkGuardrails`, `guardrailChecks`, `guardrailModels`, `audit`, `auditSummary` |
 | `workflows` | `list`, `get`, `create`, `update`, `save`, `delete`, `validate`, `steps`, `run`, `runs`, `getRun`, `cancelRun`, `wait` |
 | `schedules` (also `workflows.schedules`) | `list`, `get`, `create`, `update`, `delete`, `preview`, `trigger` |
-| `templates` (also `workflows.templates`) | `list`, `get`, `install` |
+| `templates` (also `workflows.templates`) | `list` (`industry`), `get`, `install` (`name`) |
 
 Request fields use the server's snake_case names. Every method takes an optional last argument `{ signal, timeoutMs }`.
 

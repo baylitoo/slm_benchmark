@@ -279,48 +279,78 @@ export class Documents extends Resource {
 
 const COLLECTIONS = "/v1/documents/collections";
 
-/** Indexed document collections, hybrid search and cited answers. Provisional: shapes are untyped. */
+/** Indexed document collections, hybrid search and cited answers. */
 export class Collections extends Resource {
-  list(options?: RequestOptions): Promise<T.JsonObject[]> {
+  list(options?: RequestOptions): Promise<T.Collection[]> {
     return this.call(
-      { method: "GET", path: COLLECTIONS, retry: true, parse: (body) => items<T.JsonObject>(body, "collections") },
+      { method: "GET", path: COLLECTIONS, retry: true, parse: (body) => items<T.Collection>(body, "collections") },
       options,
     );
   }
 
-  create(body: { name: string; [key: string]: unknown }, options?: RequestOptions): Promise<T.JsonObject> {
-    return this.call({ method: "POST", path: COLLECTIONS, json: body }, options);
+  create(params: T.CollectionParams, options?: RequestOptions): Promise<T.Collection> {
+    return this.call({ method: "POST", path: COLLECTIONS, json: compact(params) }, options);
   }
 
-  get(name: string, options?: RequestOptions): Promise<T.JsonObject> {
+  get(name: string, options?: RequestOptions): Promise<T.Collection> {
     return this.call({ method: "GET", path: `${COLLECTIONS}/${seg(name)}`, retry: true }, options);
+  }
+
+  update(name: string, params: { description: string }, options?: RequestOptions): Promise<T.Collection> {
+    return this.call(
+      { method: "PATCH", path: `${COLLECTIONS}/${seg(name)}`, json: params, retry: true },
+      options,
+    );
   }
 
   async delete(name: string, options?: RequestOptions): Promise<void> {
     await this.call({ method: "DELETE", path: `${COLLECTIONS}/${seg(name)}`, retry: true }, options);
   }
 
-  /** Parse, chunk, embed and index one document into the collection. */
-  addDocument(
+  /** Upload PDF/TXT/MD files; each is parsed, chunked and embedded in the background (poll `documents`). */
+  addDocuments(
     name: string,
-    file: T.FileInput,
-    options: { filename?: string; [field: string]: unknown } & RequestOptions = {},
-  ): Promise<T.JsonObject> {
-    const { filename, signal, timeoutMs, ...fields } = options;
+    files: T.CollectionUpload | T.CollectionUpload[],
+    options?: RequestOptions,
+  ): Promise<T.CollectionDocument[]> {
+    const form = new FormData();
+    for (const upload of Array.isArray(files) ? files : [files]) {
+      const { file, filename } = isNamedUpload(upload) ? upload : { file: upload, filename: undefined };
+      form.append("files", toBlob(file), fileName(file, filename));
+    }
+    return this.call({ method: "POST", path: `${COLLECTIONS}/${seg(name)}/documents`, form }, options);
+  }
+
+  documents(name: string, options?: RequestOptions): Promise<T.CollectionDocument[]> {
     return this.call(
-      { method: "POST", path: `${COLLECTIONS}/${seg(name)}/documents`, form: multipart(file, filename, fields) },
-      { signal, timeoutMs },
+      { method: "GET", path: `${COLLECTIONS}/${seg(name)}/documents`, retry: true, parse: (b) => items<T.CollectionDocument>(b) },
+      options,
     );
   }
 
-  search(name: string, body: { query: string; [key: string]: unknown }, options?: RequestOptions): Promise<T.JsonObject> {
-    return this.call({ method: "POST", path: `${COLLECTIONS}/${seg(name)}/search`, json: body, retry: true }, options);
+  async deleteDocument(name: string, documentId: number, options?: RequestOptions): Promise<void> {
+    await this.call(
+      { method: "DELETE", path: `${COLLECTIONS}/${seg(name)}/documents/${documentId}`, retry: true },
+      options,
+    );
   }
 
-  /** A grounded answer with citations to chunks and pages. */
-  ask(name: string, body: { question: string; [key: string]: unknown }, options?: RequestOptions): Promise<T.JsonObject> {
-    return this.call({ method: "POST", path: `${COLLECTIONS}/${seg(name)}/ask`, json: body }, options);
+  /** Hybrid keyword + vector search, fused and optionally reranked. */
+  search(name: string, params: T.SearchParams, options?: RequestOptions): Promise<T.SearchResponse> {
+    return this.call(
+      { method: "POST", path: `${COLLECTIONS}/${seg(name)}/search`, json: compact(params), retry: true },
+      options,
+    );
   }
+
+  /** A grounded answer with `[n]` citations; `refused` when nothing relevant is retrieved. */
+  ask(name: string, params: T.AskParams, options?: RequestOptions): Promise<T.AskResponse> {
+    return this.call({ method: "POST", path: `${COLLECTIONS}/${seg(name)}/ask`, json: compact(params) }, options);
+  }
+}
+
+function isNamedUpload(upload: T.CollectionUpload): upload is { file: T.FileInput; filename?: string } {
+  return !(upload instanceof Blob) && !(upload instanceof ArrayBuffer) && !ArrayBuffer.isView(upload);
 }
 
 export class Security extends Resource {
@@ -419,22 +449,29 @@ export class Schedules extends Resource {
 
 const TEMPLATES = `${WF}/templates`;
 
-/** Ready-made workflows by use case. Provisional: shapes are untyped. */
+/** Ready-made workflows by industry. */
 export class Templates extends Resource {
-  list(options?: RequestOptions): Promise<T.JsonObject[]> {
+  list(params: { industry?: T.TemplateIndustry } = {}, options?: RequestOptions): Promise<T.TemplateSummary[]> {
     return this.call(
-      { method: "GET", path: TEMPLATES, retry: true, parse: (body) => items<T.JsonObject>(body, "templates") },
+      {
+        method: "GET",
+        path: TEMPLATES,
+        query: { ...params },
+        retry: true,
+        parse: (body) => items<T.TemplateSummary>(body, "templates"),
+      },
       options,
     );
   }
 
-  get(id: string, options?: RequestOptions): Promise<T.JsonObject> {
+  /** One template: its workflow, schemas, sample output and recommended models. */
+  get(id: string, options?: RequestOptions): Promise<T.WorkflowTemplate> {
     return this.call({ method: "GET", path: `${TEMPLATES}/${seg(id)}`, retry: true }, options);
   }
 
-  /** Install a template as a workflow (and its schemas). */
-  install(id: string, body: T.JsonObject = {}, options?: RequestOptions): Promise<T.JsonObject> {
-    return this.call({ method: "POST", path: `${TEMPLATES}/${seg(id)}/install`, json: body }, options);
+  /** Save the template as a workflow (named `name`, default the template id) and register its schemas. */
+  install(id: string, params: { name?: string } = {}, options?: RequestOptions): Promise<T.TemplateInstallResult> {
+    return this.call({ method: "POST", path: `${TEMPLATES}/${seg(id)}/install`, json: compact(params) }, options);
   }
 }
 

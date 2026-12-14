@@ -90,3 +90,43 @@ describe("workflows", () => {
     expect(calls[0]!.url.searchParams.get("cron")).toBe("0 6 * * 1-5");
   });
 });
+
+describe("collections", () => {
+  it("uploads every file under the 'files' field", async () => {
+    const doc = { id: 7, filename: "a.pdf", size_bytes: 3, status: "queued", error: null, pages: 0, chunk_count: 0, created_at: null, updated_at: null };
+    const { client, calls } = mockClient(() => json([doc, { ...doc, id: 8, filename: "notes.md" }], 202));
+    const docs = await client.collections.addDocuments("contracts", [
+      new File([new Uint8Array([1])], "a.pdf"),
+      { file: new Uint8Array([35]), filename: "notes.md" },
+    ]);
+    expect(docs.map((d) => d.id)).toEqual([7, 8]);
+    expect(calls[0]!.url.pathname).toBe("/v1/documents/collections/contracts/documents");
+    const files = (calls[0]!.body as FormData).getAll("files") as File[];
+    expect(files.map((f) => f.name)).toEqual(["a.pdf", "notes.md"]);
+  });
+
+  it("ask sends the chat model and returns cited sources", async () => {
+    const { client, calls } = mockClient(() =>
+      json({ answer: "30 days [1].", refused: false, reason: null, citations: [], sources: [], model: "lfm2.5-350m", warnings: [] }),
+    );
+    const answer = await client.collections.ask("contracts", { question: "Notice period?", model: "lfm2.5-350m", top_k: 4 });
+    expect(answer.refused).toBe(false);
+    expect(calls[0]!.url.pathname).toBe("/v1/documents/collections/contracts/ask");
+    expect(bodyJson(calls[0]!)).toEqual({ question: "Notice period?", model: "lfm2.5-350m", top_k: 4 });
+  });
+});
+
+describe("templates", () => {
+  it("filters by industry and installs under an optional name", async () => {
+    const { client, calls } = mockClient((_req, i) =>
+      i === 0 ? json([]) : json({ template: "invoice-intake", workflow: { name: "ap-intake", steps: [] }, schemas: [] }, 201),
+    );
+    await client.templates.list({ industry: "finance" });
+    const installed = await client.workflows.templates.install("invoice-intake", { name: "ap-intake" });
+    expect(calls[0]!.url.pathname).toBe("/v1/workflows/templates");
+    expect(calls[0]!.url.searchParams.get("industry")).toBe("finance");
+    expect(calls[1]!.url.pathname).toBe("/v1/workflows/templates/invoice-intake/install");
+    expect(bodyJson(calls[1]!)).toEqual({ name: "ap-intake" });
+    expect(installed.workflow.name).toBe("ap-intake");
+  });
+});
