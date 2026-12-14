@@ -1,0 +1,7 @@
+"""Batch jobs over many documents under /v1/documents/batches."""
+
+from __future__ import annotations
+
+from fastapi import APIRouter
+
+router = APIRouter(prefix="/v1/documents", tags=["Document Intelligence"])
