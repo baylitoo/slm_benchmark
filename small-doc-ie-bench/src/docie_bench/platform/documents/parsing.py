@@ -181,6 +181,9 @@ def _default_strategy() -> str:
         return "liteparse"
 
 
+MAX_PAGES = 10_000
+
+
 def parse_page_range(spec: str | None) -> set[int] | None:
     """``"1-3,5"`` to ``{1, 2, 3, 5}``; empty means every page."""
     if spec is None or not spec.strip():
@@ -195,8 +198,8 @@ def parse_page_range(spec: str | None) -> set[int] | None:
         end = int(match.group(2) or start)
         if start < 1 or end < start:
             raise ParseError(422, f"Invalid page range {part!r}; use e.g. 1-3,5")
-        if end - start > 10_000:
-            raise ParseError(422, f"Page range {part!r} is too large")
+        if len(pages) + end - start >= MAX_PAGES:
+            raise ParseError(422, f"Page selection is too large; at most {MAX_PAGES} pages")
         pages.update(range(start, end + 1))
     return pages
 
@@ -227,16 +230,17 @@ def parse_document(
         raise ParseError(503, str(exc)) from exc
     except ValueError as exc:
         raise ParseError(422, str(exc)) from exc
-    latency_ms = int((time.perf_counter() - started) * 1000)
-    return normalize_artifact(
+    response = normalize_artifact(
         result.artifact,
         strategy=name,
         sizes=page_sizes(path),
         pages=pages,
         formats=formats,
-        latency_ms=latency_ms,
+        latency_ms=0,
         cache_hit=result.cache_hit,
     )
+    response.latency_ms = int((time.perf_counter() - started) * 1000)
+    return response
 
 
 def page_sizes(path: Path) -> dict[int, tuple[float, float]]:

@@ -100,6 +100,30 @@ def test_parse_rejects_bad_requests_before_running(client: TestClient) -> None:
     assert bad_range.status_code == 422
 
 
+def test_page_range_caps_the_total_across_disjoint_ranges() -> None:
+    assert parsing.parse_page_range("1-3,5") == {1, 2, 3, 5}
+    spec = ",".join(f"{i * 6000 + 1}-{i * 6000 + 5999}" for i in range(2))
+    with pytest.raises(parsing.ParseError, match="at most"):
+        parsing.parse_page_range(spec)
+
+
+def test_latency_includes_page_size_extraction(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    now = {"t": 100.0}
+
+    def slow_sizes(path: Path) -> dict[int, tuple[float, float]]:
+        now["t"] += 2.5
+        return {1: (240.0, 120.0)}
+
+    monkeypatch.setattr(parsing, "page_sizes", slow_sizes)
+    monkeypatch.setattr(parsing.time, "perf_counter", lambda: now["t"])
+    scan = tmp_path / "scan.png"
+    scan.write_bytes(_png())
+
+    assert parsing.parse_document(scan, strategy="paddleocr").latency_ms == 2500
+
+
 def test_strategies_report_availability_with_a_reason(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         parsing, "_unavailable_reason", lambda name, module: None if name == "liteparse" else "no"

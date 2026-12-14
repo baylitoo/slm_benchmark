@@ -102,4 +102,21 @@ describe("Parse", () => {
     expect(screen.getByText("72, 90, 220, 104")).toBeInTheDocument();
     expect(screen.queryByText("72, 80, 200, 100")).not.toBeInTheDocument();
   });
+
+  it("drops a pending result when a different file is chosen mid-run", async () => {
+    let finish: (value: ParseResult) => void = () => {};
+    vi.mocked(parseApi.parseDocument).mockReturnValue(new Promise((resolve) => (finish = resolve)));
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByText(/needs a live deployment/);
+
+    await user.upload(screen.getByLabelText("Document file"), new File(["%PDF-1.4"], "a.pdf", { type: "application/pdf" }));
+    await waitFor(() => expect((screen.getByLabelText("Strategy") as HTMLSelectElement).value).toBe("liteparse"));
+    await user.click(screen.getByRole("button", { name: /Run parse/ }));
+    await user.upload(screen.getByLabelText("Document file"), new File(["%PDF-1.4"], "b.pdf", { type: "application/pdf" }));
+    finish(RESULT);
+
+    await waitFor(() => expect(screen.getByRole("button", { name: /Run parse/ })).toBeEnabled());
+    expect(screen.queryByText("412 ms")).not.toBeInTheDocument();
+  });
 });

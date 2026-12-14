@@ -53,6 +53,8 @@ export function Parse({ active: _active }: { active: boolean }) {
   const [language, setLanguage] = useState("");
   const [running, setRunning] = useState(false);
   const [slots, setSlots] = useState<RunSlot[]>([]);
+  // Bumped on every run and file change; a finishing run only writes results if it is still current.
+  const runId = useRef(0);
 
   // Keep both picks on strategies that can read the current file.
   useEffect(() => {
@@ -68,11 +70,13 @@ export function Parse({ active: _active }: { active: boolean }) {
 
   async function run() {
     if (!file || !canRun) return;
+    const id = ++runId.current;
     setRunning(true);
     setSlots(chosen.map((strategy) => ({ strategy })));
     const settled = await Promise.allSettled(
       chosen.map((strategy) => parseDocument(file, { strategy, pages, language })),
     );
+    if (id !== runId.current) return;
     setSlots(
       settled.map((outcome, i) =>
         outcome.status === "fulfilled"
@@ -111,8 +115,10 @@ export function Parse({ active: _active }: { active: boolean }) {
                 className="hidden"
                 aria-label="Document file"
                 onChange={(e) => {
+                  runId.current += 1;
                   setFile(e.target.files?.[0] ?? null);
                   setSlots([]);
+                  setRunning(false);
                 }}
               />
               <Button type="button" variant="secondary" size="sm" onClick={() => fileInput.current?.click()}>
