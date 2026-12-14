@@ -4,8 +4,8 @@ Every backend answers the same question -- a score per candidate label for one
 text -- so the API and the splitter never know which one ran:
 
 * ``rules``   keyword/regex baseline, no model needed (EN + FR keywords).
-* ``encoder`` zero-shot scoring by a deployed encoder (GLiClass-like) through
-  the encoder convention (``labels`` + ``threshold`` on ``/chat/completions``).
+* ``encoder`` zero-shot classification by a deployed GLiNER2 encoder through
+  the encoder server's ``tasks`` schema on ``/chat/completions``.
 * ``chat``    an SLM prompted for a constrained JSON answer.
 """
 
@@ -25,6 +25,7 @@ import httpx
 from pydantic import BaseModel, Field
 
 from docie_bench.llm.model_profiles import ModelProfile
+from docie_bench.llm.response_format import build_response_format, is_generic_style
 
 BackendName = Literal["rules", "encoder", "chat"]
 
@@ -326,9 +327,16 @@ def _content_json(completion: dict[str, Any]) -> Any:
         raise ClassifierError("model response carries no parseable JSON content") from exc
 
 
+_ENCODER_TASK = "document_type"
+
+
 @dataclass
 class EncoderClassifier:
-    """Zero-shot scoring by an encoder deployment (GLiClass-like)."""
+    """Zero-shot classification by a GLiNER2 encoder deployment.
+
+    Uses the encoder server's ``tasks`` schema (GLiNER2 ``classify_text``);
+    its answer is a label, a list of labels, or ``{label, confidence}`` rows.
+    """
 
     profile: ModelProfile
     client: httpx.AsyncClient
@@ -338,45 +346,44 @@ class EncoderClassifier:
         self, text: str, labels: Sequence[LabelSpec], *, multi_label: bool
     ) -> list[LabelScore]:
         names = [spec.name for spec in labels]
-        # Threshold 0 + multi_label so every label comes back scored; the
-        # single-label pick happens here, not in the shim.
         completion = await _post(
             self.client,
             self.profile,
             {
                 "model": self.profile.model,
                 "messages": [{"role": "user", "content": text[:MAX_MODEL_CHARS]}],
-                "labels": names,
-                "threshold": 0.0,
-                "multi_label": True,
+                "tasks": {_ENCODER_TASK: {"labels": names, "multi_label": multi_label}},
             },
         )
         payload = completion.get("docie_encoder")
         if not isinstance(payload, dict):
             payload = _content_json(completion)
-        rows = payload.get("labels") if isinstance(payload, dict) else None
-        if not isinstance(rows, list):
+        moderation = payload.get("moderation") if isinstance(payload, dict) else None
+        if not isinstance(moderation, dict) or _ENCODER_TASK not in moderation:
             raise ClassifierError(
-                "encoder response has no 'labels' list; is it a classification model?"
+                "encoder response has no classification; serve a GLiNER2 checkpoint"
             )
+        answer = moderation[_ENCODER_TASK]
+        rows = answer if isinstance(answer, list) else [answer]
         by_folded = {normalize(name): name for name in names}
         scores: dict[str, float] = {}
         for row in rows:
-            if not isinstance(row, dict):
-                continue
-            name = by_folded.get(normalize(str(row.get("label", ""))))
+            label, confidence = (
+                (row.get("label"), row.get("confidence", 1.0))
+                if isinstance(row, dict)
+                else (row, 1.0)
+            )
+            name = by_folded.get(normalize(str(label or "")))
             if name is None:
                 continue
             try:
-                scores[name] = max(scores.get(name, 0.0), float(row.get("score", 0.0)))
+                scores[name] = min(max(float(confidence), 0.0), 1.0)
             except (TypeError, ValueError):
-                continue
-        if not multi_label:
-            total = sum(scores.values())
-            if total > 1.0:
-                scores = {name: value / total for name, value in scores.items()}
+                scores[name] = 1.0
         return _ranked(labels, scores)
 
+
+_SCHEMA_ENFORCING_STYLES = {"openai_json_schema", "llamacpp_schema"}
 
 _CHAT_SYSTEM = (
     "You classify business documents. Read the document and pick the matching "
@@ -425,28 +432,31 @@ class ChatClassifier:
             if multi_label
             else "Pick the single best label and your confidence."
         )
+        # Honor the profile's format (e.g. json_object where json_schema returns
+        # empty content); purpose-built styles fall back to plain json_schema.
+        declared = self.profile.response_format_style
+        style = declared if is_generic_style(declared) else "openai_json_schema"
+        response_format, extra = build_response_format(style, "classification", schema)
+        if style not in _SCHEMA_ENFORCING_STYLES:
+            task += f"\nAnswer with JSON matching this schema: {json.dumps(schema)}"
         prompt = (
             f"Allowed labels:\n{options}\n\n{task}\n\n"
             f"Document:\n<<<\n{text[:MAX_MODEL_CHARS]}\n>>>"
         )
-        completion = await _post(
-            self.client,
-            self.profile,
-            {
-                "model": self.profile.model,
-                "messages": [
-                    {"role": "system", "content": _CHAT_SYSTEM},
-                    {"role": "user", "content": prompt},
-                ],
-                "temperature": 0.0,
-                "max_tokens": self.max_tokens,
-                "chat_template_kwargs": {"enable_thinking": False},
-                "response_format": {
-                    "type": "json_schema",
-                    "json_schema": {"name": "classification", "schema": schema, "strict": True},
-                },
-            },
-        )
+        body: dict[str, Any] = {
+            "model": self.profile.model,
+            "messages": [
+                {"role": "system", "content": _CHAT_SYSTEM},
+                {"role": "user", "content": prompt},
+            ],
+            "temperature": 0.0,
+            "max_tokens": self.max_tokens,
+            "chat_template_kwargs": {"enable_thinking": False},
+            **extra,
+        }
+        if response_format is not None:
+            body["response_format"] = response_format
+        completion = await _post(self.client, self.profile, body)
         parsed = _content_json(completion)
         rows = parsed.get("labels") if multi_label and isinstance(parsed, dict) else [parsed]
         if not isinstance(rows, list):
@@ -464,11 +474,15 @@ class ChatClassifier:
         if not scores and not multi_label:
             raise ClassifierError("model answered with no allowed label")
         if not multi_label:
-            # The rest share what the model did not claim.
+            # The rest share what the model did not claim, never more than its
+            # pick: a low-confidence answer must not flip the prediction.
             (picked, confidence), = scores.items()
             rest = [n for n in names if n != picked]
             for n in rest:
-                scores[n] = (1.0 - confidence) / len(rest)
+                scores[n] = min((1.0 - confidence) / len(rest), confidence)
+            ranked = _ranked(labels, scores)
+            ranked.sort(key=lambda item: item.label != picked)
+            return ranked
         return _ranked(labels, scores)
 
 

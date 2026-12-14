@@ -105,4 +105,34 @@ describe("Classify", () => {
       expect(classifyApi.downloadPdf).toHaveBeenCalledWith("JVBERi0y", "bundle-02-contract-p3-3.pdf"),
     );
   });
+
+  it("ignores thumbnails from an earlier split that resolve late", async () => {
+    type Render = Awaited<ReturnType<typeof api.renderDocument>>;
+    let finishFirst: (value: Render) => void = () => {};
+    vi.mocked(api.renderDocument).mockClear();
+    vi.mocked(api.renderDocument)
+      .mockReturnValueOnce(
+        new Promise<Render>((resolve) => {
+          finishFirst = resolve;
+        }),
+      )
+      .mockReturnValueOnce(new Promise<Render>(() => {}));
+    const user = userEvent.setup();
+    render(<Classify active />);
+
+    await screen.findByDisplayValue("invoice");
+    await user.click(screen.getByRole("button", { name: "Split a PDF bundle" }));
+    await user.upload(
+      screen.getByTestId("classify-file"),
+      new File(["%PDF"], "bundle.pdf", { type: "application/pdf" }),
+    );
+    await user.click(screen.getByRole("button", { name: "Split bundle" }));
+    await screen.findByText("2 document(s) in 3 page(s)");
+    await user.click(screen.getByRole("button", { name: "Split bundle" }));
+    await waitFor(() => expect(api.renderDocument).toHaveBeenCalledTimes(2));
+
+    finishFirst({ images: ["data:old1", "data:old2", "data:old3"] } as Render);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(screen.queryByAltText("Page 1")).toBeNull();
+  });
 });

@@ -124,27 +124,80 @@ async def test_chat_backend_sends_an_enum_schema_and_reads_the_answer() -> None:
     assert scores[0].score == pytest.approx(0.8)
 
 
-async def test_encoder_backend_asks_for_every_label_scored() -> None:
+async def _chat_scores(answer: dict[str, object], labels, **profile_fields):
     seen: dict[str, object] = {}
 
     def handler(request: httpx.Request) -> httpx.Response:
         seen.update(json.loads(request.content))
-        rows = [{"label": "invoice", "score": 0.7}, {"label": "receipt", "score": 0.2}]
-        return httpx.Response(200, json={"docie_encoder": {"labels": rows}, "choices": []})
+        content = json.dumps(answer)
+        return httpx.Response(200, json={"choices": [{"message": {"content": content}}]})
 
-    labels = [LabelSpec(name="invoice"), LabelSpec(name="receipt"), LabelSpec(name="contract")]
+    profile = ModelProfile(
+        name="gemma4-e2b", model="gemma4-e2b", base_url="http://serving/v1", api_key="k",
+        **profile_fields,
+    )
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
-        scores = await EncoderClassifier(profile=_profile("gliclass-edge"), client=client).score(
+        scores = await ChatClassifier(profile=profile, client=client).score(
             "Invoice 42", labels, multi_label=False
         )
+    return seen, scores
 
-    assert seen["threshold"] == 0.0
-    assert seen["multi_label"] is True
-    assert [(s.label, s.score) for s in scores] == [
-        ("invoice", 0.7),
-        ("receipt", 0.2),
-        ("contract", 0.0),
-    ]
+
+async def test_chat_backend_honors_a_json_object_profile() -> None:
+    labels = [LabelSpec(name="invoice"), LabelSpec(name="receipt")]
+    seen, scores = await _chat_scores(
+        {"label": "invoice", "confidence": 0.9}, labels, response_format_style="json_object"
+    )
+    assert seen["response_format"] == {"type": "json_object"}
+    assert '"enum"' in seen["messages"][-1]["content"]  # type: ignore[index]
+    assert scores[0].label == "invoice"
+
+
+async def test_chat_low_confidence_pick_stays_the_prediction() -> None:
+    labels = [LabelSpec(name="receipt"), LabelSpec(name="invoice")]
+    _, scores = await _chat_scores({"label": "invoice", "confidence": 0.4}, labels)
+    assert scores[0].label == "invoice"
+    assert scores[1].score <= scores[0].score
+
+
+class _Gliner2Backend:
+    """Stands in for the GLiNER2 backend behind the real encoder server."""
+
+    def __init__(self, answer: object) -> None:
+        self.answer = answer
+        self.tasks: dict[str, object] = {}
+
+    def predict(self, text: str, labels: list[str], threshold: float) -> list[dict[str, object]]:
+        return []
+
+    def classify(self, text: str, tasks: dict[str, object]) -> dict[str, object]:
+        self.tasks = tasks
+        return dict.fromkeys(tasks, self.answer)
+
+
+async def _encoder_scores(answer: object, *, multi_label: bool):
+    from docie_bench.encoders.server import create_encoder_app
+
+    backend = _Gliner2Backend(answer)
+    app = create_encoder_app(model_id="gliner2-multi", backend=backend)
+    labels = [LabelSpec(name="invoice"), LabelSpec(name="receipt"), LabelSpec(name="contract")]
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport) as client:
+        scores = await EncoderClassifier(profile=_profile("gliner2-multi"), client=client).score(
+            "Invoice 42", labels, multi_label=multi_label
+        )
+    return backend, scores
+
+
+async def test_encoder_backend_classifies_through_the_encoder_server() -> None:
+    answer = {"label": "invoice", "confidence": 0.7}
+    backend, scores = await _encoder_scores(answer, multi_label=False)
+    [task] = backend.tasks.values()
+    assert task["labels"] == ["invoice", "receipt", "contract"]  # type: ignore[index]
+    assert [(s.label, s.score) for s in scores][0] == ("invoice", 0.7)
+
+    _, multi = await _encoder_scores(["receipt", "invoice"], multi_label=True)
+    assert {s.label for s in multi if s.score == 1.0} == {"receipt", "invoice"}
 
 
 # --- API ----------------------------------------------------------------------

@@ -81,6 +81,7 @@ export function Classify({ active: _active }: { active: boolean }) {
   const [split, setSplit] = useState<SplitResponse | null>(null);
   const [thumbs, setThumbs] = useState<string[] | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
+  const runId = useRef(0);
 
   const preset = presets.data?.[0];
   const seeded = useRef(false);
@@ -112,6 +113,8 @@ export function Classify({ active: _active }: { active: boolean }) {
     (mode === "split" ? isPdf : !!file || !!text.trim());
 
   async function run() {
+    // Late thumbnail renders from an earlier run must not paint this one.
+    const thisRun = ++runId.current;
     setBusy(true);
     setError(null);
     setClassified(null);
@@ -135,8 +138,8 @@ export function Classify({ active: _active }: { active: boolean }) {
         // The render route clamps dpi to >= 72; past 40 pages the strip shows number tiles.
         const pages = Array.from({ length: Math.min(result.page_count, 40) }, (_, i) => i + 1);
         renderDocument(content, file.name, 72, pages)
-          .then((r) => setThumbs(r.images))
-          .catch(() => setThumbs(null));
+          .then((r) => runId.current === thisRun && setThumbs(r.images))
+          .catch(() => runId.current === thisRun && setThumbs(null));
       }
     } catch (err) {
       setError(
