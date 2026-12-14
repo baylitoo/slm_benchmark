@@ -6,8 +6,8 @@ and never leave this module except as a decrypted ``Connector`` handed to
 ``delivery.deliver``. The delivery log keeps size and hash, never the payload.
 Tables are created on first use (race-safe), so ``init_engine`` needs no edit.
 
-``scope`` follows the runs API: ``None`` sees every tenant (operator /
-unauthenticated single-user mode), a tenant id sees only its own rows.
+Connectors are strictly per tenant: every lookup is by ``(tenant_id, name)``
+and nothing here ever crosses tenants, operator keys included.
 """
 
 from __future__ import annotations
@@ -16,9 +16,10 @@ import datetime as dt
 import json
 import threading
 import uuid
+from collections.abc import Awaitable, Callable
 from typing import Any
 
-from sqlalchemy import JSON, DateTime, Integer, String, Table, Text, select
+from sqlalchemy import JSON, DateTime, Integer, String, Table, Text, UniqueConstraint, select
 from sqlalchemy import text as sa_text
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import IntegrityError
@@ -30,6 +31,7 @@ from docie_bench.platform.workflows.delivery import (
     Connector,
     DeliveryContext,
     DeliveryResult,
+    deliver,
     validate_config,
 )
 from docie_bench.storage.db import Base, isoformat, session_scope
@@ -60,11 +62,10 @@ def utcnow() -> dt.datetime:
 
 class WorkflowConnectorRow(Base):
     __tablename__ = "workflow_connectors"
+    __table_args__ = (UniqueConstraint("tenant_id", "name", name="uq_workflow_connector_name"),)
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
-    # Names are unique across tenants so a workflow step can name its connector
-    # unambiguously when it runs under the operator service key.
-    name: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    name: Mapped[str] = mapped_column(String(64), index=True)
     tenant_id: Mapped[str] = mapped_column(String(128), index=True, default="anonymous")
     kind: Mapped[str] = mapped_column(String(16))
     description: Mapped[str] = mapped_column(Text, default="")
@@ -146,10 +147,10 @@ def _view(row: WorkflowConnectorRow) -> dict[str, Any]:
     }
 
 
-def _find(session: Session, name: str, scope: str | None) -> WorkflowConnectorRow:
-    query = select(WorkflowConnectorRow).where(WorkflowConnectorRow.name == name)
-    if scope is not None:
-        query = query.where(WorkflowConnectorRow.tenant_id == scope)
+def _find(session: Session, name: str, tenant_id: str) -> WorkflowConnectorRow:
+    query = select(WorkflowConnectorRow).where(
+        WorkflowConnectorRow.tenant_id == tenant_id, WorkflowConnectorRow.name == name
+    )
     row = session.execute(query).scalar_one_or_none()
     if row is None:
         raise ConnectorNotFoundError(f"connector {name!r} does not exist")
@@ -219,7 +220,7 @@ def create_connector(
 def update_connector(
     name: str,
     *,
-    scope: str | None,
+    tenant_id: str,
     config: dict[str, Any],
     secrets: dict[str, str | None] | None = None,
     clear_secrets: list[str] | None = None,
@@ -230,7 +231,7 @@ def update_connector(
     given = secrets or {}
     with session_scope() as raw:
         session = _ready(raw)
-        row = _find(session, name, scope)
+        row = _find(session, name, tenant_id)
         normalized = validate_config(row.kind, config)
         _check_secret_keys(row.kind, {**given, **dict.fromkeys(clear_secrets or [])})
         changed = {k: v for k, v in given.items() if v}
@@ -257,41 +258,43 @@ def _open(row: WorkflowConnectorRow) -> dict[str, str]:
     return {str(k): str(v) for k, v in opened.items()}
 
 
-def list_connectors(scope: str | None) -> list[dict[str, Any]]:
+def list_connectors(tenant_id: str) -> list[dict[str, Any]]:
     with session_scope() as raw:
         session = _ready(raw)
-        query = select(WorkflowConnectorRow).order_by(WorkflowConnectorRow.name)
-        if scope is not None:
-            query = query.where(WorkflowConnectorRow.tenant_id == scope)
+        query = (
+            select(WorkflowConnectorRow)
+            .where(WorkflowConnectorRow.tenant_id == tenant_id)
+            .order_by(WorkflowConnectorRow.name)
+        )
         return [_view(row) for row in session.execute(query).scalars()]
 
 
-def get_connector(name: str, *, scope: str | None) -> dict[str, Any]:
+def get_connector(name: str, *, tenant_id: str) -> dict[str, Any]:
     with session_scope() as raw:
-        return _view(_find(_ready(raw), name, scope))
+        return _view(_find(_ready(raw), name, tenant_id))
 
 
-def load_connector(name: str, *, scope: str | None) -> Connector:
+def load_connector(name: str, *, tenant_id: str) -> Connector:
     """The connector with decrypted secrets, for ``delivery.deliver`` only."""
     with session_scope() as raw:
-        row = _find(_ready(raw), name, scope)
+        row = _find(_ready(raw), name, tenant_id)
         return Connector(
             name=row.name, kind=row.kind, config=dict(row.config_json or {}), secrets=_open(row)
         )
 
 
-def delete_connector(name: str, *, scope: str | None) -> None:
+def delete_connector(name: str, *, tenant_id: str) -> None:
     with session_scope() as raw:
         session = _ready(raw)
-        session.delete(_find(session, name, scope))
+        session.delete(_find(session, name, tenant_id))
 
 
 def record_delivery(
-    name: str, ctx: DeliveryContext, result: DeliveryResult, *, scope: str | None
+    name: str, ctx: DeliveryContext, result: DeliveryResult, *, tenant_id: str
 ) -> dict[str, Any]:
     with session_scope() as raw:
         session = _ready(raw)
-        connector = _find(session, name, scope)
+        connector = _find(session, name, tenant_id)
         now = utcnow()
         row = WorkflowDeliveryRow(
             id=f"dlv_{uuid.uuid4().hex}",
@@ -342,13 +345,58 @@ def _delivery_view(row: WorkflowDeliveryRow) -> dict[str, Any]:
 
 
 def list_deliveries(
-    *, scope: str | None, connector: str | None = None, limit: int = 50
+    *, tenant_id: str, connector: str | None = None, limit: int = 50
 ) -> list[dict[str, Any]]:
     with session_scope() as raw:
         session = _ready(raw)
-        query = select(WorkflowDeliveryRow).order_by(WorkflowDeliveryRow.created_at.desc())
-        if scope is not None:
-            query = query.where(WorkflowDeliveryRow.tenant_id == scope)
+        query = (
+            select(WorkflowDeliveryRow)
+            .where(WorkflowDeliveryRow.tenant_id == tenant_id)
+            .order_by(WorkflowDeliveryRow.created_at.desc())
+        )
         if connector:
             query = query.where(WorkflowDeliveryRow.connector_name == connector)
         return [_delivery_view(row) for row in session.execute(query.limit(limit)).scalars()]
+
+
+async def deliver_and_log(
+    name: str, payload: Any, ctx: DeliveryContext, *, tenant_id: str
+) -> dict[str, Any]:
+    """Deliver through ``tenant_id``'s connector ``name`` and log it: the API
+    and the workflow ``deliver`` step both go through here."""
+    connector = load_connector(name, tenant_id=tenant_id)
+    result = await deliver(connector, payload, ctx)
+    logged = record_delivery(name, ctx, result, tenant_id=tenant_id)
+    return {**result.model_dump(), "delivery_id": logged["id"]}
+
+
+def deliver_step_runner(
+    tenant_id: str, error_type: type[Exception] = RuntimeError
+) -> Callable[[dict[str, Any]], Awaitable[Any]]:
+    """Runner for a ``deliver`` workflow step, bound to the run's tenant.
+
+    Params: ``connector`` (name), ``payload`` (usually ``{{steps.<id>.output}}``),
+    optional ``workflow``, ``run_id``, ``step_id``, ``filename``. The executor
+    must build it with the run's own ``tenant_id``; the connector is resolved
+    in that tenant only, whatever key the worker runs under.
+    """
+
+    async def run(params: dict[str, Any]) -> Any:
+        name = str(params.get("connector") or "").strip()
+        if not name:
+            raise error_type("deliver step needs a 'connector' name")
+        ctx = DeliveryContext(
+            workflow=str(params.get("workflow") or "workflow"),
+            run_id=params.get("run_id") or None,
+            step_id=params.get("step_id") or None,
+            filename=params.get("filename") or None,
+        )
+        try:
+            outcome = await deliver_and_log(name, params.get("payload"), ctx, tenant_id=tenant_id)
+        except ConnectorStoreError as exc:
+            raise error_type(str(exc)) from exc
+        if outcome["status"] != "succeeded":
+            raise error_type(f"delivery to '{name}' failed: {outcome.get('error')}")
+        return outcome
+
+    return run

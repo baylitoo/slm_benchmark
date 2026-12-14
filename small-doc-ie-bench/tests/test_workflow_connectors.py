@@ -15,7 +15,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from docie_bench.platform.workflows import connectors_api
+from docie_bench.platform.workflows import connector_store, connectors_api
 from docie_bench.platform.workflows.delivery import (
     Connector,
     DeliveryContext,
@@ -195,11 +195,11 @@ def encryption_key(monkeypatch: pytest.MonkeyPatch):
     get_settings.cache_clear()
 
 
-def _client(tenant: str) -> TestClient:
+def _client(tenant: str, *, operator: bool = False) -> TestClient:
     app = FastAPI()
     app.include_router(connectors_api.router)
     app.dependency_overrides[tenant_guard] = lambda: TenantContext(
-        tenant_id=tenant, authenticated=True
+        tenant_id=tenant, authenticated=True, operator=operator
     )
     return TestClient(app)
 
@@ -216,7 +216,7 @@ def test_secrets_are_write_only_and_survive_a_blank_update(
     async def fake_deliver(connector: Connector, payload: Any, ctx: DeliveryContext) -> Any:
         return await deliver(connector, payload, ctx, transports=_transports(handler, []))
 
-    monkeypatch.setattr(connectors_api, "deliver", fake_deliver)
+    monkeypatch.setattr(connector_store, "deliver", fake_deliver)
     acme = _client("acme")
     created = acme.post(
         "/v1/workflows/connectors",
@@ -283,37 +283,47 @@ def test_secret_without_encryption_key_is_refused(
     assert bad.status_code == 422
 
 
-async def test_deliver_step_runner_goes_through_the_api(
+async def test_deliver_step_runner_never_crosses_tenants(
     database: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from docie_bench.platform.workflows.delivery import deliver_step_runner
-
-    posted: list[bytes] = []
+    posted: list[httpx.Request] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
-        posted.append(request.content)
+        posted.append(request)
         return httpx.Response(200)
 
     async def fake_deliver(connector: Connector, payload: Any, ctx: DeliveryContext) -> Any:
         return await deliver(connector, payload, ctx, transports=_transports(handler, []))
 
-    monkeypatch.setattr(connectors_api, "deliver", fake_deliver)
-    app = _client("acme").app
+    monkeypatch.setattr(connector_store, "deliver", fake_deliver)
+    for tenant, host in (("acme", "erp.acme.example"), ("globex", "erp.globex.example")):
+        created = _client(tenant).post(
+            "/v1/workflows/connectors",
+            json={"name": "erp-hook", "kind": "webhook", "config": {"url": f"https://{host}/in"}},
+        )
+        assert created.status_code == 201, created.text
     _client("acme").post(
         "/v1/workflows/connectors",
-        json={"name": "erp-hook", "kind": "webhook", "config": {"url": "https://erp.example.com/in"}},
-    )
-    runner = deliver_step_runner(
-        lambda: httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t")
-    )
-    outcome = await runner(
-        {"connector": "erp-hook", "payload": {"total": 3}, "workflow": "inv", "run_id": "wfr_7"}
+        json={"name": "acme-only", "kind": "webhook", "config": {"url": "https://erp.acme.example/x"}},
     )
 
+    globex_step = connector_store.deliver_step_runner("globex")
+    outcome = await globex_step(
+        {"connector": "erp-hook", "payload": {"total": 3}, "workflow": "inv", "run_id": "wfr_7"}
+    )
     assert outcome["status"] == "succeeded"
-    assert json.loads(posted[0])["run_id"] == "wfr_7"
-    with pytest.raises(RuntimeError, match="connector 'missing'"):
-        await runner({"connector": "missing", "payload": {}})
+    assert posted[-1].url.host == "erp.globex.example"
+    assert json.loads(posted[-1].content)["run_id"] == "wfr_7"
+    with pytest.raises(RuntimeError, match="'acme-only' does not exist"):
+        await globex_step({"connector": "acme-only", "payload": {}})
+
+    # The API is per tenant too: an operator key does not widen it.
+    operator = _client("globex", operator=True)
+    assert operator.post("/v1/workflows/connectors/acme-only/test").status_code == 404
+    assert [c["name"] for c in operator.get("/v1/workflows/connectors").json()["connectors"]] == [
+        "erp-hook"
+    ]
+    assert len(posted) == 1
 
 
 def test_s3_connector_without_credentials_is_refused(

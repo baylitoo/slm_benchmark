@@ -502,42 +502,8 @@ async def deliver(
     return result
 
 
-_DELIVER_CONTEXT = ("workflow", "run_id", "step_id", "filename")
-
 SAMPLE_PAYLOAD: list[dict[str, Any]] = [
     {"document": "invoice-0001.pdf", "supplier": "Acme SARL", "total": 1250.0, "currency": "EUR"},
     {"document": "invoice-0002.pdf", "supplier": "Globex SAS", "total": 89.9, "currency": "EUR"},
 ]
 
-
-def deliver_step_runner(
-    client_factory: Callable[[], httpx.AsyncClient],
-    error_type: type[Exception] = RuntimeError,
-) -> Callable[[dict[str, Any]], Awaitable[Any]]:
-    """Runner for a ``deliver`` workflow step.
-
-    Params: ``connector`` (name), ``payload`` (usually ``{{steps.<id>.output}}``),
-    optional ``workflow``, ``run_id``, ``step_id``, ``filename``. Goes through
-    ``POST /v1/workflows/connectors/{name}/deliver`` so the tenant guard scopes
-    the lookup and the delivery is logged like any other.
-    """
-
-    async def run(params: dict[str, Any]) -> Any:
-        name = str(params.get("connector") or "").strip()
-        if not name:
-            raise error_type("deliver step needs a 'connector' name")
-        body = {
-            "payload": params.get("payload"),
-            **{k: params[k] for k in _DELIVER_CONTEXT if params.get(k)},
-        }
-        async with client_factory() as client:
-            response = await client.post(f"/v1/workflows/connectors/{name}/deliver", json=body)
-        if response.status_code >= 400:
-            detail = response.text[:300]
-            raise error_type(f"connector '{name}' (HTTP {response.status_code}): {detail}")
-        outcome = response.json()
-        if outcome.get("status") != "succeeded":
-            raise error_type(f"delivery to '{name}' failed: {outcome.get('error')}")
-        return outcome
-
-    return run

@@ -16,9 +16,8 @@ from docie_bench.platform.workflows.delivery import (
     TEMPLATE_VARS,
     DeliveryContext,
     DeliveryResult,
-    deliver,
 )
-from docie_bench.security import TenantContext, TenantDependency
+from docie_bench.security import TenantDependency
 from docie_bench.studio.key_crypto import KeyEncryptionUnavailableError, encryption_configured
 
 router = APIRouter(prefix="/v1/workflows", tags=["Workflows"])
@@ -94,10 +93,6 @@ class DeliveryOutcome(DeliveryResult):
     delivery_id: str
 
 
-def _scope(tenant: TenantContext) -> str | None:
-    return None if tenant.operator or not tenant.authenticated else tenant.tenant_id
-
-
 @contextmanager
 def _errors() -> Iterator[None]:
     try:
@@ -120,7 +115,7 @@ def _errors() -> Iterator[None]:
 @router.get("/connectors", response_model=ConnectorList)
 def list_connectors(tenant: TenantDependency) -> ConnectorList:
     with _errors():
-        rows = store.list_connectors(_scope(tenant))
+        rows = store.list_connectors(tenant.tenant_id)
     return ConnectorList(
         connectors=[ConnectorView.model_validate(r) for r in rows],
         encryption_configured=encryption_configured(),
@@ -149,13 +144,13 @@ def list_deliveries(
     limit: int = Query(default=50, ge=1, le=500),
 ) -> list[dict[str, Any]]:
     with _errors():
-        return store.list_deliveries(scope=_scope(tenant), connector=connector, limit=limit)
+        return store.list_deliveries(tenant_id=tenant.tenant_id, connector=connector, limit=limit)
 
 
 @router.get("/connectors/{name}", response_model=ConnectorView)
 def get_connector(name: str, tenant: TenantDependency) -> dict[str, Any]:
     with _errors():
-        return store.get_connector(name, scope=_scope(tenant))
+        return store.get_connector(name, tenant_id=tenant.tenant_id)
 
 
 @router.put("/connectors/{name}", response_model=ConnectorView)
@@ -165,7 +160,7 @@ def update_connector(
     with _errors():
         return store.update_connector(
             name,
-            scope=_scope(tenant),
+            tenant_id=tenant.tenant_id,
             config=payload.config,
             secrets=payload.secrets,
             clear_secrets=payload.clear_secrets,
@@ -176,37 +171,34 @@ def update_connector(
 @router.delete("/connectors/{name}", status_code=204)
 def delete_connector(name: str, tenant: TenantDependency) -> Response:
     with _errors():
-        store.delete_connector(name, scope=_scope(tenant))
+        store.delete_connector(name, tenant_id=tenant.tenant_id)
     return Response(status_code=204)
 
 
 async def _deliver(
-    name: str, payload: Any, ctx: DeliveryContext, scope: str | None
+    name: str, payload: Any, ctx: DeliveryContext, tenant_id: str
 ) -> DeliveryOutcome:
     with _errors():
-        connector = store.load_connector(name, scope=scope)
-    result = await deliver(connector, payload, ctx)
-    with _errors():
-        logged = store.record_delivery(name, ctx, result, scope=scope)
-    return DeliveryOutcome(**result.model_dump(), delivery_id=logged["id"])
+        outcome = await store.deliver_and_log(name, payload, ctx, tenant_id=tenant_id)
+    return DeliveryOutcome.model_validate(outcome)
 
 
 @router.post("/connectors/{name}/test", response_model=DeliveryOutcome)
 async def test_connector(name: str, tenant: TenantDependency) -> DeliveryOutcome:
     """Send a small sample payload through the connector and log it as a test."""
     ctx = DeliveryContext(workflow="connector-test", step_id="test", test=True)
-    return await _deliver(name, SAMPLE_PAYLOAD, ctx, _scope(tenant))
+    return await _deliver(name, SAMPLE_PAYLOAD, ctx, tenant.tenant_id)
 
 
 @router.post("/connectors/{name}/deliver", response_model=DeliveryOutcome)
 async def deliver_payload(
     name: str, payload: DeliverRequest, tenant: TenantDependency
 ) -> DeliveryOutcome:
-    """Deliver a payload now (the ``deliver`` workflow step calls this)."""
+    """Deliver a payload now through the caller's own connector."""
     ctx = DeliveryContext(
         workflow=payload.workflow,
         run_id=payload.run_id,
         step_id=payload.step_id,
         filename=payload.filename,
     )
-    return await _deliver(name, payload.payload, ctx, _scope(tenant))
+    return await _deliver(name, payload.payload, ctx, tenant.tenant_id)
