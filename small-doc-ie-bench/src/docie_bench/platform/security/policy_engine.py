@@ -15,7 +15,7 @@ import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from fnmatch import fnmatchcase
-from typing import Literal
+from typing import Any, Literal
 
 import httpx
 from pydantic import BaseModel, Field, field_validator
@@ -445,6 +445,13 @@ def _default_resolver(selector: str) -> ModelProfile:
     return resolve_extraction_profile(model_profile=selector)
 
 
+def _task_flags(task: str, verdict: Any) -> list[str]:
+    # ``response_refusal`` labels are refusal/compliance: a refusal is the hit.
+    if task == "response_refusal":
+        return [f"{task}:refusal"] if str(verdict).strip().lower() == "refusal" else []
+    return moderation_flags({task: verdict})
+
+
 async def gather_guard_signals(
     spec: PolicySpec,
     text: str,
@@ -463,10 +470,13 @@ async def gather_guard_signals(
     wants_pii = spec.pii.mode != "none"
     if not tasks and not wants_pii:
         return None
+    # Upstream error text can echo the input or internal endpoints: keep it out
+    # of the message, which reaches decisions, simulations and logs.
+    unavailable = f"guard model {spec.guard_model!r} is unavailable"
     try:
         profile = (resolve or _default_resolver)(spec.guard_model)
     except Exception as exc:  # noqa: BLE001 - resolver raises several unrelated types
-        raise PolicyGuardError(f"guard model {spec.guard_model!r} is unavailable: {exc}") from exc
+        raise PolicyGuardError(unavailable) from exc
     labels = labels_from_entities(list(spec.pii.entities or pii.PII_TYPES)) if wants_pii else None
     try:
         result = await guard_analyze(
@@ -477,9 +487,9 @@ async def gather_guard_signals(
             tasks=tasks or None,
         )
     except GuardAnalysisError as exc:
-        raise PolicyGuardError(exc.message) from exc
+        raise PolicyGuardError(unavailable) from exc
     moderation = {
-        task: moderation_flags({task: result.moderation[task]})
+        task: _task_flags(task, result.moderation[task])
         for task in tasks
         if task in result.moderation
     }
@@ -499,6 +509,9 @@ async def evaluate_with_guard(
     """``evaluate`` after the guard round-trip; a failed guard blocks."""
     if policy is None:
         return Decision(action="allow", surface=surface)
+    limit = policy.spec.max_input_chars
+    if limit is not None and len(text) > limit:
+        return evaluate(policy, text, model=model, surface=surface, matched_by=matched_by)
     try:
         signals = await gather_guard_signals(
             policy.spec, text, http_client=http_client, resolve=resolve

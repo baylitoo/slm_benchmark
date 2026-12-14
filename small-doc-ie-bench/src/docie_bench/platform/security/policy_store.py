@@ -11,10 +11,11 @@ import uuid
 import weakref
 from typing import Any
 
-from sqlalchemy import JSON, Boolean, DateTime, String, Table, UniqueConstraint, select
+from sqlalchemy import JSON, Boolean, DateTime, Index, String, Table, UniqueConstraint, select
 from sqlalchemy import inspect as sa_inspect
 from sqlalchemy import text as sa_text
 from sqlalchemy.engine import Engine
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Mapped, Session, mapped_column
 from sqlalchemy.schema import CreateIndex, CreateTable
 
@@ -29,6 +30,7 @@ from docie_bench.studio.models import ApiKeyRecord, isoformat, utcnow
 
 # Arbitrary-but-stable advisory-lock key ("docie security policies").
 _POLICY_LOCK_KEY = 0x0D0C1E696
+_ENABLED_DEFAULT = sa_text("enabled AND is_default")
 
 
 class SecurityPolicyRecord(Base):
@@ -36,7 +38,18 @@ class SecurityPolicyRecord(Base):
     ``is_default`` are copied out so the default-uniqueness check is a query."""
 
     __tablename__ = "security_policies"
-    __table_args__ = (UniqueConstraint("tenant_id", "name", name="uq_security_policy_name"),)
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "name", name="uq_security_policy_name"),
+        # At most one enabled default per tenant, enforced by the database so
+        # two concurrent writes cannot both pass ``_check_conflicts``.
+        Index(
+            "uq_security_policy_default",
+            "tenant_id",
+            unique=True,
+            postgresql_where=_ENABLED_DEFAULT,
+            sqlite_where=_ENABLED_DEFAULT,
+        ),
+    )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
     tenant_id: Mapped[str] = mapped_column(String(128), index=True)
@@ -131,6 +144,15 @@ def _check_conflicts(
             )
 
 
+def _flush(session: Session, tenant_id: str) -> None:
+    try:
+        session.flush()
+    except IntegrityError as exc:
+        raise PolicyConflictError(
+            f"tenant {tenant_id!r} already has a policy with this name or an enabled default"
+        ) from exc
+
+
 def _owned(session: Session, policy_id: str, scope: str | None) -> SecurityPolicyRecord | None:
     row = session.get(SecurityPolicyRecord, policy_id)
     if row is None or (scope is not None and row.tenant_id != scope):
@@ -172,7 +194,7 @@ def create_policy(spec: PolicySpec, *, tenant_id: str) -> dict[str, Any]:
         row = SecurityPolicyRecord(id=str(uuid.uuid4()), tenant_id=tenant_id)
         _write(row, spec)
         session.add(row)
-        session.flush()
+        _flush(session, tenant_id)
         return _view(row)
 
 
@@ -188,7 +210,7 @@ def update_policy(
         _check_conflicts(session, spec, row.tenant_id, row.id)
         _write(row, spec)
         row.updated_at = utcnow()
-        session.flush()
+        _flush(session, row.tenant_id)
         return _view(row)
 
 

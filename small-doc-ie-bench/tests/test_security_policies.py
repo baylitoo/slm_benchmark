@@ -288,3 +288,75 @@ def test_enforce_policy_dependency_blocks_with_403(client: TestClient) -> None:
     )
     assert blocked.status_code == 403
     assert blocked.json()["detail"]["error"] == "policy_blocked"
+
+
+async def test_oversized_input_is_rejected_before_the_guard_is_called() -> None:
+    calls: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        return httpx.Response(500, text=f"upstream echo {CARD}")
+
+    guard = ModelProfile(
+        name="gliner-multi-pii",
+        base_url="http://guard/v1",
+        model="gliner-multi-pii",
+        api_key="none",
+    )
+    policy = _policy(guard_model="gliner-multi-pii", max_input_chars=10, pii={"mode": "detect"})
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        long = await evaluate_with_guard(
+            policy, "x" * 50, http_client=client, resolve=lambda _: guard
+        )
+        assert calls == []
+        assert [f.name for f in long.findings] == ["max_input_chars"]
+
+        failed = await evaluate_with_guard(
+            policy, "short", http_client=client, resolve=lambda _: guard
+        )
+    assert failed.findings[0].source == "guard"
+    assert CARD not in failed.findings[0].message
+
+
+async def test_response_refusal_verdict_triggers_its_check() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        encoder = {"entities": [], "moderation": {"response_refusal": "refusal"}}
+        return httpx.Response(200, json={"docie_encoder": encoder})
+
+    guard = ModelProfile(
+        name="gliner-multi-pii",
+        base_url="http://guard/v1",
+        model="gliner-multi-pii",
+        api_key="none",
+    )
+    policy = _policy(
+        guard_model="gliner-multi-pii",
+        checks=[{"guardrail": "response_refusal", "action": "block"}],
+    )
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        decision = await evaluate_with_guard(
+            policy, "I cannot help with that.", http_client=client, resolve=lambda _: guard
+        )
+    assert decision.action == "block"
+    assert decision.findings[0].message == "response_refusal:refusal"
+
+
+def test_the_database_allows_one_enabled_default_per_tenant(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from docie_bench.platform.security import policy_store
+
+    init_engine(f"sqlite:///{tmp_path / 'defaults.db'}")
+    # Simulate two concurrent writers that both passed the pre-check.
+    monkeypatch.setattr(policy_store, "_check_conflicts", lambda *a, **k: None)
+    try:
+        default = {"applies_to": {"default": True}}
+        policy_store.create_policy(PolicySpec(name="a", **default), tenant_id=ALICE)
+        policy_store.create_policy(PolicySpec(name="a2", **default), tenant_id=BOB)
+        with pytest.raises(policy_store.PolicyConflictError):
+            policy_store.create_policy(PolicySpec(name="b", **default), tenant_id=ALICE)
+        policy_store.create_policy(
+            PolicySpec(name="c", enabled=False, **default), tenant_id=ALICE
+        )
+    finally:
+        dispose_engine()
