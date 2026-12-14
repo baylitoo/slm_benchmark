@@ -1,1 +1,57 @@
-export const FR_PII: Record<string, string> = {};
+export const FR_PII: Record<string, string> = {
+  "PII detection": "Détection de données personnelles",
+  "Find personal data in text with checksum-validated rules and an optional encoder model.":
+    "Repérez les données personnelles d'un texte avec des règles à somme de contrôle et, en option, un modèle encodeur.",
+  Detect: "Détecter",
+  Text: "Texte",
+  "Load sample": "Charger un exemple",
+  "Text to analyze": "Texte à analyser",
+  "Paste an email, invoice or support ticket…": "Collez un e-mail, une facture ou un ticket de support…",
+  Analyzers: "Analyseurs",
+  "Pattern rules": "Règles de motifs",
+  "Emails, phones, IBAN, cards, national and French business IDs.":
+    "E-mails, téléphones, IBAN, cartes, identifiants nationaux et SIRET/SIREN/TVA.",
+  "Encoder model": "Modèle encodeur",
+  "Names, organizations, addresses and more, from a deployed encoder.":
+    "Noms, organisations, adresses et plus, via un encodeur déployé.",
+  Model: "Modèle",
+  "No encoder deployed": "Aucun encodeur déployé",
+  "No encoder model is deployed.": "Aucun modèle encodeur n'est déployé.",
+  "Minimum score": "Score minimum",
+  "Spans scored below this are dropped.": "Les segments sous ce score sont ignorés.",
+  "No analysis yet": "Aucune analyse pour l'instant",
+  "Paste text or load the sample, then run Detect.":
+    "Collez un texte ou chargez l'exemple, puis lancez Détecter.",
+  "Highlighted text": "Texte surligné",
+  spans: "segments",
+  Legend: "Légende",
+  Type: "Type",
+  Offsets: "Positions",
+  Score: "Score",
+  Analyzer: "Analyseur",
+  Rules: "Règles",
+  "No personal data found": "Aucune donnée personnelle trouvée",
+  "Try another analyzer or fewer entity filters.":
+    "Essayez un autre analyseur ou moins de filtres d'entités.",
+  "Email address": "Adresse e-mail",
+  "Bank account number (IBAN, mod-97 checked)": "Numéro de compte (IBAN, contrôle mod-97)",
+  "Payment card number (Luhn checked)": "Numéro de carte bancaire (contrôle de Luhn)",
+  "US SSN or French social security number (NIR)": "SSN américain ou numéro de sécurité sociale (NIR)",
+  "Phone number (international, French or North-American form)":
+    "Numéro de téléphone (international, français ou nord-américain)",
+  "IPv4 address": "Adresse IPv4",
+  "French establishment number (SIRET, keyword-anchored, Luhn checked)":
+    "Numéro d'établissement (SIRET, après le mot-clé, contrôle de Luhn)",
+  "French company number (SIREN, keyword-anchored, Luhn checked)":
+    "Numéro d'entreprise (SIREN, après le mot-clé, contrôle de Luhn)",
+  "French intra-community VAT number (key checked)": "Numéro de TVA intracommunautaire (clé contrôlée)",
+  "Person name": "Nom de personne",
+  "Company or organization name": "Nom d'entreprise ou d'organisation",
+  "Postal address": "Adresse postale",
+  "Date of birth": "Date de naissance",
+  "Phone number": "Numéro de téléphone",
+  "Bank account number": "Numéro de compte bancaire",
+  "Payment card number": "Numéro de carte bancaire",
+  "National identifier": "Identifiant national",
+  "Passport number": "Numéro de passeport",
+};
