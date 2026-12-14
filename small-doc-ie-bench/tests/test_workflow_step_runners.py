@@ -432,3 +432,33 @@ def test_every_catalog_param_is_accepted_and_translated(kind: str) -> None:
     path, expected = WIRE[kind]
     sent = dict(seen)[path]
     assert {k: sent.get(k) for k in expected} == expected
+
+
+def test_parse_uploads_a_trigger_file_from_the_artifact_store(
+    tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from docie_bench.studio import store as studio_store
+
+    blobs = studio_store.ArtifactBlobStore(tmp_path / "artifacts")
+    blob = blobs.put(name="inv-2041.pdf", content=PDF, media_type="application/pdf")
+    monkeypatch.setattr(studio_store, "default_blob_store", lambda: blobs)
+    trigger_input = {
+        "_trigger": {
+            "id": "trg_1",
+            "kind": "webhook",
+            "files": [
+                {"name": "inv-2041.pdf", "relkey": blob.relkey, "sha256": blob.sha256,
+                 "size_bytes": len(PDF), "media_type": "application/pdf"}
+            ],
+        }
+    }
+    platform = FakePlatform()
+    spec = WorkflowSpec.model_validate(
+        {"name": "x", "steps": [{"id": "parse", "kind": "parse",
+                                 "params": {"document": "{{input._trigger.files.0}}"}}]}
+    )
+    run = asyncio.run(execute(spec, trigger_input, _runners(platform)))
+
+    assert run.status == "succeeded", run.steps[0].error
+    assert platform.seen == [("/v1/documents/parse", "multipart")]
+    assert run.steps[0].output["filename"] == "inv-2041.pdf"

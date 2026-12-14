@@ -23,6 +23,9 @@ text-taking steps read its ``text`` / ``markdown`` / ``pages`` / ``chunks`` / ``
 
 A document (parse ``document``; an embed or extract ``input`` that is a file) is one of:
 
+* a stored file ``{"name": "inv.pdf", "relkey": "<key>", "media_type": ...}``, read
+  from the artifact store (what triggers put in ``{{input._trigger.files.0}}``;
+  a list of them means its first file);
 * ``{"filename": "inv.pdf", "content_b64": "<base64>"}`` (the embed API's file shape);
 * a ``data:<mime>;base64,<...>`` URI;
 * a platform artifact path, ``/v1/studio/artifacts/<id>``, read through the API;
@@ -38,6 +41,7 @@ tenant guard admits them when auth is on.
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import binascii
 import contextlib
@@ -208,8 +212,10 @@ class Document:
 
 
 def is_document_ref(value: Any) -> bool:
+    if isinstance(value, list):
+        return bool(value) and is_document_ref(value[0])
     if isinstance(value, dict):
-        return "content_b64" in value
+        return "content_b64" in value or isinstance(value.get("relkey"), str)
     if isinstance(value, str):
         return value.strip().startswith(("data:", ARTIFACT_PREFIX, "http://", "https://"))
     return False
@@ -223,6 +229,20 @@ def _filename_for(name: str, content_type: str) -> str:
     return f"{leaf or 'document'}{ext}"
 
 
+async def _load_stored(ref: dict[str, Any]) -> Document:
+    """A trigger's file (``{name, relkey, media_type, ...}``) from the artifact store."""
+    from docie_bench.studio.store import default_blob_store
+
+    relkey = str(ref["relkey"])
+    try:
+        raw = await asyncio.to_thread(default_blob_store().read, relkey)
+    except (FileNotFoundError, ValueError) as exc:
+        raise StepError(f"stored file {relkey} is not in the artifact store") from exc
+    name = str(ref.get("name") or ref.get("filename") or relkey)
+    mime = str(ref.get("media_type") or mimetypes.guess_type(name)[0] or "application/octet-stream")
+    return Document(_filename_for(name, mime), raw, mime)
+
+
 def _disposition_filename(response: httpx.Response) -> str | None:
     match = re.search(r'filename="?([^";]+)"?', response.headers.get("content-disposition", ""))
     return unquote(match.group(1)) if match else None
@@ -230,6 +250,10 @@ def _disposition_filename(response: httpx.Response) -> str | None:
 
 async def load_document(value: Any, platform: ClientFactory, fetch: ClientFactory) -> Document:
     """Resolve a document reference (see the module docstring) to its bytes."""
+    if isinstance(value, list) and value:
+        value = value[0]
+    if isinstance(value, dict) and isinstance(value.get("relkey"), str):
+        return await _load_stored(value)
     if isinstance(value, dict) and "content_b64" in value:
         filename = str(value.get("filename") or "document")
         try:
@@ -240,8 +264,8 @@ async def load_document(value: Any, platform: ClientFactory, fetch: ClientFactor
         return Document(filename, raw, mime)
     if not is_document_ref(value):
         raise StepError(
-            "a document must be {filename, content_b64}, a data: URI, "
-            f"an {ARTIFACT_PREFIX}<id> path or an http(s) URL"
+            "a document must be a stored file {relkey, ...}, {filename, content_b64}, "
+            f"a data: URI, an {ARTIFACT_PREFIX}<id> path or an http(s) URL"
         )
     ref = str(value).strip()
     if ref.startswith("data:"):
