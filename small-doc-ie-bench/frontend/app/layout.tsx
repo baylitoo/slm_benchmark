@@ -8,7 +8,9 @@ import { BRAND } from "@/lib/brand";
 // ports and figures. The files ship in app/fonts (SIL OFL 1.1), so a build
 // never fetches fonts from the network. Each family is split in two subsets
 // by unicode-range, as the hosted version is, so the browser downloads the
-// extended-Latin file only when a page needs it.
+// extended-Latin file only when a page needs it. No generated fallback
+// family per subset: it would sit between the two subsets in the stack and
+// take the extended-Latin characters before the second file is reached.
 
 const sans = localFont({
   src: [
@@ -18,6 +20,7 @@ const sans = localFont({
     { path: "./fonts/ibm-plex-sans-latin-700-normal.woff2", weight: "700", style: "normal" },
   ],
   display: "swap",
+  adjustFontFallback: false,
   variable: "--font-plex-sans",
   declarations: [
     {
@@ -36,6 +39,7 @@ const sansExt = localFont({
     { path: "./fonts/ibm-plex-sans-latin-ext-700-normal.woff2", weight: "700", style: "normal" },
   ],
   display: "swap",
+  adjustFontFallback: false,
   variable: "--font-plex-sans-ext",
   declarations: [
     {
@@ -52,6 +56,7 @@ const mono = localFont({
     { path: "./fonts/ibm-plex-mono-latin-500-normal.woff2", weight: "500", style: "normal" },
   ],
   display: "swap",
+  adjustFontFallback: false,
   variable: "--font-plex-mono",
   declarations: [
     {
@@ -68,6 +73,7 @@ const monoExt = localFont({
     { path: "./fonts/ibm-plex-mono-latin-ext-500-normal.woff2", weight: "500", style: "normal" },
   ],
   display: "swap",
+  adjustFontFallback: false,
   variable: "--font-plex-mono-ext",
   declarations: [
     {
