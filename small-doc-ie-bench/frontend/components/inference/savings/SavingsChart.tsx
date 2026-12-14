@@ -9,12 +9,12 @@ const BAR = 10;
 const LABEL_W = 150;
 const VALUE_W = 96;
 const WIDTH = 640;
-const MAX_ROWS = 12;
 
-/** Paired horizontal bars per group: frontier cost (accent) vs self-hosted share (muted). */
+/** Paired horizontal bars per group: frontier cost (accent) vs self-hosted share (muted).
+ * The caller picks which groups to draw. */
 export function SavingsChart({ groups, currency }: { groups: SavingsGroup[]; currency: string }) {
   const { t, locale } = useI18n();
-  const rows = groups.slice(0, MAX_ROWS);
+  const rows = groups;
   const max = Math.max(...rows.map((g) => Math.max(g.frontier_cost, g.self_hosted_cost)), 0);
   const plot = WIDTH - LABEL_W - VALUE_W;
   const scale = (v: number) => (max > 0 ? Math.max((v / max) * plot, v > 0 ? 2 : 0) : 0);

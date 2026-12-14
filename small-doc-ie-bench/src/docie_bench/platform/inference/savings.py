@@ -1,8 +1,9 @@
 """Price the usage ledger at frontier rates and compare with the self-hosted cost.
 
 Rows without recorded token counts (streamed chat, some upstreams) are priced
-with the mean measured tokens of the same deployment+surface and counted as
-``estimated_requests``. The self-hosted cost (server-month x nodes, prorated
+with the mean measured tokens of the same deployment+surface (else the
+surface-wide mean) and counted as ``estimated_requests``; with no measured
+mean at all they are counted as unpriced. The self-hosted cost (server-month x nodes, prorated
 to the window) is spread across groups by request share.
 """
 
@@ -58,20 +59,48 @@ def price_for(book: PriceBook, deployment: str, surface: str) -> FrontierPrice |
     return by_id.get(ref) if ref else None
 
 
-def _means(rows: list[UsageRow]) -> dict[tuple[str, str], tuple[float | None, float | None]]:
-    sums: dict[tuple[str, str], list[int]] = {}
+Means = dict[tuple[str, ...], tuple[float | None, float | None]]
+
+
+def _means(rows: list[UsageRow]) -> Means:
+    """Mean measured prompt/completion tokens per (deployment, surface) and per (surface,)."""
+    sums: dict[tuple[str, ...], list[int]] = {}
     for row in rows:
-        acc = sums.setdefault((row.deployment, row.surface), [0, 0, 0, 0])
-        if row.prompt_tokens is not None:
-            acc[0] += row.prompt_tokens
-            acc[1] += 1
-        if row.completion_tokens is not None:
-            acc[2] += row.completion_tokens
-            acc[3] += 1
+        for key in ((row.deployment, row.surface), (row.surface,)):
+            acc = sums.setdefault(key, [0, 0, 0, 0])
+            if row.prompt_tokens is not None:
+                acc[0] += row.prompt_tokens
+                acc[1] += 1
+            if row.completion_tokens is not None:
+                acc[2] += row.completion_tokens
+                acc[3] += 1
     return {
         key: (acc[0] / acc[1] if acc[1] else None, acc[2] / acc[3] if acc[3] else None)
         for key, acc in sums.items()
     }
+
+
+def _tokens(row: UsageRow, means: Means) -> tuple[int, int, bool] | None:
+    """(prompt, completion, estimated); None when a missing count has no measured mean."""
+    local = means.get((row.deployment, row.surface), (None, None))
+    wide = means.get((row.surface,), (None, None))
+    estimated = False
+    prompt = row.prompt_tokens
+    if prompt is None:
+        mean = local[0] if local[0] is not None else wide[0]
+        if mean is None:
+            return None
+        prompt, estimated = round(mean), True
+    completion = row.completion_tokens
+    if completion is None:
+        if row.surface in _INPUT_ONLY:
+            completion = 0
+        else:
+            mean = local[1] if local[1] is not None else wide[1]
+            if mean is None:
+                return None
+            completion, estimated = round(mean), True
+    return prompt, completion, estimated
 
 
 def _group_key(row: UsageRow, group_by: str, key_labels: dict[str, str]) -> tuple[str, str]:
@@ -109,24 +138,17 @@ def compute_savings(
         price = price_for(book, row.deployment, row.surface)
         if price is None:
             continue
-        group.references.add(price.label)
-        group.priced_requests += 1
         if price.unit == "requests":
+            group.references.add(price.label)
+            group.priced_requests += 1
             group.frontier_usd += price.input_usd / 1000.0
             continue
-        prompt_mean, completion_mean = means.get((row.deployment, row.surface), (None, None))
-        estimated = False
-        prompt = row.prompt_tokens
-        if prompt is None:
-            prompt = round(prompt_mean or 0)
-            estimated = True
-        completion = row.completion_tokens
-        if completion is None:
-            if row.surface in _INPUT_ONLY:
-                completion = 0
-            else:
-                completion = round(completion_mean or 0)
-                estimated = True
+        tokens = _tokens(row, means)
+        if tokens is None:
+            continue
+        prompt, completion, estimated = tokens
+        group.references.add(price.label)
+        group.priced_requests += 1
         if estimated:
             group.estimated_requests += 1
         group.prompt_tokens += prompt
@@ -153,9 +175,9 @@ def compute_savings(
                 "prompt_tokens": group.prompt_tokens,
                 "completion_tokens": group.completion_tokens,
                 "references": sorted(group.references),
-                "frontier_cost": frontier,
-                "self_hosted_cost": self_hosted,
-                "savings": frontier - self_hosted,
+                "frontier_cost": round(frontier, 6),
+                "self_hosted_cost": round(self_hosted, 6),
+                "savings": round(frontier - self_hosted, 6),
             }
         )
     if group_by == "day":
@@ -178,9 +200,9 @@ def compute_savings(
             "unpriced_requests": sum(g.requests - g.priced_requests for g in groups.values()),
             "prompt_tokens": sum(g.prompt_tokens for g in groups.values()),
             "completion_tokens": sum(g.completion_tokens for g in groups.values()),
-            "frontier_cost": frontier_total,
-            "self_hosted_cost": self_hosted_total,
-            "savings": savings_total,
+            "frontier_cost": round(frontier_total, 6),
+            "self_hosted_cost": round(self_hosted_total, 6),
+            "savings": round(savings_total, 6),
             "monthly_savings": round(savings_total * per_month, 2),
             "annual_savings": round(savings_total * per_month * 12, 2),
         },

@@ -57,6 +57,20 @@ def test_compute_savings_prices_estimates_and_prorates() -> None:
     assert sum(g["self_hosted_cost"] for g in report["groups"]) == pytest.approx(146.0)
 
 
+def test_unmeasured_rows_fall_back_to_surface_mean_or_stay_unpriced() -> None:
+    book = default_price_book()
+    rows = [
+        _row("nuextract3", "chat", 2000, 100),
+        _row("lfm2.5-350m", "chat", None, None),  # no own measurements -> chat-wide mean
+        _row("lfm2.5-350m", "decide", None, None),  # nothing measured for decide -> unpriced
+    ]
+    report = compute_savings(rows, book, window_hours=24, group_by="model")
+    lfm = next(g for g in report["groups"] if g["key"] == "lfm2.5-350m")
+    assert lfm["prompt_tokens"] == 2000
+    assert lfm["estimated_requests"] == 1
+    assert lfm["unpriced_requests"] == 1
+
+
 def test_compute_savings_groups_by_key_and_day() -> None:
     book = default_price_book()
     rows = [
@@ -129,7 +143,8 @@ def test_savings_route_is_tenant_scoped_and_skips_errors(client: TestClient) -> 
     assert b_book["persisted"] is False
     b = client.get("/v1/inference/savings?window=24h", headers=HEADERS_B).json()
     assert b["totals"]["requests"] == 1
-    assert b["totals"]["frontier_cost"] == pytest.approx((1000 * 0.75 + 500 * 4.5) / 1e6 / 1.082)
+    expected = (1000 * 0.75 + 500 * 4.5) / 1e6 / 1.082
+    assert b["totals"]["frontier_cost"] == pytest.approx(expected, abs=1e-6)
 
     csv_text = client.get("/v1/inference/savings/report.csv?window=24h", headers=HEADERS_A).text
     assert csv_text.splitlines()[0].startswith("key,label,requests")

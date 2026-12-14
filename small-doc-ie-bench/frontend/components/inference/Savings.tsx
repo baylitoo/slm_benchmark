@@ -225,7 +225,10 @@ export function Savings({ active }: { active: boolean }) {
 
       {report && report.groups.length > 0 && (
         <Card className="mb-4">
-          <SavingsChart groups={report.groups} currency={currency} />
+          <SavingsChart
+            groups={groupBy === "day" ? report.groups.slice(-14) : report.groups.slice(0, 12)}
+            currency={currency}
+          />
         </Card>
       )}
 
