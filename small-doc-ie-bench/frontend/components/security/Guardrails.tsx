@@ -24,6 +24,7 @@ import { useAsync } from "@/lib/useAsync";
 import { useI18n } from "@/lib/i18n";
 import {
   getGuardrailChecks,
+  classifierDeployments,
   getGuardrailModels,
   runGuardrailCheck,
   type GuardrailCheckId,
@@ -244,10 +245,16 @@ export function Guardrails({ active: _active }: { active: boolean }) {
               >
                 <TextInput
                   id="guardrails-model"
+                  list="guardrails-model-options"
                   value={model}
                   onChange={(e) => setModel(e.target.value)}
                   placeholder="gliner2-guardrails"
                 />
+                <datalist id="guardrails-model-options">
+                  {classifierDeployments(models.data).map((name) => (
+                    <option key={name} value={name} />
+                  ))}
+                </datalist>
               </Field>
               <Field
                 label="Denied topics"

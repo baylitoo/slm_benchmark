@@ -40,6 +40,7 @@ PiiMode = Literal["none", "detect", "anonymize"]
 PiiOperator = Literal["replace", "mask", "redact", "hash"]
 MatchedBy = Literal["key", "label", "default"]
 PII_OPERATORS: tuple[str, ...] = ("replace", "mask", "redact", "hash")
+IRREVERSIBLE_OPERATORS = frozenset({"mask", "redact", "hash"})
 PII_TYPES: tuple[str, ...] = tuple(detection.REGEX_TYPES)
 CLASSIFIER_CHECKS: tuple[guardrails.CheckId, ...] = ("prompt_injection", "jailbreak")
 
@@ -49,6 +50,14 @@ _NAME_PATTERN = r"^[a-z0-9][a-z0-9_.-]{0,63}$"
 class CheckRule(BaseModel):
     guardrail: str = Field(min_length=1, max_length=64)
     action: CheckAction = "flag"
+    min_verdict: CheckAction = Field(
+        default="flag",
+        description=(
+            "Scored checks (prompt_injection, jailbreak): the guardrail verdict from which "
+            "the rule fires. 'flag' fires from the flag threshold up, 'block' only at the "
+            "block threshold. Ignored by checks that have no score."
+        ),
+    )
 
 
 class PiiRule(BaseModel):
@@ -165,6 +174,10 @@ _SECRET_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
 )
 
 
+def _scored_check(name: str) -> guardrails.CheckId:
+    return "jailbreak" if name == "jailbreak" else "prompt_injection"
+
+
 def _check_secrets(text: str) -> str | None:
     found = [label for label, pattern in _SECRET_PATTERNS if pattern.search(text)]
     return f"credential detected: {', '.join(found)}" if found else None
@@ -193,17 +206,29 @@ class CheckerInfo:
 
 
 def _heuristic_flags(
-    text: str, check: guardrails.CheckId, signals: guardrails.ModelSignals | None = None
+    text: str,
+    check: guardrails.CheckId,
+    signals: guardrails.ModelSignals | None = None,
+    min_verdict: CheckAction = "flag",
 ) -> list[str]:
-    """Reasons a guardrail check triggers at its default thresholds (empty: clean)."""
+    """Why a scored check fires (empty: it does not).
+
+    The check's default thresholds give a verdict; the rule fires when that
+    verdict reaches ``min_verdict``. The first entry names the threshold hit.
+    """
     results = guardrails.heuristic_checks(text, [check])
     if signals is not None:
         guardrails.merge_model(results, signals)
     guardrails.apply_thresholds(results, None)
     result = results[check]
-    if result.verdict == "allow":
+    if guardrails.VERDICT_RANK[result.verdict] < guardrails.VERDICT_RANK[min_verdict]:
         return []
-    return [f"score {result.score:.2f}", *result.reasons[:3]]
+    info = guardrails.CHECKS[check]
+    threshold = info.block if result.verdict == "block" else info.flag
+    return [
+        f"score {result.score:.2f} reached the {result.verdict} threshold ({threshold:.2f})",
+        *result.reasons[:3],
+    ]
 
 
 def _heuristic_checker(check: guardrails.CheckId) -> Checker:
@@ -212,6 +237,16 @@ def _heuristic_checker(check: guardrails.CheckId) -> Checker:
         return ", ".join(flags) if flags else None
 
     return run
+
+
+def operator_replacement(operator: str, entity: pii.PiiEntity) -> str:
+    """The text an irreversible operator (mask, redact, hash) leaves for a value."""
+    if operator == "mask":
+        return _mask(entity.value)
+    if operator == "redact":
+        return "[REDACTED]"
+    digest = hashlib.sha256(entity.value.encode("utf-8")).hexdigest()[:12]
+    return f"[{entity.type}:{digest}]"
 
 
 _CHECKERS: dict[str, Checker] = {
@@ -335,13 +370,8 @@ def apply_operators(
     cursor = 0
     for entity in sorted(entities, key=lambda e: e.start):
         operator = operators.get(entity.type, "replace")
-        if operator == "mask":
-            replacement = _mask(entity.value)
-        elif operator == "redact":
-            replacement = "[REDACTED]"
-        elif operator == "hash":
-            digest = hashlib.sha256(entity.value.encode("utf-8")).hexdigest()[:12]
-            replacement = f"[{entity.type}:{digest}]"
+        if operator in IRREVERSIBLE_OPERATORS:
+            replacement = operator_replacement(operator, entity)
         else:
             replacement = placeholders.get(entity.value, "")
             if not replacement:
@@ -411,6 +441,11 @@ def evaluate(
             if moderation is not None and rule.guardrail in moderation:
                 flags = moderation[rule.guardrail]
                 message = ", ".join(flags) if flags else None
+            elif checkers is None and rule.guardrail in CLASSIFIER_CHECKS:
+                scored = _heuristic_flags(
+                    text, _scored_check(rule.guardrail), min_verdict=rule.min_verdict
+                )
+                message = ", ".join(scored) if scored else None
             elif rule.guardrail in run:
                 message = run[rule.guardrail](text)
             else:
@@ -544,7 +579,8 @@ async def _classifier_flags(
     resolve: ProfileResolver | None = None,
 ) -> dict[str, list[str]] | None:
     """Per-check flags from heuristics raised by the policy's classifier."""
-    wanted = [c for c in CLASSIFIER_CHECKS if any(r.guardrail == c for r in spec.checks)]
+    rules = {r.guardrail: r for r in spec.checks}
+    wanted = [c for c in CLASSIFIER_CHECKS if c in rules]
     if not spec.classifier_model or not wanted:
         return None
     from docie_bench.platform import deployments
@@ -561,7 +597,10 @@ async def _classifier_flags(
         )
     except Exception as exc:  # noqa: BLE001 - resolver and guard raise unrelated types
         raise PolicyGuardError(unavailable) from exc
-    return {check: _heuristic_flags(text, check, signals) for check in wanted}
+    return {
+        check: _heuristic_flags(text, check, signals, rules[check].min_verdict)
+        for check in wanted
+    }
 
 
 async def _guard_signals(

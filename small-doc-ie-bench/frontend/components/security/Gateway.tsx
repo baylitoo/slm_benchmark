@@ -22,6 +22,7 @@ import { useI18n } from "@/lib/i18n";
 import { useAsync } from "@/lib/useAsync";
 import { API_BASE } from "@/lib/env";
 import { GatewayLatency, TimingBar } from "./GatewayLatency";
+import { classifierDeployments, getGuardrailModels } from "@/lib/api/security_guardrails";
 import {
   createUpstream,
   deleteUpstream,
@@ -335,6 +336,10 @@ function Playground({
   const [prompt, setPrompt] = useState(SAMPLE);
   const [guardChoice, setGuard] = useState(true);
   const guard = guardrailsAvailable && guardChoice;
+  const guardModels = useAsync("security/guardrails/models", getGuardrailModels);
+  const classifiers = classifierDeployments(guardModels.data);
+  const [classifierChoice, setClassifier] = useState("");
+  const classifier = classifiers.includes(classifierChoice) ? classifierChoice : "";
   const [busy, setBusy] = useState<"preview" | "send" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [dry, setDry] = useState<DryRun | null>(null);
@@ -350,7 +355,13 @@ function Playground({
     return {
       ...(model.trim() ? { model: model.trim() } : {}),
       messages: [{ role: "user", content: prompt }],
-      ...(guard ? { adbi: { guardrails: { checks: GUARD_CHECKS } } } : {}),
+      ...(guard
+        ? {
+            adbi: {
+              guardrails: { checks: GUARD_CHECKS, ...(classifier ? { model: classifier } : {}) },
+            },
+          }
+        : {}),
     };
   }
 
@@ -402,6 +413,27 @@ function Playground({
             />
           </div>
         </div>
+        {guard && classifiers.length > 0 && (
+          <Field
+            label="Guardrail classifier"
+            htmlFor="gw-pg-classifier"
+            hint="A deployed classifier scores the prompt on top of the heuristics. If it cannot answer, the heuristics decide."
+            className="mt-3"
+          >
+            <Select
+              id="gw-pg-classifier"
+              value={classifier}
+              onChange={(e) => setClassifier(e.target.value)}
+            >
+              <option value="">{t("Heuristics only")}</option>
+              {classifiers.map((deployment) => (
+                <option key={deployment} value={deployment}>
+                  {deployment}
+                </option>
+              ))}
+            </Select>
+          </Field>
+        )}
         <Field label="Prompt" htmlFor="gw-pg-prompt" className="mt-3">
           <TextArea
             id="gw-pg-prompt"

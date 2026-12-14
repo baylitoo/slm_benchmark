@@ -209,10 +209,16 @@ The privacy gateway takes the same classifier per request
 a classifier that cannot answer leaves the heuristic verdict in place. A
 security policy names one in `classifier_model` for its `prompt_injection` and
 `jailbreak` checks; there an unavailable classifier blocks (503
-`guard_unavailable`), like the policy's `guard_model`. A policy check fires
-as soon as the guardrail verdict is `flag` or `block` (its default
-thresholds); the rule's own `action` then decides whether that flags or
-blocks the request.
+`guard_unavailable`), like the policy's `guard_model`. The split is
+deliberate: a request-level classifier is the caller's own option and degrades
+to the heuristics when it is down; a policy's classifier is an administrator's
+rule and fails closed.
+
+A policy rule on `prompt_injection` or `jailbreak` fires from the guardrail's
+flag threshold up by default; `"min_verdict": "block"` on the rule makes it
+fire only at the block threshold. The rule's `action` then decides whether
+the request is flagged or blocked, and the finding (shown by the simulator)
+names the threshold that was reached.
 
 ## Security policies
 
@@ -222,9 +228,11 @@ allowed models, input length, guardrail checks and PII rules are applied
 before anything is forwarded, and a block answers 403 `policy_blocked`. A
 policy in PII `anonymize` mode masks its entity types whatever the request's
 `adbi.entity_types` asks, with the policy's `guard_model` as the model
-analyzer when it has one. On the gateway the values leave as placeholders and
-are restored in the answer; the policy's per-type operators (`mask`, `redact`,
-`hash`) apply to the other surfaces, not to this one. The response reports the governing policy under
+analyzer when it has one (`adbi.guard_model` cannot replace it). Values leave
+as placeholders and are restored in the answer, except for the types the
+policy gives an irreversible operator (`mask`, `redact`, `hash`): those are
+rewritten before forwarding and never restored, and
+`adbi_gateway.masked_by_operator` counts values per operator. The response reports the governing policy under
 `adbi_gateway.policy` (name, action, findings by name, `retain_payloads`).
 
 `retain_payloads` controls request and response bodies in logs. The security

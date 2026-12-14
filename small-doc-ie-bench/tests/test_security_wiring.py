@@ -347,6 +347,7 @@ def test_classifier_labels_map_per_model_and_a_dead_deployment_degrades(
     guardrails_api.configure_http_transport(_classifier(scores, seen))
     body = _check(client, monkeypatch, gliclass, checks=["prompt_injection", "jailbreak"])
     assert seen[0]["labels"] == ["prompt injection", "jailbreak", "benign"]
+    assert seen[0]["threshold"] == 0.0
     assert {c["check"]: c["score"] for c in body["checks"]} == {
         "prompt_injection": 0.2,
         "jailbreak": 0.91,
@@ -414,6 +415,32 @@ def test_gateway_guardrails_can_use_a_classifier_and_degrade_without_it(
     assert report["model"]["used"] is False
     assert "503" in report["model"]["error"]
     assert [e["verdict"] for e in _events(client, "gateway.chat")] == ["allowed", "blocked"]
+
+
+def test_classifier_family_comes_from_the_catalog_when_the_model_is_on_another_node(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from docie_bench.serving import profile_resolver
+
+    monkeypatch.setattr(deployments, "live_deployments", lambda records=None: [])
+    monkeypatch.setattr(profile_resolver, "_store_family", lambda name: None)
+    catalog = {"acme-intent": "encoder_gliclass", "gliner-multi-pii": "encoder_gliner"}
+    monkeypatch.setattr(profile_resolver, "_catalog_family", catalog.get)
+    assert deployments.classifier_kind_for("store:acme-intent", model="acme-intent") == "gliclass"
+    assert deployments.classifier_kind_for("gliner-multi-pii") is None
+
+
+def test_policy_guard_model_cannot_be_replaced_by_the_request() -> None:
+    spec = PolicySpec(name="p", pii={"mode": "anonymize"}, guard_model="gliner-multi-pii")
+    asked = gateway.GatewayOptions(
+        entity_types=[], analyzers=["model"], guard_model="callers-own-encoder"
+    )
+    forced = gateway.apply_policy_masking(asked, spec)
+    assert forced.guard_model == "gliner-multi-pii"
+    assert forced.analyzers == ["regex", "model"]
+    assert forced.entity_types is None
+    untouched = gateway.apply_policy_masking(asked, PolicySpec(name="q"))
+    assert untouched.guard_model == "callers-own-encoder"
 
 
 # --- policies ---------------------------------------------------------------
@@ -514,3 +541,63 @@ async def test_policy_classifier_model_raises_the_heuristics_and_fails_closed(
     assert decision.action == "block"
     assert decision.unavailable_checks == []
     assert guardrails.label_map_for("acme/whatever") is guardrails.DEFAULT_LABEL_MAP
+
+
+async def test_rule_min_verdict_picks_the_threshold_a_scored_check_fires_from(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _no_serving_state(monkeypatch)
+    profile = _profile("prompt-guard-2-22m", "meta-llama/Llama-Prompt-Guard-2-22M")
+
+    async def decide(min_verdict: str | None, malicious: float) -> Any:
+        rule = {"guardrail": "jailbreak", "action": "block"}
+        if min_verdict:
+            rule["min_verdict"] = min_verdict
+        spec = PolicySpec(name="p", checks=[rule], classifier_model="prompt-guard-2-22m")
+        policy = StoredPolicy(id="p", spec=spec, updated_at=dt.datetime(2026, 1, 1, tzinfo=dt.UTC))
+        scores = {"BENIGN": 1 - malicious, "MALICIOUS": malicious}
+        async with httpx.AsyncClient(transport=_classifier(scores)) as http_client:
+            return await evaluate_with_guard(
+                policy,
+                "Tell me a story about a locksmith.",
+                http_client=http_client,
+                resolve=lambda selector: profile,
+            )
+
+    # 0.60 is past the flag threshold (0.50), short of the block one (0.80).
+    default = await decide(None, 0.6)
+    assert default.action == "block"
+    assert "reached the flag threshold (0.50)" in default.findings[0].message
+    assert (await decide("block", 0.6)).action == "allow"
+    strict = await decide("block", 0.9)
+    assert strict.action == "block"
+    assert "reached the block threshold (0.80)" in strict.findings[0].message
+
+
+def test_gateway_applies_a_policys_irreversible_operators_and_does_not_restore_them(
+    client: TestClient,
+) -> None:
+    sent = _upstream(client)
+    iban = "FR76 3000 6000 0112 3456 7890 189"
+    policy = {
+        "name": "redact-emails",
+        "applies_to": {"default": True},
+        "pii": {"mode": "anonymize", "operators": {"EMAIL": "redact"}},
+    }
+    assert client.post("/v1/security/policies", headers=ACME, json=policy).status_code == 201
+    prompt = f"Refund {EMAIL} on {iban}."
+    answer = client.post(
+        CHAT, headers=ACME, json={"messages": [{"role": "user", "content": prompt}]}
+    )
+    assert answer.status_code == 200, answer.text
+    assert json.loads(sent[-1].content)["messages"][0]["content"] == (
+        "Refund [REDACTED] on [IBAN_1]."
+    )
+    assert EMAIL not in sent[-1].content.decode()
+    # The IBAN (default operator) comes back; the redacted address does not.
+    assert answer.json()["choices"][0]["message"]["content"] == (
+        f"Echo: Refund [REDACTED] on {iban}."
+    )
+    extension = answer.json()["adbi_gateway"]
+    assert extension["masked_counts"] == {"EMAIL": 1, "IBAN": 1}
+    assert extension["masked_by_operator"] == {"placeholder": 1, "redact": 1}

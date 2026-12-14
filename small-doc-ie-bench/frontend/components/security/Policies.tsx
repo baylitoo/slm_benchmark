@@ -42,6 +42,10 @@ import {
   type PolicySpec,
   type PolicyView,
 } from "@/lib/api/security_policies";
+import { classifierDeployments, getGuardrailModels } from "@/lib/api/security_guardrails";
+
+/** Checks scored by the guardrails layer (heuristics, plus the classifier model). */
+const SCORED_CHECKS = new Set(["prompt_injection", "jailbreak"]);
 
 const FALLBACK_CATALOG: PolicyCatalog = {
   checks: [
@@ -110,6 +114,7 @@ export function fromDraft(draft: PolicyDraft, pickedKeys?: string[]): PolicySpec
     ...draft.spec,
     name: draft.spec.name.trim(),
     guard_model: draft.spec.guard_model?.trim() || null,
+    classifier_model: draft.spec.classifier_model?.trim() || null,
     applies_to: {
       ...draft.spec.applies_to,
       key_ids: pickedKeys ?? splitList(draft.keyIds),
@@ -409,6 +414,17 @@ function PolicyEditor({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [classifiers, setClassifiers] = useState<string[]>([]);
+
+  useEffect(() => {
+    let live = true;
+    getGuardrailModels()
+      .then((models) => live && setClassifiers(classifierDeployments(models)))
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, []);
 
   const spec = draft.spec;
   const setSpec = (patch: Partial<PolicySpec>) =>
@@ -454,6 +470,9 @@ function PolicyEditor({
   );
   const needsGuard =
     spec.checks.some((c) => encoderChecks.has(c.guardrail)) && !spec.guard_model?.trim();
+  const classifier = spec.classifier_model ?? "";
+  const classifierOptions =
+    classifier && !classifiers.includes(classifier) ? [classifier, ...classifiers] : classifiers;
 
   return (
     <div className="space-y-6">
@@ -611,6 +630,23 @@ function PolicyEditor({
                 { value: "block", label: "Block" },
               ]}
             />
+            {SCORED_CHECKS.has(check.guardrail) && (
+              <Select
+                aria-label="Fires from"
+                value={check.min_verdict ?? "flag"}
+                onChange={(e) =>
+                  setSpec({
+                    checks: spec.checks.map((c, i) =>
+                      i === index ? { ...c, min_verdict: e.target.value as CheckAction } : c,
+                    ),
+                  })
+                }
+                className="h-8 w-40 text-xs"
+              >
+                <option value="flag">{t("From the flag score")}</option>
+                <option value="block">{t("From the block score")}</option>
+              </Select>
+            )}
             <Button
               variant="ghost"
               size="sm"
@@ -644,6 +680,24 @@ function PolicyEditor({
             onChange={(e) => setSpec({ guard_model: e.target.value })}
             placeholder="gliner-multi-pii"
           />
+        </Field>
+        <Field
+          label="Classifier model"
+          htmlFor="policy-classifier"
+          hint="Deployed text classifier scoring prompt_injection and jailbreak on top of the heuristics. If it is unavailable, requests are blocked."
+        >
+          <Select
+            id="policy-classifier"
+            value={classifier}
+            onChange={(e) => setSpec({ classifier_model: e.target.value || null })}
+          >
+            <option value="">{t("Heuristics only")}</option>
+            {classifierOptions.map((name) => (
+              <option key={name} value={name}>
+                {name}
+              </option>
+            ))}
+          </Select>
         </Field>
         {needsGuard && (
           <Alert tone="warn">

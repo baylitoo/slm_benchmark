@@ -7,7 +7,6 @@ not import its private helpers, plus the encoder kind of a deployment
 
 from __future__ import annotations
 
-import json
 from collections.abc import Sequence
 from typing import Any, Literal
 
@@ -56,19 +55,14 @@ def _backend_arg(extra_args: Sequence[str]) -> str | None:
 
 
 def _store_family(name: str) -> str | None:
-    """Family of a model-store entry, None when the store cannot say.
+    """Family of a store model: this node's store index, then the shared
+    catalog (a model seeded on another node). None when neither knows it."""
+    from docie_bench.serving import profile_resolver
 
-    Reads the store index directly: opening a ``ModelStore`` creates its
-    directory, and a lookup must not.
-    """
     try:
-        from docie_bench.serving.paths import model_store_root
-
-        index = json.loads((model_store_root() / "index.json").read_text(encoding="utf-8"))
-        family = index[name]["family"]
-    except Exception:  # noqa: BLE001 - no store, unknown entry: fall through to the name
+        return profile_resolver._store_family(name) or profile_resolver._catalog_family(name)
+    except Exception:  # noqa: BLE001 - no store, no catalog: fall through to the name
         return None
-    return str(family) if family else None
 
 
 def classifier_kind_of_model(*names: str | None) -> ClassifierKind | None:

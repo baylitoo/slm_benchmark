@@ -196,6 +196,10 @@ class MaskResult:
     placeholders: dict[str, str] = field(default_factory=dict)
     counts: dict[str, int] = field(default_factory=dict)
     extras: dict[str, Any] = field(default_factory=dict)
+    # Entity type -> irreversible operator (mask, redact, hash) a policy sets;
+    # those values are rewritten for good, every other type gets a placeholder.
+    operators: dict[str, str] = field(default_factory=dict)
+    operator_counts: dict[str, int] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -268,14 +272,50 @@ async def _mask_text(text: str, analyze: AnalyzeFn, result: MaskResult) -> str:
     found = await analyze(text)
     for entity in found:
         result.counts[entity.type] = result.counts.get(entity.type, 0) + 1
-    masked, _ = pii.anonymize(text, found, placeholders=result.placeholders)
+    if not result.operators:
+        for _ in found:
+            _count_operator(result, "placeholder")
+        masked, _ = pii.anonymize(text, found, placeholders=result.placeholders)
+        return masked
+    from docie_bench.platform.security.policy_engine import operator_replacement
+
+    # Irreversible operators rewrite in place; the rest keep their value at a
+    # shifted offset and get a placeholder below.
+    pieces: list[str] = []
+    kept: list[pii.PiiEntity] = []
+    cursor = length = 0
+    for entity in sorted(found, key=lambda e: e.start):
+        if entity.start < cursor:
+            continue
+        prefix = text[cursor : entity.start]
+        operator = result.operators.get(entity.type)
+        if operator:
+            replacement = operator_replacement(operator, entity)
+        else:
+            replacement = entity.value
+            start = length + len(prefix)
+            kept.append(pii.PiiEntity(entity.type, entity.value, start, start + len(replacement)))
+        _count_operator(result, operator or "placeholder")
+        pieces += [prefix, replacement]
+        length += len(prefix) + len(replacement)
+        cursor = entity.end
+    pieces.append(text[cursor:])
+    masked, _ = pii.anonymize("".join(pieces), kept, placeholders=result.placeholders)
     return masked
 
 
-async def mask_messages(messages: Sequence[dict[str, Any]], analyze: AnalyzeFn) -> MaskResult:
+def _count_operator(result: MaskResult, operator: str) -> None:
+    result.operator_counts[operator] = result.operator_counts.get(operator, 0) + 1
+
+
+async def mask_messages(
+    messages: Sequence[dict[str, Any]],
+    analyze: AnalyzeFn,
+    operators: dict[str, str] | None = None,
+) -> MaskResult:
     """Mask every message's text, assistant turns included: a client replays
     restored answers, so prior assistant text carries raw values too."""
-    result = MaskResult(messages=[])
+    result = MaskResult(messages=[], operators=dict(operators or {}))
     for message in messages:
         out = dict(message)
         content = message.get("content")
@@ -346,11 +386,16 @@ async def _mask_url(url: str, analyze: AnalyzeFn, result: MaskResult) -> str:
     return urlunsplit(parts._replace(query=urlencode(kept)))
 
 
-async def mask_request(body: dict[str, Any], analyze: AnalyzeFn) -> MaskResult:
+async def mask_request(
+    body: dict[str, Any], analyze: AnalyzeFn, operators: dict[str, str] | None = None
+) -> MaskResult:
     """Mask every textual field that leaves the platform: message text, tool
     call arguments, image URL query values, ``user``, ``metadata`` string
-    values, and tool/parameter descriptions. Image bytes are not inspected."""
-    result = await mask_messages(body.get("messages") or [], analyze)
+    values, and tool/parameter descriptions. Image bytes are not inspected.
+
+    ``operators`` maps an entity type to an irreversible operator (mask,
+    redact, hash): those values are rewritten and never restored."""
+    result = await mask_messages(body.get("messages") or [], analyze, operators)
     for message in result.messages:
         content = message.get("content")
         if not isinstance(content, list):
@@ -534,6 +579,18 @@ async def check_guardrails(text: str, options: GuardrailOptions) -> dict[str, An
     return view
 
 
+def policy_operators(spec: Any) -> dict[str, str]:
+    """Entity type -> irreversible operator of a policy in PII ``anonymize``
+    mode. ``replace`` (the default) stays a restorable placeholder."""
+    if spec.pii.mode != "anonymize":
+        return {}
+    return {
+        kind: operator
+        for kind, operator in spec.pii.operators.items()
+        if operator in ("mask", "redact", "hash")
+    }
+
+
 @dataclass(frozen=True)
 class PolicyOutcome:
     """The policy that governed a request and what it decided."""
@@ -568,10 +625,9 @@ async def enforce_policy(tenant: Any, text: str, model: str) -> PolicyOutcome | 
 def apply_policy_masking(options: GatewayOptions, spec: Any) -> GatewayOptions:
     """A policy in PII ``anonymize`` mode masks its types whatever the request
     asked: the caller's ``adbi`` options cannot narrow it. The policy's guard
-    model joins as the ``model`` analyzer unless the request names its own.
+    model is the ``model`` analyzer, whatever ``adbi.guard_model`` names.
 
-    Values leave as restorable placeholders; the policy's per-type operators
-    (mask, redact, hash) are not applied on this surface.
+    Its irreversible per-type operators come from :func:`policy_operators`.
     """
     if spec.pii.mode != "anonymize":
         return options
@@ -581,7 +637,7 @@ def apply_policy_masking(options: GatewayOptions, spec: Any) -> GatewayOptions:
             sorted({*entity_types, *spec.pii.entities}) if spec.pii.entities else None
         )
     analyzers = options.analyzers if "regex" in options.analyzers else ["regex", *options.analyzers]
-    guard_model = options.guard_model or spec.guard_model
+    guard_model = spec.guard_model or options.guard_model
     if guard_model and "model" not in analyzers:
         analyzers = [*analyzers, "model"]
     return options.model_copy(
@@ -1225,6 +1281,8 @@ def extension(
         "masked_counts": dict(sorted(mask.counts.items())),
         "masked_total": sum(mask.counts.values()),
     }
+    if mask.operators:
+        ext["masked_by_operator"] = dict(sorted(mask.operator_counts.items()))
     if guardrails is not None:
         ext["guardrails"] = guardrails
     if policy is not None:

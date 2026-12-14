@@ -201,11 +201,13 @@ async def _prepare(
     begun = gateway.now()
     policy = await gateway.enforce_policy(tenant, raw_text, model)
     timing.policy = gateway.now() - begun
+    operators: dict[str, str] = {}
     if policy is not None:
         options = gateway.apply_policy_masking(options, policy.spec)
+        operators = gateway.policy_operators(policy.spec)
 
     begun = gateway.now()
-    mask = await gateway.mask_request(body, gateway.build_analyzer(options))
+    mask = await gateway.mask_request(body, gateway.build_analyzer(options), operators)
     timing.mask = gateway.now() - begun
     forward = {k: v for k, v in body.items() if k != "adbi"}
     forward.update(mask.extras)
@@ -352,6 +354,7 @@ async def dry_run(name: str, tenant: TenantDependency, body: ChatBody) -> Respon
             },
             "masked_counts": dict(sorted(prepared.mask.counts.items())),
             "masked_total": sum(prepared.mask.counts.values()),
+            "masked_by_operator": dict(sorted(prepared.mask.operator_counts.items())),
             "guardrails": prepared.guardrails,
             "policy": prepared.policy.view() if prepared.policy else None,
             "dropped_params": prepared.dropped_params,

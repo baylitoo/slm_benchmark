@@ -987,6 +987,9 @@ async def classify_with_model(
                 guard=profile,
                 http_client=http_client,
                 labels=list(GLICLASS_LABELS) if kind == "gliclass" else None,
+                # Every score comes back: the per-check thresholds are applied
+                # here, not by the encoder's default cutoff.
+                threshold=0.0,
             )
         except GuardAnalysisError as exc:
             raise GuardrailModelError(f"{profile.name}: {exc.message}") from exc

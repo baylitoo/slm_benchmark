@@ -14,8 +14,19 @@ vi.mock("@/lib/api/security_policies", async (importOriginal) => {
     listPolicies: vi.fn(),
     getPolicyCatalog: vi.fn(),
     createPolicy: vi.fn(),
+    updatePolicy: vi.fn(),
     simulateDraft: vi.fn(),
     getEffectivePolicy: vi.fn(),
+  };
+});
+vi.mock("@/lib/api/security_guardrails", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/api/security_guardrails")>();
+  return {
+    ...actual,
+    getGuardrailModels: vi.fn(async () => [
+      { serving: "sequence_classifier", deployments: ["prompt-guard-2-22m", "protectai-injection"] },
+      { serving: "gliner_entities", deployments: ["gliner-multi-pii"] },
+    ]),
   };
 });
 vi.mock("@/lib/api/apiKeys", async (importOriginal) => {
@@ -133,5 +144,41 @@ describe("Policies page", () => {
     const [spec] = vi.mocked(policiesApi.createPolicy).mock.calls[0];
     expect(spec.name).toBe("ci");
     expect(spec.applies_to.key_ids).toEqual(["key-1"]);
+  });
+
+  it("keeps classifier_model, min_verdict and fields the form does not know on save", async () => {
+    const viaApi = {
+      ...POLICY,
+      checks: [{ guardrail: "jailbreak", action: "block" as const, min_verdict: "block" as const }],
+      classifier_model: "prompt-guard-2-22m",
+      future_field: { kept: true },
+    };
+    vi.mocked(policiesApi.listPolicies).mockResolvedValue({ policies: [viaApi], scoped_to: null });
+    vi.mocked(policiesApi.updatePolicy).mockResolvedValue(viaApi);
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(await screen.findByText("finance-strict"));
+
+    const picker = await screen.findByLabelText(/Classifier model/);
+    await waitFor(() => expect(within(picker).getAllByRole("option")).toHaveLength(3));
+    expect((picker as HTMLSelectElement).value).toBe("prompt-guard-2-22m");
+    expect((screen.getByLabelText("Fires from") as HTMLSelectElement).value).toBe("block");
+    await user.type(screen.getByLabelText(/^Description/), "!");
+    await user.click(screen.getByRole("button", { name: /Save policy/ }));
+
+    await waitFor(() => expect(policiesApi.updatePolicy).toHaveBeenCalled());
+    const [id, saved] = vi.mocked(policiesApi.updatePolicy).mock.calls[0];
+    expect(id).toBe("p1");
+    expect(saved.classifier_model).toBe("prompt-guard-2-22m");
+    expect(saved.checks).toEqual([{ guardrail: "jailbreak", action: "block", min_verdict: "block" }]);
+    expect((saved as unknown as { future_field: unknown }).future_field).toEqual({ kept: true });
+
+    await user.click(await screen.findByText("finance-strict"));
+    await user.selectOptions(await screen.findByLabelText(/Classifier model/), "protectai-injection");
+    await user.click(screen.getByRole("button", { name: /Save policy/ }));
+    await waitFor(() => expect(policiesApi.updatePolicy).toHaveBeenCalledTimes(2));
+    expect(vi.mocked(policiesApi.updatePolicy).mock.calls[1][1].classifier_model).toBe(
+      "protectai-injection",
+    );
   });
 });
