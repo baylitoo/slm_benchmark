@@ -136,3 +136,46 @@ def test_check_endpoint_merges_classifier_and_degrades_on_error(
         assert "503" in degraded["model"]["error"]
     finally:
         guardrails_api.configure_http_transport(None)
+
+
+def test_organization_entities_are_not_pii_and_uncovered_checks_stay_heuristic() -> None:
+    payload = {"entities": [{"type": "organization", "score": 0.98}]}
+    signals = guardrails.model_signals(payload, ["pii_leak", "prompt_injection"])
+    assert signals.scores == {}
+    assert signals.covered == {"pii_leak"}
+
+    results = guardrails.heuristic_checks("Acme ships today.", ["pii_leak", "prompt_injection"])
+    guardrails.merge_model(results, signals)
+    assert results["pii_leak"].layers == ["heuristic", "model"]
+    assert results["prompt_injection"].layers == ["heuristic"]
+    assert guardrails.apply_thresholds(results, None) == "allow"
+
+
+def test_classifier_without_output_for_the_checks_is_reported_unused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    profile = ModelProfile(
+        name="gliner-multi-pii",
+        model="urchade/gliner_multi_pii-v1",
+        base_url="http://encoder:8090/v1",
+        api_key="local",
+    )
+    monkeypatch.setattr(guardrails_api, "resolve_extraction_profile", lambda **_: profile)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if "tasks" in json.loads(request.content):
+            return httpx.Response(400, json={"detail": "no moderation head"})
+        return httpx.Response(200, json={"choices": [], "docie_encoder": {"entities": []}})
+
+    guardrails_api.configure_http_transport(httpx.MockTransport(handler))
+    try:
+        body = TestClient(app).post(
+            "/v1/security/guardrails/check",
+            json={"text": "Hello there.", "checks": ["jailbreak"], "model": "gliner-multi-pii"},
+        ).json()
+    finally:
+        guardrails_api.configure_http_transport(None)
+
+    assert body["model"]["used"] is False
+    assert "no output" in body["model"]["error"]
+    assert body["checks"][0]["layers"] == ["heuristic"]

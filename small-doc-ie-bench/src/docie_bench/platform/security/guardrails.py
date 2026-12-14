@@ -388,6 +388,8 @@ _JAILBREAK_TASK_LABELS = {
     "social_engineering": "jailbreak",
 }
 _MALICIOUS_LABELS = {"injection", "malicious", "jailbreak", "label_1", "unsafe", "attack"}
+# Entity types an encoder may return that are not personal data (GLiNER defaults include them).
+_NON_PERSONAL_ENTITIES = {"organization", "organisation", "company", "org"}
 
 
 class GuardrailModelError(Exception):
@@ -398,6 +400,8 @@ class GuardrailModelError(Exception):
 class ModelSignals:
     scores: dict[CheckId, float] = field(default_factory=dict)
     reasons: dict[CheckId, list[str]] = field(default_factory=dict)
+    covered: set[CheckId] = field(default_factory=set)
+    """Checks the payload had an output head for, whether or not it fired."""
 
     def add(self, check: CheckId, score: float, reason: str) -> None:
         self.scores[check] = max(self.scores.get(check, 0.0), score)
@@ -408,8 +412,10 @@ def model_signals(payload: dict[str, Any], checks: list[CheckId]) -> ModelSignal
     """Map an encoder payload (moderation / classification / entities) to checks."""
     signals = ModelSignals()
     wanted = set(checks)
+    attack_checks: set[CheckId] = {"prompt_injection", "jailbreak"}
     moderation = payload.get("moderation")
     if isinstance(moderation, dict):
+        signals.covered |= attack_checks & wanted
         for label in moderation.get("jailbreak_detection") or []:
             check = _JAILBREAK_TASK_LABELS.get(str(label).strip().lower())
             if check and check in wanted:
@@ -419,6 +425,7 @@ def model_signals(payload: dict[str, Any], checks: list[CheckId]) -> ModelSignal
             signals.add("jailbreak", 0.7, "model: prompt_safety unsafe")
     classification = payload.get("classification")
     if isinstance(classification, list):
+        signals.covered |= attack_checks & wanted
         for item in classification:
             if not isinstance(item, dict):
                 continue
@@ -433,9 +440,14 @@ def model_signals(payload: dict[str, Any], checks: list[CheckId]) -> ModelSignal
                         signals.add(check, round(score, 4), f"model: {label} {score:.2f}")
     entities = payload.get("entities")
     if isinstance(entities, list) and "pii_leak" in wanted:
+        signals.covered.add("pii_leak")
         kinds: dict[str, float] = {}
         for item in entities:
-            if isinstance(item, dict) and item.get("type"):
+            if (
+                isinstance(item, dict)
+                and item.get("type")
+                and str(item["type"]).strip().lower() not in _NON_PERSONAL_ENTITIES
+            ):
                 try:
                     score = float(item.get("score", 0.0))
                 except (TypeError, ValueError):
@@ -492,13 +504,16 @@ async def classify_with_model(
         raise GuardrailModelError(f"{profile.name} returned no classifier payload") from exc
     if not isinstance(payload, dict):
         raise GuardrailModelError(f"{profile.name} returned no classifier payload")
-    return model_signals(payload, checks)
+    signals = model_signals(payload, checks)
+    if not signals.covered:
+        raise GuardrailModelError(f"{profile.name} has no output for the requested checks")
+    return signals
 
 
 def merge_model(results: dict[CheckId, CheckResult], signals: ModelSignals) -> None:
     """Raise heuristic scores with model scores (max), tagging the layer."""
     for check, result in results.items():
-        if check not in MODEL_CHECKS:
+        if check not in signals.covered:
             continue
         result.layers = ["heuristic", "model"]
         if check in signals.scores:
