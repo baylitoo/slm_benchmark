@@ -1,198 +1,137 @@
 "use client";
 
-import { useState } from "react";
-import { ArrowDown, ArrowUp, Trash2 } from "lucide-react";
-import type { StepKindInfo, StepParamInfo, WorkflowStep } from "@/lib/api/workflows";
+import { AlertTriangle, ExternalLink } from "lucide-react";
+import { useEffect, useState } from "react";
+import type { StepKindInfo } from "@/lib/api/workflows";
+import { cn } from "@/lib/cn";
 import { useI18n } from "@/lib/i18n";
-import { Badge, Checkbox, Field, IconButton, Select, TextArea, TextInput } from "../../ui";
-import { stepOutputRef } from "./model";
+import { Badge, Spinner } from "../../ui";
+import { formatDuration, sanitizeStepId, type BuilderStep, type NodeRunState } from "./graph";
+import { RUN_STATUS_LABEL, RUN_STATUS_TONE, kindIcon, stepSummary } from "./kinds";
 
-/** Comma-separated list; keeps the raw text so a trailing comma survives typing. */
-function ListInput({
-  id,
-  value,
-  onChange,
-}: {
-  id: string;
-  value: unknown;
-  onChange: (value: string[]) => void;
-}) {
-  const [text, setText] = useState(Array.isArray(value) ? value.join(", ") : "");
-  return (
-    <TextInput
-      id={id}
-      placeholder="comma, separated"
-      value={text}
-      onChange={(e) => {
-        setText(e.target.value);
-        onChange(
-          e.target.value
-            .split(",")
-            .map((s) => s.trim())
-            .filter(Boolean),
-        );
-      }}
-    />
-  );
-}
+export const NODE_W = 240;
+export const NODE_H = 88;
 
-function ParamInput({
-  param,
-  value,
-  onChange,
-  id,
-}: {
-  param: StepParamInfo;
-  value: unknown;
-  onChange: (value: unknown) => void;
-  id: string;
-}) {
-  const { t } = useI18n();
-  switch (param.type) {
-    case "boolean":
-      return (
-        <Checkbox
-          id={id}
-          label={t(param.help || param.name)}
-          checked={Boolean(value)}
-          onChange={(e) => onChange(e.target.checked)}
-        />
-      );
-    case "integer":
-      return (
-        <TextInput
-          id={id}
-          type="number"
-          value={value === undefined || value === null ? "" : String(value)}
-          onChange={(e) => onChange(e.target.value === "" ? "" : Number(e.target.value))}
-        />
-      );
-    case "select":
-      return (
-        <Select id={id} value={String(value ?? "")} onChange={(e) => onChange(e.target.value)}>
-          {param.options.map((o) => (
-            <option key={o} value={o}>
-              {o}
-            </option>
-          ))}
-        </Select>
-      );
-    case "string_list":
-      return <ListInput key={id} id={id} value={value} onChange={onChange} />;
-    case "text":
-      return (
-        <TextArea
-          id={id}
-          rows={3}
-          className="font-mono text-xs"
-          value={String(value ?? "")}
-          onChange={(e) => onChange(e.target.value)}
-        />
-      );
-    default:
-      return (
-        <TextInput
-          id={id}
-          className={param.type === "template" ? "font-mono text-xs" : undefined}
-          value={String(value ?? "")}
-          onChange={(e) => onChange(e.target.value)}
-        />
-      );
-  }
-}
-
+/**
+ * The body of a step node: icon, editable name, kind, a short summary of its
+ * params, and markers for problems, external writes and the displayed run.
+ */
 export function StepCard({
   step,
-  index,
-  count,
   info,
-  earlierIds,
-  onChange,
-  onMove,
-  onRemove,
+  selected,
+  errorCount = 0,
+  warningCount = 0,
+  run,
+  onRename,
 }: {
-  step: WorkflowStep;
-  index: number;
-  count: number;
+  step: BuilderStep;
   info: StepKindInfo | undefined;
-  earlierIds: string[];
-  onChange: (step: WorkflowStep) => void;
-  onMove: (delta: -1 | 1) => void;
-  onRemove: () => void;
+  selected?: boolean;
+  errorCount?: number;
+  warningCount?: number;
+  run?: NodeRunState;
+  onRename?: (next: string) => void;
 }) {
   const { t } = useI18n();
-  const setParam = (name: string, value: unknown) =>
-    onChange({ ...step, params: { ...step.params, [name]: value } });
+  const Icon = kindIcon(step.kind);
+  const [name, setName] = useState(step.id);
+  useEffect(() => setName(step.id), [step.id]);
+  const summary = stepSummary(step.params, info);
+  const writes = info?.writes_external ?? false;
+
+  function commit() {
+    const next = sanitizeStepId(name);
+    if (next && next !== step.id) onRename?.(next);
+    else setName(step.id);
+  }
 
   return (
-    <li className="rounded-lg border border-border bg-card" data-testid={`step-${step.id}`}>
-      <div className="flex flex-wrap items-center gap-3 border-b border-border px-4 py-3">
-        <span className="grid h-6 w-6 place-items-center rounded-full bg-muted text-xs tabular-nums text-muted-foreground">
-          {index + 1}
-        </span>
-        <span className="text-sm font-medium text-foreground">{t(info?.label ?? step.kind)}</span>
-        <Badge>{step.kind}</Badge>
-        <TextInput
-          aria-label="Step id"
-          className="h-8 w-40 font-mono text-xs"
-          value={step.id}
-          onChange={(e) => onChange({ ...step, id: e.target.value })}
-        />
-        <div className="ml-auto flex items-center gap-1.5">
-          <IconButton label="Move up" disabled={index === 0} onClick={() => onMove(-1)}>
-            <ArrowUp className="h-4 w-4" />
-          </IconButton>
-          <IconButton label="Move down" disabled={index === count - 1} onClick={() => onMove(1)}>
-            <ArrowDown className="h-4 w-4" />
-          </IconButton>
-          <IconButton label="Remove step" onClick={onRemove}>
-            <Trash2 className="h-4 w-4" />
-          </IconButton>
-        </div>
-      </div>
-      <div className="grid gap-4 px-4 py-4 sm:grid-cols-2">
-        {info?.description && (
-          <p className="text-xs text-muted-foreground sm:col-span-2">{t(info.description)}</p>
+    <div
+      data-testid={`step-${step.id}`}
+      data-selected={selected || undefined}
+      style={{ width: NODE_W, height: NODE_H }}
+      className={cn(
+        "flex flex-col overflow-hidden rounded border bg-card text-left shadow-card",
+        selected ? "border-accent ring-1 ring-accent" : "border-border",
+      )}
+    >
+      <div
+        className={cn(
+          "flex h-9 shrink-0 items-center gap-2 border-b border-border px-2",
+          writes && "border-l-2 border-l-amber-500",
         )}
-        {(info?.params ?? []).map((param) => {
-          const id = `${step.id}-${param.name}`;
-          const templated = param.type === "template" || param.type === "text";
-          return (
-            <Field
-              key={param.name}
-              label={param.name}
-              htmlFor={id}
-              required={param.required}
-              hint={param.type === "boolean" ? undefined : param.help}
-              className={param.type === "text" ? "sm:col-span-2" : undefined}
-            >
-              <ParamInput
-                id={id}
-                param={param}
-                value={step.params[param.name]}
-                onChange={(v) => setParam(param.name, v)}
-              />
-              {templated && earlierIds.length > 0 && (
-                <div className="mt-1.5 flex flex-wrap gap-1.5">
-                  {earlierIds.map((earlier) => (
-                    <button
-                      key={earlier}
-                      type="button"
-                      onClick={() =>
-                        setParam(param.name, `${String(step.params[param.name] ?? "")}${stepOutputRef(earlier)}`)
-                      }
-                      title={t("Insert this step's output")}
-                      className="rounded border border-border bg-muted/40 px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground transition hover:border-accent hover:text-accent"
-                    >
-                      {stepOutputRef(earlier)}
-                    </button>
-                  ))}
-                </div>
-              )}
-            </Field>
-          );
-        })}
+      >
+        <span className="grid h-5 w-5 shrink-0 place-items-center text-accent">
+          <Icon className="h-4 w-4" />
+        </span>
+        {onRename ? (
+          <input
+            value={name}
+            aria-label={t("Step name")}
+            onChange={(e) => setName(e.target.value)}
+            onBlur={commit}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") e.currentTarget.blur();
+              if (e.key === "Escape") {
+                setName(step.id);
+                e.currentTarget.blur();
+              }
+            }}
+            className="nodrag min-w-0 flex-1 truncate bg-transparent font-mono text-xs font-semibold text-foreground focus:outline-none"
+          />
+        ) : (
+          <span className="min-w-0 flex-1 truncate font-mono text-xs font-semibold text-foreground">
+            {step.id}
+          </span>
+        )}
+        {writes && (
+          <span
+            role="img"
+            title={t("Writes outside the platform")}
+            aria-label={t("Writes outside the platform")}
+            className="shrink-0 text-amber-600 dark:text-amber-400"
+          >
+            <ExternalLink className="h-3.5 w-3.5" />
+          </span>
+        )}
+        {errorCount > 0 ? (
+          <Badge tone="err" className="shrink-0 px-1.5">
+            <AlertTriangle className="h-3 w-3" />
+            <span aria-label={t("{count} problems", { count: errorCount })}>{errorCount}</span>
+          </Badge>
+        ) : warningCount > 0 ? (
+          <Badge tone="warn" className="shrink-0 px-1.5">
+            <AlertTriangle className="h-3 w-3" />
+            <span aria-label={t("{count} warnings", { count: warningCount })}>{warningCount}</span>
+          </Badge>
+        ) : null}
       </div>
-    </li>
+      <div className="flex min-h-0 flex-1 flex-col justify-center gap-0.5 px-2">
+        <div className="flex items-center justify-between gap-2">
+          <span className="truncate text-[11px] uppercase tracking-wide text-muted-foreground">
+            {t(info?.label ?? step.kind)}
+          </span>
+          {run && (
+            <Badge tone={RUN_STATUS_TONE[run.status]} className="shrink-0 px-1.5 py-0">
+              {run.status === "running" && <Spinner className="h-3 w-3" />}
+              <span>{t(RUN_STATUS_LABEL[run.status])}</span>
+              {run.durationMs !== null && (
+                <span className="font-mono tabular-nums">{formatDuration(run.durationMs)}</span>
+              )}
+            </Badge>
+          )}
+        </div>
+        {summary.length > 0 ? (
+          summary.slice(0, run ? 1 : 2).map((line) => (
+            <p key={line} className="truncate font-mono text-[11px] text-muted-foreground">
+              {line}
+            </p>
+          ))
+        ) : (
+          <p className="truncate text-[11px] text-muted-foreground">{t("Not configured yet")}</p>
+        )}
+      </div>
+    </div>
   );
 }
