@@ -25,7 +25,8 @@ export interface Sample {
   /** Ground-truth JSON file name under SAMPLES_BASE. */
   ground_truth: string;
   mime: string;
-  bytes: number;
+  /** Omitted for images, whose encoded size varies by Pillow build. */
+  bytes?: number;
   pages?: number;
   /** The other half of a compare pair. */
   pair?: string;
@@ -166,8 +167,7 @@ export const SAMPLES: Sample[] = [
     ],
     "path": "id-card-specimen.png",
     "ground_truth": "id-card-specimen.gt.json",
-    "mime": "image/png",
-    "bytes": 37289
+    "mime": "image/png"
   },
   {
     "id": "cv-fr",

@@ -1492,7 +1492,7 @@ def cv(rng: random.Random, p: Person) -> Sample:
             "phone": p.mobile,
             "address": p.address,
             "date_of_birth": p.birth.isoformat(),
-            "current_title": "Responsable data",
+            "current_title": "Cheffe de projet data" if p.sex == 2 else "Chef de projet data",
             "skills": ["Python", "SQL", "dbt", "Power BI"],
             "languages": ["anglais", "espagnol"],
         },
@@ -1642,10 +1642,12 @@ def id_card(rng: random.Random, p: Person) -> Sample:
     for text in lines[2:]:
         draw.text((220, y), text, fill=(25, 30, 40), font=font(19))
         y += 31
-    stamp = Image.new("RGBA", (520, 110), (0, 0, 0, 0))
-    ImageDraw.Draw(stamp).text((10, 10), "SPECIMEN", fill=(200, 30, 30, 150), font=font(84))
-    stamp = stamp.rotate(18, expand=True)
-    img.paste(stamp, (110, 120), stamp)
+    # Stamps sit over the photo and below the fields, never across a printed value.
+    draw.text((200, 322), "SPECIMEN", fill=(200, 30, 30), font=font(64))
+    stamp = Image.new("RGBA", (200, 44), (0, 0, 0, 0))
+    ImageDraw.Draw(stamp).text((4, 4), "SPECIMEN", fill=(200, 30, 30, 170), font=font(34))
+    stamp = stamp.rotate(30, expand=True)
+    img.paste(stamp, (18, 130), stamp)
     notice = "Specimen fictif - aucune valeur legale. Donnees synthetiques."
     draw.text((20, 400), notice, fill=(90, 96, 110), font=font(14))
     lines.append(notice)
@@ -1941,8 +1943,9 @@ def manifest_entry(sample: Sample, size: int) -> dict[str, Any]:
         "path": sample.filename,
         "ground_truth": f"{sample.id}.gt.json",
         "mime": {"pdf": "application/pdf", "image": "image/png", "text": "text/plain"}[sample.kind],
-        "bytes": size,
     }
+    if sample.kind != "image":  # PNG encoding varies across Pillow/zlib builds
+        entry["bytes"] = size
     if sample.kind == "pdf":
         entry["pages"] = len(sample.pages)
     if "compare" in sample.extra:
@@ -1997,7 +2000,8 @@ export interface Sample {
   /** Ground-truth JSON file name under SAMPLES_BASE. */
   ground_truth: string;
   mime: string;
-  bytes: number;
+  /** Omitted for images, whose encoded size varies by Pillow build. */
+  bytes?: number;
   pages?: number;
   /** The other half of a compare pair. */
   pair?: string;

@@ -135,8 +135,7 @@
       ],
       "path": "id-card-specimen.png",
       "ground_truth": "id-card-specimen.gt.json",
-      "mime": "image/png",
-      "bytes": 37289
+      "mime": "image/png"
     },
     {
       "id": "cv-fr",
