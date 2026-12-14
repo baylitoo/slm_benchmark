@@ -40,4 +40,5 @@ export const FR_SHELL: Record<string, string> = {
   "Getting started": "Bien démarrer",
   "Batch jobs": "Traitements par lots",
   "Data retention": "Conservation des données",
+  "E-invoicing": "Facturation électronique",
 };

@@ -29,9 +29,11 @@ import { FR_API_REFERENCE } from "./apiReference";
 import { FR_GETTING_STARTED } from "./gettingStarted";
 import { FR_BATCH } from "./batch";
 import { FR_RETENTION } from "./retention";
+import { FR_EINVOICE } from "./einvoice";
 
 export const FR_PLATFORM: Record<string, string> = {
   ...FR_SHELL,
+  ...FR_EINVOICE,
   ...FR_BATCH,
   ...FR_RETENTION,
   ...FR_API_REFERENCE,

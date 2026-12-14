@@ -60,6 +60,7 @@ import {
   Rocket,
   Layers3,
   Timer,
+  Receipt,
   type LucideIcon,
 } from "lucide-react";
 import type { ProductId } from "@/lib/products";
@@ -121,6 +122,7 @@ export const NAV_GROUPS: NavGroup[] = [
       { id: "documents", label: "Classify & Split", icon: Tags, view: "classify" },
       { id: "documents", label: "Tables", icon: Table2, view: "tables" },
       { id: "documents", label: "Transform", icon: Languages, view: "transform" },
+      { id: "documents", label: "E-invoicing", icon: Receipt, view: "einvoice" },
       { id: "documents", label: "Batch jobs", icon: Layers3, view: "batch" },
     ],
   },
