@@ -143,6 +143,36 @@ def test_malformed_condition_is_a_model_problem() -> None:
     assert [(p.step, p.fixable) for p in problems] == [("guard", "model")]
 
 
+def test_branches_without_after_are_siblings_and_the_next_step_joins_them() -> None:
+    plan = {"name": "x", "summary": "", "steps": [
+        {"id": "extract", "kind": "extract", "after": [], "params": {}},
+        {"id": "approve", "kind": "agent", "only_if": "{{steps.extract.output.data.total}} > 10000",
+         "params": {}},
+        {"id": "erp", "kind": "deliver", "only_if": "{{steps.extract.output.data.total}} <= 10000",
+         "params": {}},
+        {"id": "log", "kind": "http", "params": {}},
+    ]}
+    needs = {s["id"]: s["needs"] for s in compile_plan(plan, KINDS).payload["steps"]}
+    assert needs == {
+        "extract": [], "approve": ["extract"], "erp": ["extract"], "log": ["approve", "erp"],
+    }
+
+
+def test_invented_names_and_urls_are_left_for_the_user() -> None:
+    plan = {"name": "x", "summary": "", "steps": [
+        {"id": "send", "kind": "deliver", "params": {"connector": "erp-prod"}},
+        {"id": "hook", "kind": "http", "params": {"url": "https://hooks.example.com/x"}},
+        {"id": "mail", "kind": "deliver", "params": {"connector": "finance-mail"}},
+    ]}
+    compiled = compile_plan(plan, KINDS, mentioned="send it through finance-mail")
+    params = {s["id"]: s["params"] for s in compiled.payload["steps"]}
+    assert "connector" not in params["send"]
+    assert "url" not in params["hook"]
+    assert params["mail"]["connector"] == "finance-mail"
+    todo = {(p.step, p.param, p.fixable) for p in evaluate(compiled.payload, KINDS)}
+    assert {("send", "connector", "user"), ("hook", "url", "user")} <= todo
+
+
 def test_prompt_and_schema_come_from_the_live_catalog(monkeypatch: pytest.MonkeyPatch) -> None:
     from docie_bench.platform.workflows import step_catalog
 

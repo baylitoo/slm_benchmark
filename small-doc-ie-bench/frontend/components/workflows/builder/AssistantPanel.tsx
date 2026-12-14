@@ -280,13 +280,13 @@ export function AssistantPanel({ spec, catalog, onApply, onPreview, className }:
       const message = text.trim();
       if (!message || busy || !selected) return;
       stopPreview();
-      const history = turns.flatMap((turn): AssistantMessage[] =>
-        turn.role === "user"
-          ? [{ role: "user", content: turn.text }]
-          : turn.proposal.text
-            ? [{ role: "assistant", content: turn.proposal.text }]
-            : [],
-      );
+      // A discarded proposal's request is not history: the model would redo it.
+      const history = turns.flatMap((turn, i): AssistantMessage[] => {
+        const answer = turn.role === "user" ? turns[i + 1] : turn;
+        if (answer?.role === "assistant" && answer.proposal.state === "discarded") return [];
+        if (turn.role === "user") return [{ role: "user", content: turn.text }];
+        return turn.proposal.text ? [{ role: "assistant", content: turn.proposal.text }] : [];
+      });
       const index = turns.length + 1;
       setTurns((all) => [
         ...all,

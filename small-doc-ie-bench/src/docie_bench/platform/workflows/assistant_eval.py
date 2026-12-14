@@ -11,8 +11,10 @@ Run it against a deployed server, once per model choice, and compare::
 ``--model local`` uses the server's default local model. Each case calls
 ``POST /v1/workflows/assistant`` (non-stream) ``--repeat`` times. Reported:
 first-try validity, final validity (no finding the model could fix),
-completeness (no finding at all), check pass rate, mean attempts and latency
-p50/p95. ``--out`` writes one JSON line per call.
+completeness (no finding at all), check pass rate, mean attempts, mean
+deterministic fixes and latency p50/p95. Validity is measured after the plan
+compiler's deterministic fixes; ``mean_fixes`` shows how much it helped.
+``--out`` writes one JSON line per call.
 """
 
 from __future__ import annotations
@@ -175,7 +177,10 @@ def check(case: Case, spec: dict[str, Any] | None) -> list[str]:
         )
         if not ok:
             failures.append(f"{'|'.join(first)} not before {'|'.join(then)}")
-    conditional = sum(1 for s in steps if s.get("when") or s["kind"] in BRANCH_KINDS)
+    # Branches are parallel: a conditional step behind another one would only
+    # run when both conditions hold.
+    gated = {s["id"] for s in steps if s.get("when") or s["kind"] in BRANCH_KINDS}
+    conditional = sum(1 for sid in gated if not _ancestors(needs, sid) & gated)
     if conditional < case.branches:
         failures.append(f"{conditional} conditional steps, expected {case.branches}")
     return failures
@@ -207,6 +212,7 @@ def score(case: Case, result: dict[str, Any]) -> dict[str, Any]:
         "checks_passed": not failures,
         "failures": failures,
         "attempts": usage.get("attempts", 0),
+        "fixes": usage.get("fixes", 0),
         "latency_ms": usage.get("latency_ms", 0),
         "model": usage.get("model"),
         "error": (result.get("error") or {}).get("message"),
@@ -229,6 +235,7 @@ def summarize(rows: list[dict[str, Any]]) -> dict[str, Any]:
         "complete": rate("complete"),
         "checks_passed": rate("checks_passed"),
         "mean_attempts": round(statistics.mean(r["attempts"] for r in rows), 2),
+        "mean_fixes": round(statistics.mean(r["fixes"] for r in rows), 2),
         "latency_p50_ms": latencies[len(latencies) // 2],
         "latency_p95_ms": latencies[min(len(latencies) - 1, int(len(latencies) * 0.95))],
     }

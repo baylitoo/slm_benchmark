@@ -32,6 +32,7 @@ from dataclasses import dataclass, field
 from fnmatch import fnmatchcase
 from typing import Annotated, Any, Literal, Protocol
 
+from fastapi import HTTPException
 from prometheus_client import Counter, Histogram
 from pydantic import BaseModel, Field, ValidationError
 
@@ -286,12 +287,42 @@ def _ancestors(needs: dict[str, list[str]], step_id: str) -> set[str]:
     return seen
 
 
+def _implicit_needs(
+    staged: list[tuple[dict[str, Any], StepKindInfo, str]],
+    position: int,
+    needs_of: dict[str, list[str]],
+    raw: dict[str, Any],
+) -> list[str]:
+    """``after`` omitted: after the previous step, except around branches. A
+    conditional step after a conditional one is its sibling (same needs); an
+    unconditional step after a branch group joins every branch of it."""
+    if position == 0:
+        return []
+    previous_raw, _, previous = staged[position - 1]
+    if not str(previous_raw.get("only_if") or previous_raw.get("when") or "").strip():
+        return [previous]
+    shared = needs_of.get(previous, [])
+    if str(raw.get("only_if") or raw.get("when") or "").strip():
+        return list(shared)
+    group = [
+        sid
+        for other_raw, _, sid in staged[:position]
+        if needs_of.get(sid) == shared
+        and str(other_raw.get("only_if") or other_raw.get("when") or "").strip()
+    ]
+    return group or [previous]
+
+
 def compile_plan(
     plan: dict[str, Any],
     kinds: list[StepKindInfo],
     current: WorkflowSpec | None = None,
     fallback_name: str = "assistant-workflow",
+    mentioned: str | None = None,
 ) -> Compiled:
+    """``mentioned`` (the user's words + the current spec): when given, a
+    connector, schema, agent or model name or a URL found nowhere in it is
+    treated as invented and left for the user to fill in."""
     by_kind = {info.kind: info for info in kinds}
     out = Compiled(payload={})
     raw_steps = plan.get("steps")
@@ -339,7 +370,7 @@ def compile_plan(
         if isinstance(after, str):
             after = [after]
         if after is None:
-            needs = [order[position - 1]] if position else []
+            needs = _implicit_needs(staged, position, needs_of, raw)
         else:
             needs = []
             for dep in after if isinstance(after, list) else []:
@@ -380,6 +411,15 @@ def compile_plan(
                     out.fixes.append(f"step {step_id!r}: no kept value for {name!r}")
                     continue
                 params[name] = original.params[name]
+                continue
+            if (
+                mentioned is not None
+                and (known[name].picker is not None or name == "url")
+                and isinstance(value, str)
+                and "{{" not in value
+                and value.strip().lower() not in mentioned
+            ):
+                out.fixes.append(f"step {step_id!r}: {name} {value!r} left for you to fill in")
                 continue
             params[name] = _map_strings(
                 _coerce(known[name], value), lambda s: _rewrite_refs(s, ids)
@@ -605,6 +645,7 @@ class LocalModel:
         from docie_bench import chat_api
         from docie_bench.llm.reasoning import apply_native_reasoning
         from docie_bench.llm.response_format import build_response_format
+        from docie_bench.serving import recency
 
         profile = self.profile
         body: dict[str, Any] = {
@@ -642,6 +683,7 @@ class LocalModel:
             raise AssistantError(
                 f"{self.name}: {_error_text(completion)}", status_code=502, code="model_error"
             )
+        recency.stamp_served_profile(profile.name)
         choice = (completion.get("choices") or [{}])[0]
         message = choice.get("message") or {}
         prompt_tokens, completion_tokens = _usage_of(completion)
@@ -686,7 +728,6 @@ class FrontierModel:
             ]
             body["tool_choice"] = {"type": "function", "function": {"name": PLAN_TOOL}}
         else:
-            body["temperature"] = 0
             body["response_format"] = {
                 "type": "json_schema",
                 "json_schema": {"name": "workflow_plan", "schema": schema, "strict": False},
@@ -758,7 +799,8 @@ def chat_capable(family_name: str | None, name: str) -> bool:
         return False
     if family.template_delivery != TemplateDelivery.OPENAI_JSON_SCHEMA:
         return False  # purpose-built extractors (NuExtract)
-    return not (family.vision and family.response_format_style == "none")  # OCR
+    ocr = "ocr" in family.name or (family.vision and family.response_format_style == "none")
+    return not ocr
 
 
 def params_billions(*names: str) -> float | None:
@@ -814,6 +856,9 @@ def pick_default(models: list[dict[str, Any]]) -> dict[str, Any] | None:
     for m in models:
         if _DEFAULT_LOCAL.search(m["deployment"]) or _DEFAULT_LOCAL.search(m["model"]):
             return m
+    lfm3 = [m for m in models if m["family"] == "lfm3"]
+    if lfm3:
+        return lfm3[0]
     return max(models, key=lambda m: (m["params_b"] or 0.0, m["context_length"] or 0))
 
 
@@ -1028,6 +1073,10 @@ async def run(
     kinds = kinds if kinds is not None else prompts.catalog()
     schema = prompts.plan_schema(kinds)
     base = build_messages(request, current, kinds)
+    mentioned = " ".join(
+        [m.content for m in request.messages if m.role == "user"]
+        + ([current.model_dump_json()] if current is not None else [])
+    ).lower()
     messages = list(base)
     started = time.perf_counter()
     max_repairs = request.options.max_repairs
@@ -1035,6 +1084,7 @@ async def run(
     valid_first_try: bool | None = None
     best: _Candidate | None = None
     failure: str | None = None
+    errored = False
 
     for attempt in range(1, max_repairs + 2):
         if attempt == 1:
@@ -1047,7 +1097,18 @@ async def run(
             reply = await model.generate(messages, schema)
         except AssistantError as exc:
             failure = exc.message
+            errored = True
             yield "error", {"type": "error", **exc.body()}
+            break
+        except HTTPException as exc:
+            failure, errored = str(exc.detail), True
+            yield "error", {"type": "error", "code": "refused", "message": failure, "action": None}
+            break
+        except Exception:
+            logger.exception("workflow assistant model call failed")
+            failure, errored = "The model call failed unexpectedly.", True
+            yield "error", {"type": "error", "code": "model_error", "message": failure,
+                            "action": None}
             break
         attempts += 1
         prompt_tokens += reply.prompt_tokens or 0
@@ -1061,7 +1122,9 @@ async def run(
         if plan is None:
             feedback = [f"the answer is not valid JSON ({parse_error})"]
         else:
-            compiled = compile_plan(plan, kinds, current, _fallback_name(request))
+            compiled = compile_plan(
+                plan, kinds, current, _fallback_name(request), mentioned=mentioned
+            )
             problems = [Problem(path="plan", message=m) for m in compiled.issues]
             if compiled.payload["steps"]:
                 # Egress checks resolve DNS: keep them off the event loop.
@@ -1108,7 +1171,7 @@ async def run(
         }
     elif failure is None:
         failure = "The model did not produce a usable plan."
-    if failure is not None and not (best and best.compiled.payload["steps"]):
+    if failure is not None and not (best and best.compiled.payload["steps"]) and not errored:
         yield "error", {"type": "error", "code": "no_plan", "message": failure, "action": None}
     latency = time.perf_counter() - started
     usage = {
@@ -1123,6 +1186,7 @@ async def run(
         "latency_ms": int(latency * 1000),
         "prompt_tokens": prompt_tokens,
         "completion_tokens": completion_tokens,
+        "fixes": len(best.compiled.fixes) if best is not None else 0,
     }
     REQUESTS.labels(
         model.source, model.name, str(bool(valid_first_try)).lower(), str(final_valid).lower()

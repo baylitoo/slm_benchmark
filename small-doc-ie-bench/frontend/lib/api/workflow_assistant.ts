@@ -192,4 +192,5 @@ export async function streamWorkflowAssistant(
       }
     }
   }
+  throw new ApiError(502, "The assistant stream ended before it finished.");
 }
