@@ -1,5 +1,6 @@
-"""What each workflow step kind does and which params it takes (served at
-``GET /v1/workflows/steps``; the Builder generates its forms from it)."""
+"""What each workflow step kind does, which params it takes and what it
+returns (served at ``GET /v1/workflows/steps``; the Builder generates its
+palette, forms and variable picker from it)."""
 
 from __future__ import annotations
 
@@ -10,6 +11,9 @@ from pydantic import BaseModel, Field
 from docie_bench.platform.workflows.contracts import STEP_KINDS
 
 ParamType = Literal["string", "text", "template", "integer", "boolean", "select", "string_list"]
+# Which list the Builder offers for a string param (free text stays allowed).
+ParamPicker = Literal["model", "schema", "agent"]
+PaletteGroup = Literal["documents", "security", "models", "output"]
 
 
 class StepParam(BaseModel):
@@ -19,6 +23,15 @@ class StepParam(BaseModel):
     default: Any = None
     help: str = ""
     options: list[str] = Field(default_factory=list)
+    picker: ParamPicker | None = None
+
+
+class StepOutput(BaseModel):
+    """One field of a step's output, reachable as ``{{steps.<id>.output.<path>}}``."""
+
+    path: str
+    type: Literal["string", "number", "boolean", "object", "array"]
+    description: str = ""
 
 
 class StepKindInfo(BaseModel):
@@ -27,6 +40,14 @@ class StepKindInfo(BaseModel):
     category: Literal["documents", "security", "inference", "integration"]
     description: str
     params: list[StepParam]
+    group: PaletteGroup = "documents"
+    outputs: list[StepOutput] = Field(default_factory=list)
+    # The step sends data outside the platform (or may, for an agent with tools).
+    writes_external: bool = False
+
+
+def _o(path: str, output_type: str, description: str) -> StepOutput:
+    return StepOutput(path=path, type=output_type, description=description)  # type: ignore[arg-type]
 
 
 def _p(name: str, param_type: ParamType, help_text: str, **kw: Any) -> StepParam:
@@ -55,6 +76,13 @@ STEP_CATALOG: list[StepKindInfo] = [
             ),
             _p("document", "template", "Document to parse, e.g. {{input.document}}."),
         ],
+        group="documents",
+        outputs=[
+            _o("text", "string", "Plain text of the whole document."),
+            _o("markdown", "string", "The document as markdown."),
+            _o("pages", "array", "One entry per page."),
+            _o("page_count", "number", "Number of pages."),
+        ],
     ),
     StepKindInfo(
         kind="chunk",
@@ -73,6 +101,12 @@ STEP_CATALOG: list[StepKindInfo] = [
             _p("overlap", "integer", "Tokens shared between neighbouring chunks.", default=64),
             _INPUT,
         ],
+        group="documents",
+        outputs=[
+            _o("chunks", "array", "The chunks, in reading order."),
+            _o("count", "number", "Number of chunks."),
+            _o("stats", "object", "Size statistics."),
+        ],
     ),
     StepKindInfo(
         kind="embed",
@@ -80,8 +114,15 @@ STEP_CATALOG: list[StepKindInfo] = [
         category="documents",
         description="Turn chunks into vectors with an embedding deployment.",
         params=[
-            _p("model", "string", "Embedding deployment name.", required=True),
+            _p("model", "string", "Embedding deployment name.", required=True, picker="model"),
             _INPUT,
+        ],
+        group="documents",
+        outputs=[
+            _o("items", "array", "One vector per input."),
+            _o("count", "number", "Number of vectors."),
+            _o("dimensions", "number", "Vector size."),
+            _o("model", "string", "Deployment that produced the vectors."),
         ],
     ),
     StepKindInfo(
@@ -90,9 +131,21 @@ STEP_CATALOG: list[StepKindInfo] = [
         category="documents",
         description="Fill a schema from the document with a structured extractor.",
         params=[
-            _p("schema", "string", "Schema name, e.g. invoice.", required=True),
-            _p("model", "string", "Extraction model profile or deployment.", required=True),
+            _p("schema", "string", "Schema name, e.g. invoice.", required=True, picker="schema"),
+            _p(
+                "model",
+                "string",
+                "Extraction model profile or deployment.",
+                required=True,
+                picker="model",
+            ),
             _INPUT,
+        ],
+        group="documents",
+        outputs=[
+            _o("data", "object", "The extracted fields."),
+            _o("schema_name", "string", "Schema that was filled."),
+            _o("validation", "object", "Schema validation result."),
         ],
     ),
     StepKindInfo(
@@ -108,6 +161,11 @@ STEP_CATALOG: list[StepKindInfo] = [
                 default=[],
             ),
             _INPUT,
+        ],
+        group="security",
+        outputs=[
+            _o("spans", "array", "Detected personal data spans."),
+            _o("counts", "object", "Number of spans per entity type."),
         ],
     ),
     StepKindInfo(
@@ -131,6 +189,12 @@ STEP_CATALOG: list[StepKindInfo] = [
             ),
             _INPUT,
         ],
+        group="security",
+        outputs=[
+            _o("text", "string", "The anonymized text."),
+            _o("items", "array", "What was replaced."),
+            _o("vault_token", "string", "Token to de-anonymize later (reversible only)."),
+        ],
     ),
     StepKindInfo(
         kind="guardrails",
@@ -146,6 +210,11 @@ STEP_CATALOG: list[StepKindInfo] = [
             ),
             _INPUT,
         ],
+        group="security",
+        outputs=[
+            _o("verdict", "string", "allow, or flag; a block fails the step."),
+            _o("checks", "array", "The result of each check."),
+        ],
     ),
     StepKindInfo(
         kind="chat",
@@ -153,13 +222,18 @@ STEP_CATALOG: list[StepKindInfo] = [
         category="inference",
         description="Send a prompt to a chat deployment.",
         params=[
-            _p("model", "string", "Chat deployment name.", required=True),
+            _p("model", "string", "Chat deployment name.", required=True, picker="model"),
             _p(
                 "prompt",
                 "text",
                 "Prompt template; may reference earlier steps.",
                 required=True,
             ),
+        ],
+        group="models",
+        outputs=[
+            _o("text", "string", "The model's answer."),
+            _o("usage", "object", "Token usage."),
         ],
     ),
     StepKindInfo(
@@ -168,9 +242,21 @@ STEP_CATALOG: list[StepKindInfo] = [
         category="inference",
         description="Call a registered agent.",
         params=[
-            _p("name", "string", "Agent name from the Agents registry.", required=True),
+            _p(
+                "name",
+                "string",
+                "Agent name from the Agents registry.",
+                required=True,
+                picker="agent",
+            ),
             _p("input", "text", "Message sent to the agent; may reference earlier steps."),
         ],
+        group="models",
+        outputs=[
+            _o("text", "string", "The agent's answer."),
+            _o("usage", "object", "Token usage."),
+        ],
+        writes_external=True,
     ),
     StepKindInfo(
         kind="http",
@@ -182,6 +268,12 @@ STEP_CATALOG: list[StepKindInfo] = [
             _p("method", "select", "HTTP method.", default="POST", options=["POST", "PUT", "GET"]),
             _p("body", "text", "Request body template (JSON)."),
         ],
+        group="output",
+        outputs=[
+            _o("status_code", "number", "HTTP status of the response."),
+            _o("body", "object", "Response body (JSON when it parses, else text)."),
+        ],
+        writes_external=True,
     ),
 ]
 

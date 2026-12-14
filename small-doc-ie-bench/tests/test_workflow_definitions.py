@@ -126,3 +126,90 @@ def test_crud_routes_and_siblings_are_not_shadowed(client: TestClient) -> None:
     missing = client.get("/v1/workflows/invoice-intake")
     assert missing.status_code == 404
     assert missing.headers["x-docie-error"] == "not_found"
+
+
+def _graph(steps: list[dict]) -> dict:
+    return {"name": "contract-review", "steps": steps}
+
+
+def test_validation_accepts_a_branching_graph_with_a_condition() -> None:
+    spec, report = validate_workflow(
+        _graph(
+            [
+                {"id": "parse", "kind": "parse", "needs": []},
+                {
+                    "id": "detect",
+                    "kind": "pii_detect",
+                    "needs": ["parse"],
+                    "params": {"input": "{{steps.parse.output.text}}"},
+                },
+                {
+                    "id": "summary",
+                    "kind": "chat",
+                    "needs": ["parse"],
+                    "when": "{{input.summarize}}",
+                    "params": {"model": "lfm2.5-350m", "prompt": "{{steps.parse.output.text}}"},
+                },
+                {
+                    "id": "send",
+                    "kind": "http",
+                    "needs": ["detect", "summary"],
+                    "when": "{{steps.detect.output.counts}} != 0",
+                    "params": {
+                        "url": "https://example.test/hook",
+                        "body": "{{steps.summary.output.text}}",
+                    },
+                },
+            ]
+        )
+    )
+    assert report.valid, report.errors
+    assert spec is not None
+    assert spec.steps[3].needs == ["detect", "summary"]
+
+
+def test_validation_flags_unknown_needs_cycles_sibling_refs_and_bad_conditions() -> None:
+    _, report = validate_workflow(
+        _graph(
+            [
+                {"id": "parse", "kind": "parse", "needs": ["ghost"]},
+                {"id": "a", "kind": "chunk", "needs": ["b"]},
+                {"id": "b", "kind": "chunk", "needs": ["a"]},
+                {"id": "left", "kind": "pii_detect", "needs": ["parse"]},
+                {
+                    "id": "right",
+                    "kind": "pii_detect",
+                    "needs": ["parse"],
+                    "when": "{{steps.left.output}",
+                    "params": {"input": "{{steps.left.output}}"},
+                },
+                {"id": "last", "kind": "pii_detect", "needs": ["right"], "when": "always"},
+            ]
+        )
+    )
+    messages = {(e.path, e.message) for e in report.errors}
+    assert ("steps[0].needs", "'ghost' is not a step of this workflow") in messages
+    assert ("steps[1].needs", "step 'a' is part of a dependency cycle") in messages
+    assert ("steps[2].needs", "step 'b' is part of a dependency cycle") in messages
+    # A parallel branch is not upstream, even though it is listed earlier.
+    assert ("steps[4].params", "{{steps.left}} does not name an earlier step") in messages
+    assert ("steps[4].when", "has a malformed {{...}} reference") in messages
+    assert (
+        "steps[5].when",
+        "must reference a value, e.g. {{steps.check.output.verdict}} == allow",
+    ) in messages
+
+
+def test_catalog_declares_outputs_pickers_and_external_writes(client: TestClient) -> None:
+    kinds = {k["kind"]: k for k in client.get("/v1/workflows/steps").json()}
+    assert {o["path"] for o in kinds["parse"]["outputs"]} >= {"text", "markdown", "pages"}
+    assert all(k["outputs"] for k in kinds.values())
+    assert {p["name"]: p["picker"] for p in kinds["extract"]["params"]} == {
+        "schema": "schema",
+        "model": "model",
+        "input": None,
+    }
+    assert [k for k, v in kinds.items() if v["writes_external"]] == ["agent", "http"]
+    assert {v["group"] for v in kinds.values()} == {"documents", "security", "models", "output"}
+    for reserved in ("templates", "triggers", "connectors"):
+        assert client.post("/v1/workflows", json=_invoice(name=reserved)).status_code == 422
