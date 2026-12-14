@@ -8,6 +8,7 @@ import { Classify } from "./Classify";
 import { Tables } from "./Tables";
 import { Transform } from "./Transform";
 import { Batch } from "./Batch";
+import { EInvoice } from "./EInvoice";
 import { Overview } from "./Overview";
 import type { OnNavigate } from "../shell/types";
 
@@ -29,5 +30,6 @@ export function Documents({
   if (view === "tables") return <Tables active={active} />;
   if (view === "transform") return <Transform active={active} />;
   if (view === "batch") return <Batch active={active} />;
+  if (view === "einvoice") return <EInvoice active={active} />;
   return <Overview active={active} onNavigate={onNavigate} />;
 }

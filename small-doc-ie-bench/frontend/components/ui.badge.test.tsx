@@ -14,9 +14,9 @@ describe("Badge", () => {
   });
 
   it.each([
-    ["ok", "bg-emerald-500/10"],
+    ["ok", "bg-emerald-600/10"],
     ["warn", "bg-amber-500/10"],
-    ["err", "bg-rose-500/10"],
+    ["err", "bg-red-600/10"],
     ["info", "bg-accent/10"],
   ] as const)("applies the %s tone's classes", (tone, expectedClass) => {
     render(<Badge tone={tone}>Status</Badge>);
@@ -30,7 +30,7 @@ describe("Badge", () => {
       </Badge>,
     );
     const badge = screen.getByText("Failed");
-    expect(badge).toHaveClass("ml-2", "bg-rose-500/10");
+    expect(badge).toHaveClass("ml-2", "bg-red-600/10");
   });
 });
 
@@ -42,6 +42,6 @@ describe("StatusDot", () => {
 
   it("applies the pulse animation class when pulse is set", () => {
     const { container } = render(<StatusDot tone="ok" pulse />);
-    expect(container.firstChild).toHaveClass("bg-emerald-500", "animate-pulse-dot");
+    expect(container.firstChild).toHaveClass("bg-emerald-600", "animate-pulse-dot");
   });
 });

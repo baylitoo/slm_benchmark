@@ -704,6 +704,7 @@ def test_migration_adds_observed_columns_to_a_legacy_table(tmp_path: Path) -> No
         "context_length",
         "max_tokens",
         "timeout_seconds",
+        "pinned",
     ]
     columns = {column["name"] for column in sa_inspect(engine).get_columns("model_placement")}
     assert {"phase", "pid", "rss_bytes", "health_ok", "last_probe_at", "last_error"} <= columns
@@ -824,6 +825,7 @@ def test_role_partition_is_disjoint_and_complete() -> None:
         "studio-runs-gc",
         "agent-run-evaluate",
         "security-retention-purge",
+        "documents-batch",
     }
     assert serving_ids.isdisjoint(worker_ids)
     assert ids(fn.functions) == serving_ids | worker_ids

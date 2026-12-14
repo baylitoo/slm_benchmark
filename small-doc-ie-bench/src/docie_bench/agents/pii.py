@@ -28,8 +28,12 @@ _PATTERNS: dict[str, list[re.Pattern[str]]] = {
     "NATIONAL_ID": [
         # US SSN (dashed form only — the undashed form collides with too much).
         re.compile(r"\b\d{3}-\d{2}-\d{4}\b"),
-        # French NIR: sex(1/2) yy mm dept commune order key = 15 digits.
-        re.compile(r"\b[12]\d{2}(?:0[1-9]|1[0-2])(?:\d{2}|2A|2B)\d{6}\d{2}\b"),
+        # French NIR: sex yy mm dept commune order key, optionally spaced
+        # (1 85 05 78 006 084 36); the key is checked in _validated.
+        re.compile(
+            r"\b[12][ \xa0\u202f]?\d{2}[ \xa0\u202f]?(?:0[1-9]|1[0-2]|[2-9]\d)[ \xa0\u202f]?"
+            r"(?:\d{2}|2[AB])[ \xa0\u202f]?\d{3}[ \xa0\u202f]?\d{3}[ \xa0\u202f]?\d{2}\b"
+        ),
     ],
     "PHONE": [
         re.compile(r"\+\d{1,3}[ .-]?\d(?:[ .-]?\d){7,12}"),
@@ -80,10 +84,38 @@ def _ip_ok(candidate: str) -> bool:
     return all(0 <= int(octet) <= 255 for octet in candidate.split("."))
 
 
+_NIR_SHAPE = re.compile(r"[12]\d{2}(?:0[1-9]|1[0-2]|[2-9]\d)(?:\d{2}|2[AB])\d{8}")
+
+
+def _nir_ok(candidate: str) -> bool:
+    """French NIR: key = 97 - (first 13 digits mod 97); Corsica 2A/2B count as 19/18."""
+    compact = re.sub(r"[ \xa0\u202f]", "", candidate).upper()
+    if not _NIR_SHAPE.fullmatch(compact):
+        return False
+    body = compact[:5] + compact[5:7].replace("2A", "19").replace("2B", "18") + compact[7:13]
+    return 97 - int(body) % 97 == int(compact[13:])
+
+
+def _card_grouping_ok(value: str) -> bool:
+    """Separated card numbers come in fours (or Amex/Diners 4-6-5 / 4-6-4),
+    so a spaced SIRET (3-3-3-5) or NIR is not a card."""
+    groups = [len(g) for g in re.split(r"[ -]", value)]
+    if len(groups) == 1 or groups in ([4, 6, 5], [4, 6, 4]):
+        return True
+    return all(n == 4 for n in groups[:-1]) and 1 <= groups[-1] <= 4
+
+
 def _validated(pii_type: str, value: str) -> bool:
     if pii_type == "CREDIT_CARD":
         digits = re.sub(r"[ -]", "", value)
-        return 13 <= len(digits) <= 19 and _luhn_ok(digits)
+        return (
+            13 <= len(digits) <= 19
+            and _luhn_ok(digits)
+            and _card_grouping_ok(value)
+            and not _nir_ok(digits)
+        )
+    if pii_type == "NATIONAL_ID" and "-" not in value:
+        return _nir_ok(value)
     if pii_type == "IBAN":
         return _iban_ok(value)
     if pii_type == "IP_ADDRESS":

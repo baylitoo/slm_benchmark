@@ -17,7 +17,7 @@ import { Routing } from "./Routing";
 import { Sidebar } from "./shell/Sidebar";
 import { TopBar } from "./shell/TopBar";
 import { SectionActivityProvider } from "./shell/SectionActivity";
-import { SECTIONS, DEFAULT_VIEW, SECTION_PRODUCT, type SectionId } from "./shell/nav";
+import { SECTIONS, DEFAULT_VIEW, productForSection, type SectionId } from "./shell/nav";
 import { productById, type ProductId } from "@/lib/products";
 import { Home } from "./home/Home";
 import { Documents } from "./documents/Documents";
@@ -55,9 +55,9 @@ export function AppShell() {
   // (home, API keys) keep whichever product was last in use.
   const [product, setProduct] = useState<ProductId>("inference");
   useEffect(() => {
-    const owner = SECTION_PRODUCT[active];
+    const owner = productForSection(active, urlView ?? DEFAULT_VIEW[active]);
     if (owner !== "platform") setProduct(owner);
-  }, [active]);
+  }, [active, urlView]);
 
   const [mobileOpen, setMobileOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(false);

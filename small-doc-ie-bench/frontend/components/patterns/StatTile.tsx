@@ -68,13 +68,13 @@ export function Meter({
       aria-valuemin={0}
       aria-valuemax={100}
       aria-label={label}
-      className={cn("h-1.5 w-full overflow-hidden rounded-full bg-muted", className)}
+      className={cn("h-1.5 w-full overflow-hidden rounded-sm bg-muted", className)}
     >
       <div
         // Rounded data-end, anchored to the baseline at the left. A zero-width
         // fill stays invisible rather than rendering a stub that reads as "a
         // little", which is a different claim from "none".
-        className={cn("h-full rounded-full transition-all duration-500", METER_FILL[resolved])}
+        className={cn("h-full transition-all duration-500", METER_FILL[resolved])}
         style={{ width: `${pct}%` }}
       />
     </div>
@@ -110,8 +110,8 @@ export function StatTile({
         className,
       )}
     >
-      <p className="text-xs font-medium text-muted-foreground">{tx(label)}</p>
-      <div className="mt-1 text-xl font-semibold leading-7 tabular-nums text-foreground">
+      <p className="text-xs text-muted-foreground">{tx(label)}</p>
+      <div className="mt-1 font-mono text-[22px] font-medium leading-7 tabular-nums text-foreground">
         {value}
       </div>
       {meter && <div className="mt-2.5">{meter}</div>}

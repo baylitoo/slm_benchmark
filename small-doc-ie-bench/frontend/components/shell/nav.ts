@@ -60,6 +60,7 @@ import {
   Rocket,
   Layers3,
   Timer,
+  Receipt,
   type LucideIcon,
 } from "lucide-react";
 import type { ProductId } from "@/lib/products";
@@ -121,6 +122,7 @@ export const NAV_GROUPS: NavGroup[] = [
       { id: "documents", label: "Classify & Split", icon: Tags, view: "classify" },
       { id: "documents", label: "Tables", icon: Table2, view: "tables" },
       { id: "documents", label: "Transform", icon: Languages, view: "transform" },
+      { id: "documents", label: "E-invoicing", icon: Receipt, view: "einvoice" },
       { id: "documents", label: "Batch jobs", icon: Layers3, view: "batch" },
     ],
   },
@@ -294,6 +296,14 @@ export const SECTION_PRODUCT: Record<SectionId, ProductId | "platform"> = {
   home: "platform",
   "api-keys": "platform",
 };
+
+/** Product owning a section, refined by sub-view where one section serves two products. */
+export function productForSection(id: SectionId, view?: string): ProductId | "platform" {
+  // The review queue is shared: document review belongs to Document
+  // Intelligence, agent-run review to the Agents group under Inference.
+  if (id === "review" && view === "agent-runs") return "inference";
+  return SECTION_PRODUCT[id];
+}
 
 /** Groups the sidebar shows for a product: its own plus the platform-wide ones. */
 export function groupsForProduct(product: ProductId): NavGroup[] {
