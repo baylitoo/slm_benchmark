@@ -55,6 +55,7 @@ def client(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[TestClie
     monkeypatch.setattr(
         gateway_egress, "resolve", lambda host: [ipaddress.ip_address("93.184.216.34")]
     )
+    _no_serving_state(monkeypatch)
     get_settings.cache_clear()
     get_quota_manager.cache_clear()
     init_engine(f"sqlite:///{tmp_path / 'wiring.db'}")
@@ -67,6 +68,12 @@ def client(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[TestClie
     dispose_engine()
     get_settings.cache_clear()
     get_quota_manager.cache_clear()
+
+
+def _no_serving_state(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Never read this machine's deployments or model store."""
+    monkeypatch.setattr(deployments, "live_deployments", lambda records=None: [])
+    monkeypatch.setattr(deployments, "_store_family", lambda name: None)
 
 
 def _events(client: TestClient, action: str | None = None) -> list[dict[str, Any]]:
@@ -169,6 +176,7 @@ def test_every_security_route_records_one_event_without_raw_values(client: TestC
         json={"content_b64": b64, "entity_types": ["EMAIL"], "ocr": False},
     )
     assert preview.status_code == 200, preview.text
+    previewed = sum(len(page["boxes"]) for page in preview.json()["pages"])
     box = preview.json()["pages"][0]["boxes"][0]
     typed = {**box, "id": "manual-1", "type": "Jane Martin"}
     applied = post(
@@ -209,7 +217,8 @@ def test_every_security_route_records_one_event_without_raw_values(client: TestC
         assert raw.lower() not in stored
     summary = client.get("/v1/security/audit/summary", headers=ACME).json()
     # Check ids, claim counts and restored tokens are not entities.
-    assert summary["by_entity_type"] == {"EMAIL": 4, "FR_SIRET": 2, "OTHER": 1}
+    # detect + anonymize + the previewed boxes + the applied box.
+    assert summary["by_entity_type"] == {"EMAIL": 3 + previewed, "FR_SIRET": 2, "OTHER": 1}
     assert summary["blocked"] == 2
 
 
@@ -423,6 +432,10 @@ def test_policy_blocks_on_the_gateway_and_its_masking_cannot_be_narrowed(
     }
     created = client.post("/v1/security/policies", headers=ACME, json=policy)
     assert created.status_code == 201, created.text
+    draft = {"name": "with-classifier", "enabled": False, "classifier_model": "prompt-guard-2-22m"}
+    saved = client.post("/v1/security/policies", headers=ACME, json=draft).json()
+    stored = client.get(f"/v1/security/policies/{saved['id']}", headers=ACME).json()
+    assert stored["classifier_model"] == "prompt-guard-2-22m"
 
     blocked = client.post(
         CHAT, headers=ACME, json={"messages": [{"role": "user", "content": INJECTION}]}
@@ -456,7 +469,10 @@ def test_policy_blocks_on_the_gateway_and_its_masking_cannot_be_narrowed(
     assert "ignore all previous" not in stored
 
 
-async def test_policy_classifier_model_raises_the_heuristics_and_fails_closed() -> None:
+async def test_policy_classifier_model_raises_the_heuristics_and_fails_closed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _no_serving_state(monkeypatch)
     policy = StoredPolicy(
         id="p1",
         spec=PolicySpec(

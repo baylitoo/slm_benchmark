@@ -567,7 +567,12 @@ async def enforce_policy(tenant: Any, text: str, model: str) -> PolicyOutcome | 
 
 def apply_policy_masking(options: GatewayOptions, spec: Any) -> GatewayOptions:
     """A policy in PII ``anonymize`` mode masks its types whatever the request
-    asked: the caller's ``adbi`` options cannot narrow it."""
+    asked: the caller's ``adbi`` options cannot narrow it. The policy's guard
+    model joins as the ``model`` analyzer unless the request names its own.
+
+    Values leave as restorable placeholders; the policy's per-type operators
+    (mask, redact, hash) are not applied on this surface.
+    """
     if spec.pii.mode != "anonymize":
         return options
     entity_types = options.entity_types
@@ -576,7 +581,12 @@ def apply_policy_masking(options: GatewayOptions, spec: Any) -> GatewayOptions:
             sorted({*entity_types, *spec.pii.entities}) if spec.pii.entities else None
         )
     analyzers = options.analyzers if "regex" in options.analyzers else ["regex", *options.analyzers]
-    return options.model_copy(update={"entity_types": entity_types, "analyzers": analyzers})
+    guard_model = options.guard_model or spec.guard_model
+    if guard_model and "model" not in analyzers:
+        analyzers = [*analyzers, "model"]
+    return options.model_copy(
+        update={"entity_types": entity_types, "analyzers": analyzers, "guard_model": guard_model}
+    )
 
 
 def audit(**fields: Any) -> None:

@@ -209,7 +209,10 @@ The privacy gateway takes the same classifier per request
 a classifier that cannot answer leaves the heuristic verdict in place. A
 security policy names one in `classifier_model` for its `prompt_injection` and
 `jailbreak` checks; there an unavailable classifier blocks (503
-`guard_unavailable`), like the policy's `guard_model`.
+`guard_unavailable`), like the policy's `guard_model`. A policy check fires
+as soon as the guardrail verdict is `flag` or `block` (its default
+thresholds); the rule's own `action` then decides whether that flags or
+blocks the request.
 
 ## Security policies
 
@@ -218,7 +221,10 @@ A policy governs every call through the privacy gateway
 allowed models, input length, guardrail checks and PII rules are applied
 before anything is forwarded, and a block answers 403 `policy_blocked`. A
 policy in PII `anonymize` mode masks its entity types whatever the request's
-`adbi.entity_types` asks. The response reports the governing policy under
+`adbi.entity_types` asks, with the policy's `guard_model` as the model
+analyzer when it has one. On the gateway the values leave as placeholders and
+are restored in the answer; the policy's per-type operators (`mask`, `redact`,
+`hash`) apply to the other surfaces, not to this one. The response reports the governing policy under
 `adbi_gateway.policy` (name, action, findings by name, `retain_payloads`).
 
 `retain_payloads` controls request and response bodies in logs. The security
