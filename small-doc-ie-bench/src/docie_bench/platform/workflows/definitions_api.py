@@ -13,6 +13,7 @@ from docie_bench.platform.workflows.step_catalog import STEP_CATALOG, StepKindIn
 from docie_bench.platform.workflows.validation import (
     RESERVED_NAMES,
     ValidationReport,
+    egress_issues,
     in_run_order,
     validate_workflow,
 )
@@ -40,8 +41,9 @@ register_url_convertor("workflow_name", _WorkflowName())
 
 def _parse(payload: dict[str, Any]) -> tuple[WorkflowSpec, bool]:
     spec, report = validate_workflow(payload)
-    if spec is None or not report.valid:
-        detail = [{"loc": [issue.path], "msg": issue.message} for issue in report.errors]
+    errors = report.errors if spec is None or not report.valid else egress_issues(spec)
+    if spec is None or errors:
+        detail = [{"loc": [issue.path], "msg": issue.message} for issue in errors]
         raise HTTPException(status_code=422, detail=detail)
     # Saved in run order, so a reader that walks the list never meets a step
     # before one it needs.
@@ -65,7 +67,11 @@ def list_step_kinds() -> list[StepKindInfo]:
 
 @router.post("/validate", response_model=ValidationReport)
 def validate_route(payload: _Payload) -> ValidationReport:
-    return validate_workflow(payload)[1]
+    spec, report = validate_workflow(payload)
+    if spec is None or not report.valid:
+        return report
+    errors = egress_issues(spec)
+    return ValidationReport(valid=not errors, errors=errors)
 
 
 @router.get("")

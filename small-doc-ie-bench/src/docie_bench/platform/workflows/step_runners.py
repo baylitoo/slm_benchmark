@@ -30,7 +30,10 @@ A document (parse ``document``; an embed or extract ``input`` that is a file) is
 * a ``data:<mime>;base64,<...>`` URI;
 * a platform artifact path, ``/v1/studio/artifacts/<id>``, read through the API
   as the run's tenant (another tenant's id is a 404, hence a step error);
-* an ``http(s)://`` URL, downloaded with a GET.
+* an ``https://`` URL, downloaded with a GET. The egress policy
+  (``docie_bench.platform.egress``) decides which hosts may be fetched;
+  redirects are not followed, the body is capped at the upload limit and its
+  type must be an allowed upload type.
 
 The filename (else URL path or MIME type) gives the suffix the parser validates.
 
@@ -60,6 +63,7 @@ from urllib.parse import unquote, urlparse
 
 import httpx
 
+from docie_bench.platform import egress
 from docie_bench.platform.workflows.executor import Runners, StepError, StepRunner
 
 PARSE_ROUTE = "/v1/documents/parse"
@@ -75,6 +79,12 @@ CHAT_ROUTE = "/v1/chat/completions"
 ARTIFACT_PREFIX = "/v1/studio/artifacts/"
 
 _TIMEOUT = httpx.Timeout(300.0, connect=10.0)
+# Whole-exchange deadlines for outbound calls: httpx timeouts are per read.
+FETCH_DEADLINE_SECONDS = 120.0
+HTTP_STEP_DEADLINE_SECONDS = 300.0
+_ARTIFACT_PATH = re.compile(r"/v1/studio/artifacts/[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)*")
+# A step param must stay one path segment of the platform API.
+_NOT_A_SEGMENT = re.compile(r"[/\\?#%]|^\.{1,2}$")
 _HTTP_METHODS = {"GET", "POST", "PUT", "PATCH", "DELETE"}
 _DATA_URI = re.compile(r"^data:([\w.+-]+/[\w.+-]+)?(?:;[^,;]*)*;base64,(.*)$", re.DOTALL)
 
@@ -124,7 +134,61 @@ def platform_client(tenant_id: str | None = None) -> httpx.AsyncClient:
 
 
 def _default_fetch_client() -> httpx.AsyncClient:
-    return httpx.AsyncClient(timeout=_TIMEOUT, follow_redirects=True)
+    return egress.async_client(_TIMEOUT)
+
+
+def _upload_limits() -> tuple[int, set[str]]:
+    from docie_bench.settings import get_settings
+
+    settings = get_settings()
+    return settings.max_upload_bytes, settings.allowed_mime_types
+
+
+async def _outbound(
+    fetch: ClientFactory,
+    method: str,
+    url: str,
+    *,
+    label: str,
+    deadline: float,
+    limit: int,
+    **kwargs: Any,
+) -> httpx.Response:
+    """One request to a caller-supplied URL: egress-checked, no redirect
+    followed, the body read up to ``limit`` bytes within ``deadline`` seconds."""
+    try:
+        await egress.acheck_url(url)
+    except egress.EgressError as exc:
+        raise StepError(f"{label}: {url} is not an allowed destination ({exc})") from exc
+    try:
+        async with asyncio.timeout(deadline):
+            async with fetch() as client:
+                request = client.build_request(method, url, **kwargs)
+                response = await client.send(request, stream=True, follow_redirects=False)
+                try:
+                    if response.is_redirect or 300 <= response.status_code < 400:
+                        raise StepError(
+                            f"{label}: {url} redirects to {egress.redirect_target(response)} "
+                            f"(HTTP {response.status_code}); redirects are not followed"
+                        )
+                    body = await egress.read_capped(response, limit)
+                finally:
+                    await response.aclose()
+    except TimeoutError as exc:
+        raise StepError(f"{label}: {url} did not answer within {deadline:.0f}s") from exc
+    except egress.BodyTooLargeError as exc:
+        raise StepError(
+            f"{label}: the response of {url} exceeds the {limit // (1024 * 1024)} MB limit"
+        ) from exc
+    except httpx.HTTPError as exc:
+        raise StepError(f"{label}: {url} could not be reached ({exc})") from exc
+    # The body is already decoded: drop the headers that describe its encoding.
+    headers = [
+        (k, v)
+        for k, v in response.headers.multi_items()
+        if k.lower() not in ("content-encoding", "content-length", "transfer-encoding")
+    ]
+    return httpx.Response(response.status_code, headers=headers, content=body)
 
 
 def _detail(response: httpx.Response) -> str:
@@ -306,15 +370,44 @@ async def load_document(
         except (binascii.Error, ValueError) as exc:
             raise StepError(f"data: URI document has invalid base64 ({exc})") from exc
         return Document(_filename_for("document", mime), raw, mime)
-    if ref.startswith(ARTIFACT_PREFIX) and not tenant_id:
-        raise StepError(f"{ref}: platform artifacts are only readable by a tenant's run")
-    factory = platform if ref.startswith(ARTIFACT_PREFIX) else fetch
-    async with factory() as client:
-        response = await client.get(ref)
+    if ref.startswith(ARTIFACT_PREFIX):
+        if not tenant_id:
+            raise StepError(f"{ref}: platform artifacts are only readable by a tenant's run")
+        if not _ARTIFACT_PATH.fullmatch(ref):
+            raise StepError(f"{ref} is not a platform artifact path ({ARTIFACT_PREFIX}<id>)")
+        async with platform() as client:
+            response = await client.get(ref)
+        if response.status_code >= 400:
+            raise StepError(f"could not fetch document {ref} (HTTP {response.status_code})")
+        mime = response.headers.get("content-type", "application/octet-stream").split(";")[0]
+        name = _disposition_filename(response) or unquote(urlparse(ref).path)
+        return Document(_filename_for(name, mime), response.content, mime)
+    return await _fetch_url(ref, fetch)
+
+
+async def _fetch_url(ref: str, fetch: ClientFactory) -> Document:
+    """Download a document URL under the egress policy and the upload limits."""
+    from docie_bench.security import GENERIC_MIME_TYPES, detect_mime_type
+
+    limit, allowed = _upload_limits()
+    response = await _outbound(
+        fetch, "GET", ref, label="document", deadline=FETCH_DEADLINE_SECONDS, limit=limit
+    )
     if response.status_code >= 400:
         raise StepError(f"could not fetch document {ref} (HTTP {response.status_code})")
-    mime = response.headers.get("content-type", "application/octet-stream").split(";")[0]
     name = _disposition_filename(response) or unquote(urlparse(ref).path)
+    mime = response.headers.get("content-type", "").split(";")[0].strip().lower()
+    if mime in GENERIC_MIME_TYPES:
+        mime = (
+            detect_mime_type(response.content)
+            or mimetypes.guess_type(name)[0]
+            or "application/octet-stream"
+        )
+    if mime not in allowed:
+        raise StepError(
+            f"document {ref} has content type {mime}, which is not an accepted upload type "
+            f"({', '.join(sorted(allowed))})"
+        )
     return Document(_filename_for(name, mime), response.content, mime)
 
 
@@ -617,6 +710,8 @@ def build_runners(
         name = str(params.get("name") or "").strip()
         if not name:
             raise StepError("agent step needs a 'name'")
+        if _NOT_A_SEGMENT.search(name):
+            raise StepError(f"agent step: {name!r} is not an agent name")
         path = f"/v1/agents/{name}/chat/completions"
         async with client_factory() as client:
             response = await client.post(path, json=_chat_body(name, params.get("input")))
@@ -639,8 +734,15 @@ def build_runners(
                     kwargs["content"] = raw.encode("utf-8")
             else:
                 kwargs["json"] = raw
-        async with fetch() as client:
-            response = await client.request(method, url, **kwargs)
+        response = await _outbound(
+            fetch,
+            method,
+            url,
+            label="http step",
+            deadline=HTTP_STEP_DEADLINE_SECONDS,
+            limit=_upload_limits()[0],
+            **kwargs,
+        )
         if response.status_code >= 400:
             raise StepError(
                 f"{method} {url} returned HTTP {response.status_code}: {_detail(response)}"

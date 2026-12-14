@@ -33,6 +33,7 @@ from docie_bench.platform.workflows.watchers import (
     FolderWatchConfig,
     S3WatchConfig,
     WatchError,
+    check_bucket_endpoint,
     resolve_watch_path,
     watch_roots,
 )
@@ -116,13 +117,17 @@ class HookAccepted(BaseModel):
 def validate_config(kind: str, config: dict[str, Any]) -> dict[str, Any]:
     try:
         if kind == "s3_watch":
-            return S3WatchConfig.model_validate(config).model_dump()
+            bucket = S3WatchConfig.model_validate(config)
+            check_bucket_endpoint(bucket)
+            return bucket.model_dump()
         if kind == "folder_watch":
             folder = FolderWatchConfig.model_validate(config)
             resolve_watch_path(folder.path)
             return folder.model_dump()
         if kind == "email_imap":
-            return email_watch.ImapWatchConfig.model_validate(config).model_dump()
+            mailbox = email_watch.ImapWatchConfig.model_validate(config)
+            email_watch.check_mail_host(mailbox)
+            return mailbox.model_dump()
     except ValidationError as exc:
         detail = exc.errors(include_url=False, include_context=False)
         raise HTTPException(status_code=422, detail=detail) from exc
