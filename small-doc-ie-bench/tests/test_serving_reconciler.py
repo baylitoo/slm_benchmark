@@ -824,6 +824,7 @@ def test_role_partition_is_disjoint_and_complete() -> None:
         "benchmark-run",
         "studio-runs-gc",
         "agent-run-evaluate",
+        "workflow-run",
         "workflow-schedules-tick",
         "security-retention-purge",
         "documents-batch",
