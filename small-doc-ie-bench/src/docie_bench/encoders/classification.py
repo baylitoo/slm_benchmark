@@ -1,0 +1,182 @@
+"""Text-classification backends for the encoder shim.
+
+Two shapes share one method, ``score_labels(text, labels, threshold)``, which
+returns ``[{"label": str, "score": float}, ...]`` sorted by score:
+
+* :class:`SequenceClassificationBackend` — any HF
+  ``AutoModelForSequenceClassification`` checkpoint with a fixed label head
+  (Prompt Guard 2, ProtectAI's prompt-injection DeBERTa). Request labels are
+  ignored; every head label is scored.
+* :class:`GliclassBackend` — GLiClass zero-shot classifiers, which score the
+  labels the caller sends.
+
+Inputs longer than the model's window are scored chunk by chunk and each label
+keeps its highest score, so a payload placed after token 512 is still read.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+from docie_bench.encoders.server import model_input_window, split_for_window
+
+logger = logging.getLogger("docie_bench.encoders.classification")
+
+DEFAULT_CLASSIFIER_WINDOW_TOKENS = 512
+# [CLS]/[SEP] (or <s>/</s>) are added by the tokenizer on top of the text.
+_SPECIAL_TOKENS_RESERVE = 2
+
+
+def _count_tokens_with(tokenizer: Any) -> Callable[[str], int]:
+    def count(text: str) -> int:
+        encode = getattr(tokenizer, "encode", None)
+        if encode is not None:
+            try:
+                return len(encode(text, add_special_tokens=False))
+            except Exception as exc:  # noqa: BLE001 - never fail a request on this
+                logger.debug("tokenizer_count_failed", extra={"docie_error": str(exc)})
+        return max(1, len(text) // 4)
+
+    return count
+
+
+def _flatten_scores(raw: Any) -> list[dict[str, Any]]:
+    """A transformers pipeline answers ``[{...}]`` or ``[[{...}]]`` per input."""
+    if isinstance(raw, dict):
+        return [raw]
+    if isinstance(raw, list) and raw and isinstance(raw[0], list):
+        return [item for item in raw[0] if isinstance(item, dict)]
+    return [item for item in (raw or []) if isinstance(item, dict)]
+
+
+def max_scores(per_chunk: list[list[dict[str, Any]]]) -> list[dict[str, Any]]:
+    """Fold chunk results: each label keeps its highest score, sorted desc."""
+    best: dict[str, float] = {}
+    for scores in per_chunk:
+        for item in scores:
+            label = str(item.get("label", ""))
+            if not label:
+                continue
+            score = float(item.get("score", 0.0))
+            if label not in best or score > best[label]:
+                best[label] = score
+    return [
+        {"label": label, "score": score}
+        for label, score in sorted(best.items(), key=lambda kv: kv[1], reverse=True)
+    ]
+
+
+class SequenceClassificationBackend:
+    """Fixed-head text classifier via ``transformers.pipeline``.
+
+    ``classifier`` is an injection seam: any callable with the
+    text-classification pipeline's call signature and ``model``/``tokenizer``
+    attributes.
+    """
+
+    zero_shot = False
+
+    def __init__(self, model_id: str, *, classifier: Any = None) -> None:
+        self.model_id = model_id
+        if classifier is None:
+            try:
+                from transformers import pipeline
+            except ImportError as exc:  # pragma: no cover - environment-dependent
+                raise RuntimeError(
+                    "the sequence-classification encoder backend requires transformers "
+                    "(shipped in the 'encoders' extra): pip install 'small-doc-ie-bench[encoders]'"
+                ) from exc
+            classifier = pipeline("text-classification", model=model_id, top_k=None)
+        self._classifier = classifier
+        window = model_input_window(getattr(classifier, "model", None)) or model_input_window(
+            classifier
+        )
+        self.input_window = max(
+            1, (window or DEFAULT_CLASSIFIER_WINDOW_TOKENS) - _SPECIAL_TOKENS_RESERVE
+        )
+        self.count_tokens = _count_tokens_with(getattr(classifier, "tokenizer", None))
+
+    def score_labels(
+        self, text: str, labels: list[str] | None, threshold: float
+    ) -> list[dict[str, Any]]:
+        del labels, threshold  # the head's labels are fixed; all are reported
+        chunks = split_for_window(text, self.count_tokens, self.input_window)
+        return max_scores(
+            [
+                _flatten_scores(self._classifier(chunk, top_k=None, truncation=True))
+                for chunk in chunks
+            ]
+        )
+
+
+class GliclassBackend:
+    """GLiClass zero-shot classifier (lazy import of the ``gliclass`` package)."""
+
+    zero_shot = True
+
+    def __init__(self, model_id: str, *, classifier: Any = None) -> None:
+        self.model_id = model_id
+        if classifier is None:
+            try:
+                from gliclass import GLiClassModel, ZeroShotClassificationPipeline
+                from transformers import AutoTokenizer
+            except ImportError as exc:
+                raise RuntimeError(
+                    "GLiClass models need the 'gliclass' package, which is not part of "
+                    "this install: pip install gliclass"
+                ) from exc
+            model = GLiClassModel.from_pretrained(model_id)
+            tokenizer = AutoTokenizer.from_pretrained(model_id)
+            classifier = ZeroShotClassificationPipeline(
+                model, tokenizer, classification_type="multi-label", device="cpu"
+            )
+        self._classifier = classifier
+        window = model_input_window(getattr(classifier, "model", None))
+        self.input_window = max(
+            1, (window or DEFAULT_CLASSIFIER_WINDOW_TOKENS) - _SPECIAL_TOKENS_RESERVE
+        )
+        self.count_tokens = _count_tokens_with(getattr(classifier, "tokenizer", None))
+
+    def score_labels(
+        self, text: str, labels: list[str] | None, threshold: float
+    ) -> list[dict[str, Any]]:
+        if not labels:
+            raise ValueError("a zero-shot classifier needs 'labels' to score")
+        chunks = split_for_window(text, self.count_tokens, self.input_window)
+        return max_scores(
+            [
+                _flatten_scores(self._classifier(chunk, labels, threshold=threshold))
+                for chunk in chunks
+            ]
+        )
+
+
+def classifier_kind_from_config(model_path: str) -> str | None:
+    """``classifier``/``gliclass`` when a local snapshot's config.json says so."""
+    config_file = Path(model_path) / "config.json"
+    try:
+        config = json.loads(config_file.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(config, dict):
+        return None
+    architectures = [str(a) for a in config.get("architectures") or []]
+    model_type = str(config.get("model_type") or "").lower()
+    if "gliclass" in model_type or any(a.lower().startswith("gliclass") for a in architectures):
+        return "gliclass"
+    if any(a.endswith("ForSequenceClassification") for a in architectures):
+        return "classifier"
+    return None
+
+
+def classifier_kind_from_id(model_id: str) -> str | None:
+    lowered = model_id.lower()
+    if "gliclass" in lowered:
+        return "gliclass"
+    if "prompt-guard" in lowered or "prompt-injection" in lowered:
+        return "classifier"
+    return None

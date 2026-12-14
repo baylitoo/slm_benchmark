@@ -41,6 +41,13 @@ import { Toolbar } from "./patterns/Toolbar";
 import { ResultLine } from "./patterns/ResultLine";
 import { errText, FamilyOptions } from "./deploy/shared";
 import { defaultStoreName } from "./deploy/seed/ExistingModelsDialog";
+import {
+  RecommendedBadges,
+  RecommendedChips,
+  loadRecommendedCards,
+  recommendedSeedBlock,
+  type RecommendedFilter,
+} from "./deploy/Recommended";
 
 // ---------------------------------------------------------------------------
 // Support tier — verdict + resolved family → a display badge. Mirrors the
@@ -239,6 +246,7 @@ export function Catalog({
   const parameterRange = resolveParameterRangeFilter(paramLoIndex, paramHiIndex);
   const [familyFilter, setFamilyFilter] = useState(""); // client-side, "" = all
   const [seedCard, setSeedCard] = useState<CatalogCard | null>(null);
+  const [recommended, setRecommended] = useState<RecommendedFilter>("");
 
   // Debounce the free-text query so each keystroke doesn't fire a request.
   useEffect(() => {
@@ -251,8 +259,12 @@ export function Catalog({
   const key =
     `catalog:${sort}:${pipeline}:${ggufOnly}:${author.trim()}:` +
     `${parameterRange}:${debounced}:${LIMIT}`;
-  const { data, error, loading, reload } = useAsync<CatalogCard[]>(key, () =>
-    searchCatalog({
+  // A recommendation chip swaps the Hub search for the curated list.
+  const fetchKey = recommended ? `catalog:recommended:${recommended}` : key;
+  const { data, error, loading, reload } = useAsync<CatalogCard[]>(fetchKey, () =>
+    recommended
+      ? loadRecommendedCards(recommended)
+      : searchCatalog({
       query: debounced,
       sort,
       pipeline_tag: pipeline || null,
@@ -286,7 +298,8 @@ export function Catalog({
     !ggufOnly ||
     author !== "" ||
     parameterRange !== "" ||
-    familyFilter !== "";
+    familyFilter !== "" ||
+    recommended !== "";
 
   function resetFilters() {
     setQuery("");
@@ -297,6 +310,7 @@ export function Catalog({
     setParamLoIndex(0);
     setParamHiIndex(paramMax);
     setFamilyFilter("");
+    setRecommended("");
   }
 
   const columns: Column<CatalogCard>[] = [
@@ -310,6 +324,7 @@ export function Catalog({
           <span className="block truncate font-mono text-xs text-foreground" title={c.id}>
             {c.id}
           </span>
+          <RecommendedBadges id={c.id} />
           {c.runtime_note && (
             <span
               className="mt-0.5 inline-flex items-center gap-1 text-[11px] text-amber-600 dark:text-amber-400"
@@ -417,16 +432,18 @@ export function Catalog({
       className: "text-right",
       render: (c) => {
         const tier = tierOf(c);
-        const disabled = tier === "gap";
+        const blocked = recommendedSeedBlock(c.id);
+        const disabled = tier === "gap" || blocked != null;
         return (
           <Button
             size="sm"
             variant="secondary"
             disabled={disabled}
             title={
-              disabled
+              blocked ??
+              (disabled
                 ? "No serving path resolves for this model — nothing to seed."
-                : "Seed this model into the store"
+                : "Seed this model into the store")
             }
             onClick={() => setSeedCard(c)}
           >
@@ -466,6 +483,8 @@ export function Catalog({
           />
         </div>
       </div>
+
+      <RecommendedChips value={recommended} onChange={setRecommended} />
 
       {/* Facets */}
       <Toolbar onReset={resetFilters} resetDisabled={!filtersDirty}>

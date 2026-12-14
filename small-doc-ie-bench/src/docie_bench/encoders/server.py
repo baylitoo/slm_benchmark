@@ -15,6 +15,10 @@ external platform rely on):
   ``start``/``end`` are character offsets into the analyzed text. The same
   payload is mirrored under the top-level ``docie_encoder`` key so callers can
   skip content parsing.
+
+  A text-classifier backend (``classifier`` / ``gliclass``) answers instead
+  with ``{"classification": [{"label": "MALICIOUS", "score": 0.98}, ...]}``,
+  sorted by score; zero-shot classifiers require ``labels``.
 * ``GET /v1/models`` / ``GET /healthz`` — the usual discovery/liveness pair.
 
 The default backend is GLiNER (``pip install .[encoders]``; default model
@@ -573,19 +577,41 @@ def build_backend(model_id: str, kind: str = "auto") -> Any:
 
     ``auto`` keys on the model id, case-insensitive, so a deploy needs no extra
     plumbing — ``fastino/GLiNER2-…`` and ``knowledgator/gliformer-…`` just work.
+    A local snapshot whose config.json declares a ``*ForSequenceClassification``
+    or GLiClass architecture is served as a classifier (see
+    :mod:`docie_bench.encoders.classification`), as are Prompt Guard /
+    prompt-injection and GLiClass hub ids.
     ``gliformer`` is tested first: it is its own library, and neither substring
     is a prefix of the other, but ordering makes that independent of how the
     names read.
     """
+    from docie_bench.encoders.classification import (
+        GliclassBackend,
+        SequenceClassificationBackend,
+        classifier_kind_from_config,
+        classifier_kind_from_id,
+    )
+
     normalized = kind.strip().lower()
+    if normalized == "sequence_classification":
+        normalized = "classifier"
     if normalized == "auto":
         lowered = model_id.lower()
-        if "gliformer" in lowered:
+        classifier_kind = classifier_kind_from_config(model_id) or classifier_kind_from_id(
+            model_id
+        )
+        if classifier_kind:
+            normalized = classifier_kind
+        elif "gliformer" in lowered:
             normalized = "gliformer"
         elif "gliner2" in lowered:
             normalized = "gliner2"
         else:
             normalized = "gliner"
+    if normalized == "classifier":
+        return SequenceClassificationBackend(model_id)
+    if normalized == "gliclass":
+        return GliclassBackend(model_id)
     if normalized == "gliformer":
         return GliformerBackend(model_id)
     if normalized == "gliner2":
@@ -593,7 +619,8 @@ def build_backend(model_id: str, kind: str = "auto") -> Any:
     if normalized == "gliner":
         return GlinerBackend(model_id)
     raise ValueError(
-        f"unknown encoder backend {kind!r} (expected auto, gliner, gliner2, or gliformer)"
+        f"unknown encoder backend {kind!r} "
+        "(expected auto, gliner, gliner2, gliformer, classifier, or gliclass)"
     )
 
 
@@ -742,11 +769,12 @@ def create_encoder_app(
             return JSONResponse(_completion(app.state.model_id, document))
 
         labels_raw = body.get("labels")
-        labels = (
+        request_labels = (
             [str(label) for label in labels_raw]
             if isinstance(labels_raw, list) and labels_raw
-            else labels_default
+            else None
         )
+        labels = request_labels or labels_default
         try:
             threshold = float(body.get("threshold", default_threshold))
         except (TypeError, ValueError):
@@ -755,6 +783,23 @@ def create_encoder_app(
                 status_code=400,
                 error_type="invalid_request_error",
             )
+
+        # Text classifiers (Prompt Guard, prompt-injection DeBERTa, GLiClass)
+        # answer with label scores instead of entity spans. No empty `entities`
+        # list is added, so a PII guard pointed at a classifier fails closed.
+        score_labels = getattr(app.state.backend, "score_labels", None)
+        if score_labels is not None:
+            if getattr(app.state.backend, "zero_shot", False) and not request_labels:
+                return openai_error(
+                    "this zero-shot classifier needs 'labels' (the classes to score)",
+                    status_code=400,
+                    error_type="invalid_request_error",
+                )
+            scores = await asyncio.to_thread(score_labels, text, request_labels, threshold)
+            classification_payload: dict[str, Any] = {"classification": scores}
+            completion = _completion(app.state.model_id, classification_payload)
+            completion["docie_encoder"] = classification_payload
+            return JSONResponse(completion)
 
         backend_impl: EncoderBackend = app.state.backend
         entities = await asyncio.to_thread(backend_impl.predict, text, labels, threshold)
