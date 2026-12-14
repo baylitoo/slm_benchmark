@@ -125,6 +125,10 @@ def deanonymize(body: DeanonymizeRequest, tenant: TenantDependency) -> Deanonymi
     except KeyEncryptionUnavailableError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     if mapping is None:
-        raise HTTPException(status_code=404, detail="vault token not found or expired")
+        raise HTTPException(
+            status_code=404,
+            detail="vault token not found or expired",
+            headers={"X-Docie-Error": "not_found"},
+        )
     text, restored = restore(body.text, mapping)
     return DeanonymizeResponse(text=text, restored=restored)

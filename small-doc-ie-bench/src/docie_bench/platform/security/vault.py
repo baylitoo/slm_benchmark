@@ -43,7 +43,7 @@ class AnonymizationVaultEntry(Base):
     expires_at: Mapped[float] = mapped_column(Float, index=True)
 
 
-_ensured: set[int] = set()
+_ensured: set[str] = set()
 _ensure_lock = threading.Lock()
 _memory: dict[str, tuple[str, str, float]] = {}
 _memory_lock = threading.Lock()
@@ -69,12 +69,13 @@ def ensure_vault_table(engine: Engine) -> None:
 def _ensure(session: Session) -> None:
     engine = session.get_bind()
     assert isinstance(engine, Engine)
-    if id(engine) in _ensured:
+    url = str(engine.url)
+    if url in _ensured:
         return
     with _ensure_lock:
-        if id(engine) not in _ensured:
+        if url not in _ensured:
             ensure_vault_table(engine)
-            _ensured.add(id(engine))
+            _ensured.add(url)
 
 
 def clamp_ttl(ttl_seconds: int | None) -> int:

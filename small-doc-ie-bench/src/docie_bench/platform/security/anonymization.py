@@ -228,6 +228,7 @@ class _Tokens:
     """Per-request token bookkeeping so a token maps back to exactly one value."""
 
     key: bytes
+    source: str = ""
     placeholders: dict[str, str] = field(default_factory=dict)  # pii.anonymize mapping
     by_value: dict[tuple[str, str, str], str] = field(default_factory=dict)
     owner: dict[str, str] = field(default_factory=dict)  # token -> original value
@@ -239,7 +240,12 @@ class _Tokens:
             return self.by_value[cache_key]
         for attempt in range(64):
             token = make(attempt)
-            if token and token not in self.owner and token not in self.originals:
+            if (
+                token
+                and token not in self.owner
+                and token not in self.originals
+                and token not in self.source
+            ):
                 break
         else:
             token = f"{make(0)}~{len(self.owner) + 1}"
@@ -285,11 +291,11 @@ def anonymize_text(
     detector: Detector = regex_detector,
 ) -> AnonymizationResult:
     """Detect PII in ``text`` and apply the per-type operator to each span."""
-    wanted = [t.upper() for t in entity_types] if entity_types else None
+    wanted = [t.upper() for t in entity_types] if entity_types is not None else None
     spans = sorted(detector(text, entity_types=wanted), key=lambda s: s.start)
     per_type = {k.upper(): v for k, v in (operators or {}).items()}
     fallback = default_operator or OperatorConfig()
-    tokens = _Tokens(key=tenant_key(tenant_id))
+    tokens = _Tokens(key=tenant_key(tenant_id), source=text)
     tokens.originals = {text[s.start : s.end] for s in spans}
 
     pieces: list[str] = []
@@ -322,11 +328,20 @@ def restore(text: str, mapping: dict[str, str]) -> tuple[str, int]:
     """Single-pass restore of every token in ``text``; returns (text, count).
 
     One alternation (longest token first) so a restored value is never
-    rescanned for another token.
+    rescanned for another token; word-edged tokens (pseudonyms, hashes) only
+    match as whole words, so "York" is not restored inside "New Yorker".
     """
     if not mapping:
         return text, 0
-    pattern = re.compile("|".join(re.escape(t) for t in sorted(mapping, key=len, reverse=True)))
+
+    def _alternative(token: str) -> str:
+        escaped = re.escape(token)
+        head = r"(?<!\w)" if token[:1].isalnum() else ""
+        tail = r"(?!\w)" if token[-1:].isalnum() else ""
+        return f"{head}{escaped}{tail}"
+
+    ordered = sorted(mapping, key=len, reverse=True)
+    pattern = re.compile("|".join(_alternative(t) for t in ordered))
     count = 0
 
     def _sub(match: re.Match[str]) -> str:

@@ -81,7 +81,7 @@ def test_pseudonymize_is_realistic_deterministic_and_unique(encryption_key: None
     pseudo = OperatorConfig(op="pseudonymize")
 
     def detector(value: str, *, entity_types: list[str] | None) -> Sequence[_Span]:
-        spans = [_Span("PERSON", 0, 12), _Span("PERSON", 17, 25), _Span("LOCATION", 29, 34)]
+        spans = [_Span("PERSON", 0, 12), _Span("PERSON", 17, 26), _Span("LOCATION", 30, 35)]
         return [*spans, *pii.analyze(value, entity_types)]
 
     one = anonymize_text(text, tenant_id="acme", default_operator=pseudo, detector=detector)
@@ -96,6 +96,14 @@ def test_pseudonymize_is_realistic_deterministic_and_unique(encryption_key: None
     assert pii._iban_ok(replaced["IBAN"])
     assert replaced["IBAN"].startswith("FR")
     assert restore(one.text, one.mapping)[0] == text
+
+
+def test_empty_entity_types_detects_nothing() -> None:
+    assert anonymize_text(TEXT, tenant_id="acme", entity_types=[]).text == TEXT
+
+
+def test_restore_matches_word_tokens_as_whole_words() -> None:
+    assert restore("York and New Yorker", {"York": "Leeds"}) == ("Leeds and New Yorker", 1)
 
 
 def test_restore_is_single_pass() -> None:

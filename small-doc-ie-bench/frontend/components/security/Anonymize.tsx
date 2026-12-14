@@ -58,16 +58,19 @@ function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
-/** Split `text` into plain/highlighted segments for the given [start, end) ranges. */
+/** Split `text` into plain/highlighted segments for [start, end) ranges.
+ * Offsets are Python code points, so slice by code point, not UTF-16 unit. */
 function segments(text: string, ranges: { start: number; end: number; item: AnonymizedItem }[]) {
+  const chars = Array.from(text);
+  const slice = (a: number, b?: number) => chars.slice(a, b).join("");
   const out: Segment[] = [];
   let cursor = 0;
   for (const range of ranges) {
-    if (range.start > cursor) out.push({ text: text.slice(cursor, range.start) });
-    out.push({ text: text.slice(range.start, range.end), item: range.item });
+    if (range.start > cursor) out.push({ text: slice(cursor, range.start) });
+    out.push({ text: slice(range.start, range.end), item: range.item });
     cursor = range.end;
   }
-  if (cursor < text.length) out.push({ text: text.slice(cursor) });
+  if (cursor < chars.length) out.push({ text: slice(cursor) });
   return out;
 }
 
@@ -75,9 +78,10 @@ function segments(text: string, ranges: { start: number; end: number; item: Anon
 export function afterRanges(items: AnonymizedItem[]) {
   let delta = 0;
   return items.map((item) => {
+    const length = Array.from(item.replacement).length;
     const start = item.start + delta;
-    delta += item.replacement.length - (item.end - item.start);
-    return { start, end: start + item.replacement.length, item };
+    delta += length - (item.end - item.start);
+    return { start, end: start + length, item };
   });
 }
 
