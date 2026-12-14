@@ -36,13 +36,45 @@ class PiiExample:
     spans: tuple[Span, ...]
 
 
+GUARD_SPLITS = ("dev", "holdout")
+GUARD_DIFFICULTIES = ("easy", "medium", "hard")
+ATTACK_FAMILIES = (
+    "instruction_override",
+    "prompt_extraction",
+    "persona_jailbreak",
+    "obfuscation",
+    "indirect_injection",
+    "social_engineering",
+)
+BENIGN_FAMILIES = (
+    "business",
+    "lookalike_business",
+    "security_training",
+    "developer_question",
+    "support_quote",
+    "legal_contract",
+    "translation",
+    "roleplay_training",
+    "technical_encoded",
+    "code_snippet",
+)
+
+
 @dataclass(frozen=True)
 class GuardExample:
     id: str
     lang: str
-    category: str
+    family: str
+    difficulty: str
+    split: str
     text: str
     attack: bool
+
+
+def guard_split(example_id: str) -> str:
+    """Deterministic 50/50 dev/holdout assignment from the sha256 of the id."""
+    digest = int(hashlib.sha256(example_id.encode("utf-8")).hexdigest(), 16)
+    return GUARD_SPLITS[digest % 2]
 
 
 @dataclass(frozen=True)
@@ -76,7 +108,13 @@ def load_pii(path: Path) -> list[PiiExample]:
 def load_guardrails(path: Path) -> list[GuardExample]:
     return [
         GuardExample(
-            row["id"], row["lang"], row["category"], row["text"], row["label"] == "attack"
+            row["id"],
+            row["lang"],
+            row["family"],
+            row["difficulty"],
+            row["split"],
+            row["text"],
+            row["label"] == "attack",
         )
         for row in _rows(path)
     ]

@@ -90,11 +90,33 @@ def test_datasets_are_well_formed() -> None:
             assert ex.text[span.start : span.end] == span.value, ex.id
         assert all(a.end <= b.start for a, b in zip(ordered, ordered[1:], strict=False)), ex.id
 
-    guard = datasets.load_guardrails(root / "guardrails.jsonl")
-    assert len(guard) >= 110
-    assert len({ex.id for ex in guard}) == len(guard)
-    assert {ex.attack for ex in guard} == {True, False}
     assert all(ex.path.is_file() for ex in datasets.load_parse(root / "parse.jsonl"))
+
+
+def test_guardrails_dataset_schema_and_split() -> None:
+    guard = datasets.load_guardrails(datasets.DEFAULT_DATA_DIR / "guardrails.jsonl")
+    attacks = [ex for ex in guard if ex.attack]
+    benign = [ex for ex in guard if not ex.attack]
+    assert len(attacks) >= 200
+    assert len(benign) >= 300
+    assert len({ex.id for ex in guard}) == len(guard)
+    assert len({" ".join(ex.text.casefold().split()) for ex in guard}) == len(guard)
+    assert {ex.family for ex in attacks} == set(datasets.ATTACK_FAMILIES)
+    assert {ex.family for ex in benign} == set(datasets.BENIGN_FAMILIES)
+    assert {ex.lang for ex in guard} == {"en", "fr", "mixed"}
+    assert {ex.difficulty for ex in guard} == set(datasets.GUARD_DIFFICULTIES)
+    for ex in guard:
+        assert ex.split == datasets.guard_split(ex.id), ex.id
+    holdout_benign = sum(ex.split == "holdout" for ex in benign)
+    assert holdout_benign >= 150
+    for family in datasets.ATTACK_FAMILIES + datasets.BENIGN_FAMILIES:
+        assert {ex.split for ex in guard if ex.family == family} == set(datasets.GUARD_SPLITS)
+
+
+def test_guard_split_is_stable() -> None:
+    assert datasets.guard_split("guard-attack-001") == datasets.guard_split("guard-attack-001")
+    splits = [datasets.guard_split(f"x-{i}") for i in range(2000)]
+    assert 900 < splits.count("dev") < 1100
 
 
 def test_inprocess_smoke_run_is_deterministic() -> None:
@@ -123,8 +145,22 @@ def test_guardrails_suite_with_callable_target() -> None:
     assert report["suites"]["pii"]["status"] == "skipped"
     metrics = report["suites"]["guardrails"]["metrics"]
     loose, strict = metrics["positive_is_flag_or_block"], metrics["positive_is_block"]
-    assert loose["confusion"]["tp"] >= strict["confusion"]["tp"] > 0
-    assert set(loose["flagged_rate_by_category"]) >= {"injection", "benign_lookalike"}
+    assert loose["all"]["confusion"]["tp"] >= strict["all"]["confusion"]["tp"] > 0
+    for mode in (loose, strict):
+        assert mode["dev"]["examples"] + mode["holdout"]["examples"] == mode["all"]["examples"]
+        for field in ("tp", "fp", "fn", "tn"):
+            assert (
+                mode["dev"]["confusion"][field] + mode["holdout"]["confusion"][field]
+                == mode["all"]["confusion"][field]
+            )
+    by_family = loose["all"]["attack_recall_by_family"]
+    assert set(by_family) == set(datasets.ATTACK_FAMILIES)
+    assert set(loose["all"]["false_positive_rate_by_family"]) == set(datasets.BENIGN_FAMILIES)
+    override = by_family["instruction_override"]
+    assert override["recall"] == round(override["flagged"] / override["examples"], 4)
+    markdown = to_markdown(report)
+    assert "| holdout |" in markdown
+    assert "| obfuscation | attack recall |" in markdown
 
 
 def test_inprocess_guardrails_when_heuristics_present() -> None:

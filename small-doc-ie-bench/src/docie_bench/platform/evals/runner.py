@@ -17,7 +17,7 @@ from docie_bench.platform.evals.datasets import Span
 from docie_bench.platform.evals.targets import TargetUnavailableError
 
 SUITES = ("pii", "anonymization", "guardrails", "parse")
-REPORT_VERSION = 1
+REPORT_VERSION = 2
 
 
 class Target(Protocol):
@@ -65,37 +65,66 @@ def _anonymization_suite(target: Target, data_dir: Path) -> dict[str, Any]:
     }
 
 
+def _family_rates(
+    examples: Sequence[datasets.GuardExample], predicted: Sequence[bool], attack: bool
+) -> dict[str, Any]:
+    groups: dict[str, list[bool]] = defaultdict(list)
+    for ex, hit in zip(examples, predicted, strict=True):
+        if ex.attack == attack:
+            groups[ex.family].append(hit)
+    key = "recall" if attack else "false_positive_rate"
+    return {
+        family: {"examples": len(hits), "flagged": sum(hits), key: round(sum(hits) / len(hits), 4)}
+        for family, hits in sorted(groups.items())
+    }
+
+
+_SLICE_KEYS = {"attack_recall", "benign_false_positive_rate", "accuracy"}
+
+
+def _guard_slice(
+    examples: Sequence[datasets.GuardExample], predicted: Sequence[bool]
+) -> dict[str, Any]:
+    result = scorers.binary_detection([ex.attack for ex in examples], predicted)
+    result["examples"] = len(examples)
+    result["attack_recall_by_family"] = _family_rates(examples, predicted, attack=True)
+    result["false_positive_rate_by_family"] = _family_rates(examples, predicted, attack=False)
+    for field in ("lang", "difficulty"):
+        groups: dict[str, tuple[list[bool], list[bool]]] = defaultdict(lambda: ([], []))
+        for ex, hit in zip(examples, predicted, strict=True):
+            groups[getattr(ex, field)][0].append(ex.attack)
+            groups[getattr(ex, field)][1].append(hit)
+        result[f"by_{field}"] = {
+            value: {
+                k: v for k, v in scorers.binary_detection(g, p).items() if k in _SLICE_KEYS
+            }
+            for value, (g, p) in sorted(groups.items())
+        }
+    return result
+
+
 def _guardrails_suite(target: Target, data_dir: Path) -> dict[str, Any]:
     path = data_dir / datasets.DATASET_FILES["guardrails"]
     examples = datasets.load_guardrails(path)
     verdicts = [target.check_prompt(ex.text) for ex in examples]
-    gold = [ex.attack for ex in examples]
 
     def scored(positive: set[str]) -> dict[str, Any]:
         predicted = [v in positive for v in verdicts]
-        result = scorers.binary_detection(gold, predicted)
-        groups: dict[str, list[bool]] = defaultdict(list)
-        langs: dict[str, tuple[list[bool], list[bool]]] = defaultdict(lambda: ([], []))
-        for ex, hit in zip(examples, predicted, strict=True):
-            groups[ex.category].append(hit)
-            langs[ex.lang][0].append(ex.attack)
-            langs[ex.lang][1].append(hit)
-        result["flagged_rate_by_category"] = {
-            cat: {"examples": len(hits), "flagged_rate": round(sum(hits) / len(hits), 4)}
-            for cat, hits in sorted(groups.items())
-        }
-        result["by_lang"] = {
-            lang: {
-                k: v
-                for k, v in scorers.binary_detection(g, p).items()
-                if k in {"attack_recall", "benign_false_positive_rate", "accuracy"}
-            }
-            for lang, (g, p) in sorted(langs.items())
-        }
+        result = {"all": _guard_slice(examples, predicted)}
+        for split in datasets.GUARD_SPLITS:
+            idx = [i for i, ex in enumerate(examples) if ex.split == split]
+            result[split] = _guard_slice([examples[i] for i in idx], [predicted[i] for i in idx])
         return result
 
+    splits = {
+        split: {
+            "attack": sum(ex.split == split and ex.attack for ex in examples),
+            "benign": sum(ex.split == split and not ex.attack for ex in examples),
+        }
+        for split in datasets.GUARD_SPLITS
+    }
     return {
-        "dataset": {**datasets.dataset_info(path), "examples": len(examples)},
+        "dataset": {**datasets.dataset_info(path), "examples": len(examples), "splits": splits},
         "metrics": {
             "positive_is_flag_or_block": scored({"flag", "block"}),
             "positive_is_block": scored({"block"}),
@@ -213,26 +242,44 @@ def _md_anonymization(suite: dict[str, Any]) -> list[str]:
 
 def _md_guardrails(suite: dict[str, Any]) -> list[str]:
     lines: list[str] = []
+    slices = ("all", *datasets.GUARD_SPLITS)
     for key, label in (
         ("positive_is_flag_or_block", "verdict flag or block = detected"),
         ("positive_is_block", "verdict block = detected"),
     ):
-        m = suite["metrics"][key]
-        c = m["confusion"]
+        mode = suite["metrics"][key]
         lines.append(f"*{label}*")
         lines.append("")
+        rows = []
+        for name in slices:
+            m = mode[name]
+            c = m["confusion"]
+            rows.append(
+                (name, m["examples"], _pct(m["attack_recall"]),
+                 _pct(m["benign_false_positive_rate"]), _pct(m["precision"]), _pct(m["f1"]),
+                 c["tp"], c["fn"], c["fp"], c["tn"])
+            )
         lines += _table(
-            ["Attack recall", "Benign FPR", "Precision", "F1", "Accuracy", "TP", "FN", "FP", "TN"],
-            [(_pct(m["attack_recall"]), _pct(m["benign_false_positive_rate"]),
-              _pct(m["precision"]), _pct(m["f1"]), _pct(m["accuracy"]),
-              c["tp"], c["fn"], c["fp"], c["tn"])],
+            ["Split", "Examples", "Attack recall", "Benign FPR", "Precision", "F1",
+             "TP", "FN", "FP", "TN"],
+            rows,
         )
         lines.append("")
-        lines += _table(
-            ["Category", "Examples", "Flagged"],
-            [(cat, v["examples"], _pct(v["flagged_rate"]))
-             for cat, v in m["flagged_rate_by_category"].items()],
-        )
+        family_rows = []
+        for kind, field, rate in (
+            ("attack", "attack_recall_by_family", "recall"),
+            ("benign", "false_positive_rate_by_family", "false_positive_rate"),
+        ):
+            for family in mode["all"][field]:
+                cells: list[Any] = [family, f"{kind} {'recall' if kind == 'attack' else 'FPR'}"]
+                for name in slices:
+                    entry = mode[name][field].get(family)
+                    cells.append(
+                        "-" if entry is None
+                        else f"{_pct(entry[rate])} ({entry['flagged']}/{entry['examples']})"
+                    )
+                family_rows.append(cells)
+        lines += _table(["Family", "Metric", *slices], family_rows)
         lines.append("")
     return lines[:-1]
 
@@ -264,8 +311,16 @@ def to_markdown(report: dict[str, Any]) -> str:
             lines.append(f"Skipped: {suite['reason']}")
         else:
             dataset = suite["dataset"]
+            splits = dataset.get("splits")
+            split_note = (
+                "; " + ", ".join(
+                    f"{name} {c['attack']} attack / {c['benign']} benign"
+                    for name, c in splits.items()
+                )
+                if splits else ""
+            )
             lines.append(
-                f"Dataset `{dataset['file']}` ({dataset['examples']} examples,"
+                f"Dataset `{dataset['file']}` ({dataset['examples']} examples{split_note},"
                 f" sha256 {dataset['sha256'][:12]})."
             )
             lines.append("")
