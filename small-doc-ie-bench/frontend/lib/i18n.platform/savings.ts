@@ -40,8 +40,11 @@ export const FR_SAVINGS: Record<string, string> = {
   "Compare each surface with": "Comparer chaque surface avec",
   "Not priced": "Non tarifé",
   "Reference model": "Modèle de référence",
-  "Input (USD / 1M tokens)": "Entrée (USD / 1M jetons)",
-  "Output (USD / 1M tokens)": "Sortie (USD / 1M jetons)",
+  "Input (USD)": "Entrée (USD)",
+  "Output (USD)": "Sortie (USD)",
+  "per 1M tokens": "par million de jetons",
+  "per 1k requests": "pour 1 000 requêtes",
+  "Not used for per-request prices": "Non utilisé pour les prix à la requête",
   "Estimates only. Frontier prices are public list prices at the date shown, converted with the rate in the price book; requests without recorded token counts are priced at the same model's average (marked ~). Edit the price book to match your contract.":
     "Estimations uniquement. Les prix frontier sont les prix publics à la date indiquée, convertis avec le taux de la grille tarifaire ; les requêtes sans nombre de jetons enregistré sont tarifées à la moyenne du même modèle (marquées ~). Modifiez la grille tarifaire selon votre contrat.",
 };

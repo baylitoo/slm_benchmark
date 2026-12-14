@@ -99,4 +99,33 @@ describe("Savings", () => {
     expect(saved.self_hosted.server_month).toBe(120);
     await waitFor(() => expect(savingsApi.getSavings).toHaveBeenCalledTimes(2));
   });
+
+  it("keeps unsaved price edits when the report window changes", async () => {
+    render(<Savings active />);
+    const input = await screen.findByLabelText("Server cost per month");
+    await userEvent.clear(input);
+    await userEvent.type(input, "120");
+    await userEvent.click(screen.getByRole("button", { name: "7 days" }));
+    await waitFor(() => expect(savingsApi.getSavings).toHaveBeenCalledWith("7d", "model"));
+    expect(screen.getByLabelText("Server cost per month")).toHaveValue(120);
+    expect(savingsApi.getPricing).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows request units and survives a malformed source URL", async () => {
+    const perRequest = {
+      ...pricing.book.prices[0],
+      id: "ocr-api",
+      label: "OCR API",
+      unit: "requests" as const,
+      source: "https://",
+    };
+    vi.mocked(savingsApi.getPricing).mockResolvedValue({
+      ...pricing,
+      book: { ...pricing.book, prices: [perRequest] },
+    });
+    render(<Savings active />);
+    expect(await screen.findByText("per 1k requests")).toBeInTheDocument();
+    expect(screen.queryByLabelText("OCR API output price")).not.toBeInTheDocument();
+    expect(screen.getByText("https://")).toBeInTheDocument();
+  });
 });

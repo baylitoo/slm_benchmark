@@ -52,11 +52,10 @@ export function Savings({ active }: { active: boolean }) {
     if (!active) return;
     let cancelled = false;
     setLoading(true);
-    Promise.all([getSavings(range, groupBy), getPricing()])
-      .then(([r, p]) => {
+    getSavings(range, groupBy)
+      .then((r) => {
         if (cancelled) return;
         setReport(r);
-        setPricing(p);
         setError(null);
       })
       .catch((e) => !cancelled && setError(e))
@@ -65,6 +64,19 @@ export function Savings({ active }: { active: boolean }) {
       cancelled = true;
     };
   }, [active, range, groupBy, version]);
+
+  // Loaded once: refetching on filter or tab changes would reset unsaved price edits.
+  const hasPricing = pricing !== null;
+  useEffect(() => {
+    if (!active || hasPricing) return;
+    let cancelled = false;
+    getPricing()
+      .then((p) => !cancelled && setPricing(p))
+      .catch((e) => !cancelled && setError(e));
+    return () => {
+      cancelled = true;
+    };
+  }, [active, hasPricing]);
 
   const reload = useCallback(() => setVersion((v) => v + 1), []);
 

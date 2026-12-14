@@ -16,6 +16,14 @@ function num(value: string): number {
   return Number.isFinite(parsed) && parsed >= 0 ? parsed : 0;
 }
 
+function hostOf(source: string): string | null {
+  try {
+    return new URL(source).hostname || null;
+  } catch {
+    return null;
+  }
+}
+
 /** Edit the tenant's price book: FX, self-hosted cost, reference prices, surface mapping. */
 export function PriceEditor({
   view,
@@ -175,57 +183,71 @@ export function PriceEditor({
           <thead className="border-b border-border bg-muted/40 text-xs text-muted-foreground">
             <tr>
               <th className="px-4 py-2.5 font-medium">{t("Reference model")}</th>
-              <th className="px-4 py-2.5 font-medium">{t("Input (USD / 1M tokens)")}</th>
-              <th className="px-4 py-2.5 font-medium">{t("Output (USD / 1M tokens)")}</th>
+              <th className="px-4 py-2.5 font-medium">{t("Input (USD)")}</th>
+              <th className="px-4 py-2.5 font-medium">{t("Output (USD)")}</th>
               <th className="px-4 py-2.5 font-medium">{t("Source")}</th>
             </tr>
           </thead>
           <tbody>
-            {book.prices.map((p, i) => (
-              <tr key={p.id} className="border-t border-border/60 first:border-t-0">
-                <td className="px-4 py-2">
-                  <div className="font-medium text-foreground">{p.label}</div>
-                  <div className="text-xs text-muted-foreground">{p.provider}</div>
-                </td>
-                <td className="px-4 py-2">
-                  <TextInput
-                    aria-label={`${p.label} input price`}
-                    type="number"
-                    step="0.01"
-                    min={0}
-                    className="h-8 w-28"
-                    value={p.input_usd}
-                    onChange={(e) => setPrice(i, { input_usd: num(e.target.value) })}
-                  />
-                </td>
-                <td className="px-4 py-2">
-                  <TextInput
-                    aria-label={`${p.label} output price`}
-                    type="number"
-                    step="0.01"
-                    min={0}
-                    className="h-8 w-28"
-                    value={p.output_usd}
-                    onChange={(e) => setPrice(i, { output_usd: num(e.target.value) })}
-                  />
-                </td>
-                <td className="px-4 py-2 text-xs text-muted-foreground">
-                  {p.source ? (
-                    <a
-                      href={p.source}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="underline decoration-border underline-offset-2 hover:text-foreground"
-                    >
-                      {new URL(p.source, "https://x").hostname}
-                    </a>
-                  ) : (
-                    "—"
-                  )}
-                  {p.as_of && <span className="ml-1.5">· {p.as_of}</span>}
-                </td>
-              </tr>
-            ))}
+            {book.prices.map((p, i) => {
+              const perRequest = p.unit === "requests";
+              const host = p.source ? hostOf(p.source) : null;
+              return (
+                <tr key={p.id} className="border-t border-border/60 first:border-t-0">
+                  <td className="px-4 py-2">
+                    <div className="font-medium text-foreground">{p.label}</div>
+                    <div className="text-xs text-muted-foreground">{p.provider}</div>
+                  </td>
+                  <td className="px-4 py-2">
+                    <TextInput
+                      aria-label={`${p.label} input price`}
+                      type="number"
+                      step="0.01"
+                      min={0}
+                      className="h-8 w-28"
+                      value={p.input_usd}
+                      onChange={(e) => setPrice(i, { input_usd: num(e.target.value) })}
+                    />
+                    <div className="mt-1 text-xs text-muted-foreground">
+                      {t(perRequest ? "per 1k requests" : "per 1M tokens")}
+                    </div>
+                  </td>
+                  <td className="px-4 py-2">
+                    {perRequest ? (
+                      <span className="text-xs text-muted-foreground">{t("Not used for per-request prices")}</span>
+                    ) : (
+                      <>
+                        <TextInput
+                          aria-label={`${p.label} output price`}
+                          type="number"
+                          step="0.01"
+                          min={0}
+                          className="h-8 w-28"
+                          value={p.output_usd}
+                          onChange={(e) => setPrice(i, { output_usd: num(e.target.value) })}
+                        />
+                        <div className="mt-1 text-xs text-muted-foreground">{t("per 1M tokens")}</div>
+                      </>
+                    )}
+                  </td>
+                  <td className="px-4 py-2 text-xs text-muted-foreground">
+                    {host ? (
+                      <a
+                        href={p.source}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="underline decoration-border underline-offset-2 hover:text-foreground"
+                      >
+                        {host}
+                      </a>
+                    ) : (
+                      p.source || "—"
+                    )}
+                    {p.as_of && <span className="ml-1.5">· {p.as_of}</span>}
+                  </td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       </div>
