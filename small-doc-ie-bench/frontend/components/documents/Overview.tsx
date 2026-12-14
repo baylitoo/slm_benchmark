@@ -44,6 +44,7 @@ const CONFIG: ProductOverviewConfig = {
       description: "Check low-confidence extractions against the source page before they reach your systems.",
       icon: ClipboardCheck,
       section: "review",
+      view: "documents",
     },
   ],
   steps: [
