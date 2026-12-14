@@ -15,7 +15,10 @@ export type WorkflowStepKind =
   | "guardrails"
   | "chat"
   | "agent"
-  | "http";
+  | "http"
+  | "deliver"
+  | "condition"
+  | "delay";
 
 export interface WorkflowStep {
   id: string;
@@ -49,7 +52,9 @@ export type StepParamType =
   | "integer"
   | "boolean"
   | "select"
-  | "string_list";
+  | "string_list"
+  | "branches"
+  | "duration";
 
 export interface StepParamInfo {
   name: string;
@@ -67,15 +72,18 @@ export interface StepOutputInfo {
   description: string;
 }
 
-export type StepGroup = "documents" | "security" | "models" | "output";
+export type StepGroup = "documents" | "security" | "models" | "output" | "logic";
+/** Hue of a step's icon tile on the canvas. */
+export type StepTone = "orange" | "violet" | "blue" | "teal" | "rose" | "amber";
 
 export interface StepKindInfo {
   kind: WorkflowStepKind;
   label: string;
-  category: "documents" | "security" | "inference" | "integration";
+  category: "documents" | "security" | "inference" | "integration" | "logic";
   description: string;
   params: StepParamInfo[];
   group?: StepGroup;
+  tone?: StepTone | null;
   outputs?: StepOutputInfo[];
   writes_external?: boolean;
 }

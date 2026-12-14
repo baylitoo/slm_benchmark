@@ -283,10 +283,14 @@ describe("run status", () => {
       />,
     );
     const card = screen.getByTestId("step-notify");
-    expect(within(card).getByText("Skipped")).toBeInTheDocument();
+    expect(within(card).getByText("Notify")).toBeInTheDocument();
+    expect(within(card).getByText("HTTP request")).toBeInTheDocument();
+    expect(within(card).getByText("Skipped").parentElement).toHaveAttribute("data-status", "skipped");
     expect(within(card).getByLabelText("Writes outside the platform")).toBeInTheDocument();
     expect(within(card).getByLabelText("2 problems")).toBeInTheDocument();
-    expect(within(card).getByText("url: https://example.test/hook")).toBeInTheDocument();
+    expect(card.title).toContain("url: https://example.test/hook");
+    // A step the run did not reach recedes.
+    expect(card).toHaveAttribute("data-dimmed", "true");
   });
 });
 
@@ -323,15 +327,16 @@ describe("StepCard rename", () => {
     const onRename = vi.fn();
     render(<StepCard step={DOC.steps[0]} info={TEST_CATALOG[0]} onRename={onRename} />);
 
-    await user.dblClick(screen.getByText("parse"));
+    await user.dblClick(screen.getByText("Parse"));
     const input = screen.getByLabelText("Step name");
     await user.clear(input);
-    await user.type(input, "Read Document{Enter}");
+    await user.type(input, "Read the document{Enter}");
     expect(onRename).toHaveBeenCalledTimes(1);
-    expect(onRename).toHaveBeenCalledWith("read_document");
+    // The editor keeps what was typed as the label and derives the id from it.
+    expect(onRename).toHaveBeenCalledWith("Read the document");
     expect(screen.queryByLabelText("Step name")).toBeNull();
 
-    await user.dblClick(screen.getByText("parse"));
+    await user.dblClick(screen.getByText("Parse"));
     await user.type(screen.getByLabelText("Step name"), "x{Escape}");
     expect(onRename).toHaveBeenCalledTimes(1);
   });

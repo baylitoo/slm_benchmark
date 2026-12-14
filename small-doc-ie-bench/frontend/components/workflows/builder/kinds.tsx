@@ -1,19 +1,26 @@
 import {
   Bot,
+  CalendarClock,
+  Clock,
+  Cloud,
   FileSearch,
   Fingerprint,
+  FolderOpen,
+  GitBranch,
   Layers,
+  Mail,
   MessageSquare,
-  Play,
   ScanText,
   Scissors,
   Send,
   ShieldAlert,
   ShieldCheck,
+  Webhook,
   Workflow,
+  Zap,
 } from "lucide-react";
 import type { ComponentType } from "react";
-import type { StepGroup, StepKindInfo } from "@/lib/api/workflows";
+import type { StepGroup, StepKindInfo, StepTone } from "@/lib/api/workflows";
 import type { BadgeTone } from "../../ui";
 import type { NodeRunStatus } from "./graph";
 
@@ -29,21 +36,51 @@ const KIND_ICONS: Record<string, Icon> = {
   guardrails: ShieldAlert,
   chat: MessageSquare,
   agent: Bot,
-  http: Send,
+  http: Webhook,
+  deliver: Send,
+  condition: GitBranch,
+  delay: Clock,
 };
 
-export const StartIcon: Icon = Play;
+export const StartIcon: Icon = Zap;
+export const TRIGGER_TONE: StepTone = "orange";
+
+/** What starts the workflow, as the trigger node shows it. */
+export interface TriggerInfo {
+  /** "manual", "schedule", or a trigger kind (webhook, email_imap, s3_watch, folder_watch). */
+  kind: string;
+  /** Name of the schedule or trigger; absent for a manual start. */
+  name?: string;
+  /** How many other schedules and triggers also start the workflow. */
+  others?: number;
+}
+
+export const MANUAL_TRIGGER: TriggerInfo = { kind: "manual" };
+
+const TRIGGER_KINDS: Record<string, { label: string; icon: Icon }> = {
+  manual: { label: "Manual", icon: Zap },
+  schedule: { label: "Schedule", icon: CalendarClock },
+  webhook: { label: "Webhook", icon: Webhook },
+  email_imap: { label: "Email", icon: Mail },
+  s3_watch: { label: "Bucket", icon: Cloud },
+  folder_watch: { label: "Folder", icon: FolderOpen },
+};
+
+export function triggerKind(kind: string): { label: string; icon: Icon } {
+  return TRIGGER_KINDS[kind] ?? { label: kind, icon: Zap };
+}
 
 export function kindIcon(kind: string): Icon {
   return KIND_ICONS[kind] ?? Workflow;
 }
 
-export const GROUP_ORDER: StepGroup[] = ["documents", "security", "models", "output"];
+export const GROUP_ORDER: StepGroup[] = ["documents", "security", "models", "logic", "output"];
 
 export const GROUP_LABELS: Record<StepGroup, string> = {
   documents: "Documents",
   security: "Security",
   models: "Models",
+  logic: "Logic",
   output: "Output",
 };
 
@@ -52,7 +89,37 @@ const CATEGORY_GROUP: Record<string, StepGroup> = {
   security: "security",
   inference: "models",
   integration: "output",
+  logic: "logic",
 };
+
+// The one styling map of the canvas: a hue per palette group. A step kind
+// overrides it with the catalog's `tone`.
+const GROUP_TONE: Record<StepGroup, StepTone> = {
+  documents: "blue",
+  security: "amber",
+  models: "teal",
+  output: "rose",
+  logic: "violet",
+};
+
+// Only for drawings made without the step catalog (previews of a saved spec).
+const KIND_TONE: Record<string, StepTone> = {
+  pii_detect: "amber",
+  anonymize: "amber",
+  guardrails: "amber",
+  chat: "teal",
+  agent: "teal",
+  http: "rose",
+  deliver: "rose",
+  condition: "violet",
+  delay: "amber",
+};
+
+/** The hue of a step's icon tile: the catalog's, else the one its kind is known by. */
+export function toneOf(info: StepKindInfo | undefined, kind?: string): StepTone {
+  if (info) return info.tone ?? GROUP_TONE[groupOf(info)];
+  return (kind && KIND_TONE[kind]) || "blue";
+}
 
 /** The palette group of a step kind; older servers only send `category`. */
 export function groupOf(info: StepKindInfo): StepGroup {

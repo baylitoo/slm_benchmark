@@ -40,13 +40,13 @@ import {
   WORKFLOW_NAME_RE,
   addNote,
   addStep,
+  canvasLayout,
   disconnect,
   externalWriteSteps,
   fromSpec,
   isNoteId,
   isRunActive,
   lastStepId,
-  layoutGraph,
   parseSpecJson,
   pasteSteps,
   planRun,
@@ -54,7 +54,9 @@ import {
   removeSteps,
   renameStep,
   runOverlay,
+  sanitizeStepId,
   serverProblem,
+  setLabel,
   toSpec,
   validateDoc,
   type AddStepOptions,
@@ -65,7 +67,7 @@ import {
   type RunPlan,
   type XY,
 } from "./graph";
-import { TemplateDialog, TriggersPopover } from "./HeaderExtras";
+import { TemplateDialog, TriggersPopover, useTriggerInfo } from "./HeaderExtras";
 import { Inspector, type InspectorTab } from "./Inspector";
 import { Palette } from "./Palette";
 import type { PickerOptions } from "./ParamField";
@@ -113,7 +115,7 @@ interface History {
 }
 
 const structureOf = (doc: BuilderDoc) =>
-  doc.steps.map((s) => `${s.id}<${s.needs.join(",")}`).join("|");
+  doc.steps.map((s) => `${s.id}<${s.needs.join(",")}@${s.branch?.name ?? ""}`).join("|");
 
 function errorText(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
@@ -232,6 +234,7 @@ export function WorkflowCanvasEditor({
   const clipboard = useRef<BuilderStep[]>([]);
   const importRef = useRef<HTMLInputElement>(null);
 
+  const trigger = useTriggerInfo(savedName);
   const [inspectorWidth, setInspectorWidth] = useState(360);
   useEffect(() => {
     const stored = Number(window.localStorage.getItem(WIDTH_KEY));
@@ -313,14 +316,14 @@ export function WorkflowCanvasEditor({
           ? { ...options }
           : { ...options, after: single ? selection[0] : (lastStepId(current) ?? START) };
       if (!current.autoLayout && !resolved.position) {
-        const layout = layoutGraph(current.steps, { nodeW: NODE_W, nodeH: NODE_H });
+        const layout = canvasLayout(current);
         const at = (id: string): XY =>
           current.positions[id] ?? (id === START ? layout.start : (layout.nodes[id] ?? { x: 0, y: 0 }));
         const source = resolved.onEdge?.source ?? resolved.after ?? START;
-        const spot = { x: at(source).x + NODE_W + 96, y: at(source).y };
+        const spot = { x: at(source).x + NODE_W + 72, y: at(source).y };
         const taken = [START, ...current.steps.map((s) => s.id)].map(at);
         while (taken.some((p) => Math.abs(p.x - spot.x) < NODE_W && Math.abs(p.y - spot.y) < NODE_H)) {
-          spot.y += NODE_H + 32;
+          spot.y += NODE_H + 24;
         }
         resolved.position = spot;
       }
@@ -332,17 +335,19 @@ export function WorkflowCanvasEditor({
     [catalog, commit, focusOn, selection],
   );
 
+  // The name typed on a node is its label; the step id follows it when it can.
   const handleRename = useCallback(
-    (from: string, to: string) => {
-      const next = renameStep(docRef.current, from, to);
-      if (next === docRef.current) {
+    (from: string, typed: string) => {
+      const to = sanitizeStepId(typed);
+      const renamed = to && to !== from ? renameStep(docRef.current, from, to) : docRef.current;
+      if (!to || (to !== from && renamed === docRef.current)) {
         setNotice({
           tone: "err",
-          text: t("“{name}” is already used or is not a valid step name.", { name: to }),
+          text: t("“{name}” is already used or is not a valid step name.", { name: typed }),
         });
         return;
       }
-      commit(next);
+      commit(setLabel(renamed, to, typed));
       setSelection((ids) => ids.map((id) => (id === from ? to : id)));
     },
     [commit, t],
@@ -713,7 +718,7 @@ export function WorkflowCanvasEditor({
   }
 
   return (
-    <div className="-mx-6 -my-5 flex h-[calc(100dvh-3.5rem)] min-h-[32rem] flex-col bg-background">
+    <div className="workflow-canvas -mx-6 -my-5 flex h-[calc(100dvh-3.5rem)] min-h-[32rem] flex-col bg-background">
       <header className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b border-border bg-card px-3 py-2">
         <Button size="sm" variant="ghost" onClick={onClose} aria-label="Back to workflows">
           <ArrowLeft className="h-4 w-4" />
@@ -881,6 +886,7 @@ export function WorkflowCanvasEditor({
               canUndo={history.past.length > 0}
               canRedo={history.future.length > 0}
               focusNode={focusNode}
+              trigger={trigger}
             />
           )}
           <BottomDock

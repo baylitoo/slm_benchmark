@@ -1,7 +1,7 @@
 "use client";
 
 import { Copy, ExternalLink, Play, Plus, Trash2, X } from "lucide-react";
-import type { StepKindInfo } from "@/lib/api/workflows";
+import type { StepKindInfo, StepParamInfo } from "@/lib/api/workflows";
 import { useI18n } from "@/lib/i18n";
 import {
   Alert,
@@ -19,21 +19,42 @@ import {
   INPUT_TYPES,
   START,
   badStepRefs,
+  branchNames,
+  branchesOf,
   collectStrings,
+  describeWait,
+  durationSeconds,
   formatDuration,
+  isCondition,
+  setBranch,
+  setBranches,
+  setDefaultBranch,
+  setLabel,
   setParam,
+  titleOf,
   topoOrder,
   updateStep,
   variableOptions,
   wouldCreateCycle,
+  type BranchSpec,
   type BuilderDoc,
+  type BuilderStep,
   type InputField,
   type InputType,
   type NodeRunState,
   type Problem,
+  type VariableOption,
 } from "./graph";
-import { RUN_STATUS_LABEL, RUN_STATUS_TONE, StartIcon, kindIcon } from "./kinds";
+import {
+  RUN_STATUS_LABEL,
+  RUN_STATUS_TONE,
+  StartIcon,
+  TRIGGER_TONE,
+  kindIcon,
+  toneOf,
+} from "./kinds";
 import { ParamField, TemplateField, type PickerOptions } from "./ParamField";
+import { IconTile } from "./StepCard";
 
 export type InspectorTab = "settings" | "run";
 
@@ -137,6 +158,150 @@ function RunTab({
   );
 }
 
+/**
+ * A condition step's branches: a name and an expression each, tried in order.
+ * Renaming a branch keeps the steps that sit on it.
+ */
+function BranchesField({
+  doc,
+  step,
+  param,
+  commit,
+  variables,
+  focusKey,
+}: {
+  doc: BuilderDoc;
+  step: BuilderStep;
+  param: StepParamInfo;
+  commit: Commit;
+  variables: VariableOption[];
+  focusKey?: string | number | null;
+}) {
+  const { t } = useI18n();
+  const branches = branchesOf(step);
+  const set = (next: BranchSpec[], renamed?: Record<string, string>) =>
+    commit(setBranches(doc, step.id, next, renamed), `branches:${step.id}`);
+  const replace = (index: number, patch: Partial<BranchSpec>) =>
+    branches.map((b, i) => (i === index ? { ...b, ...patch } : b));
+  return (
+    <fieldset>
+      <legend className="mb-1.5 text-xs font-medium text-foreground">{t("Branches")}</legend>
+      {param.help && <p className="mb-2 text-xs text-muted-foreground">{t(param.help)}</p>}
+      <div className="space-y-2">
+        {branches.map((branch, index) => {
+          const shared = branches.filter((b) => b.name === branch.name).length > 1;
+          return (
+            <div
+              key={index}
+              data-testid={`branch-editor-${index}`}
+              className="space-y-2 rounded border border-border p-2"
+            >
+              <div className="flex items-center gap-2">
+                <TextInput
+                  value={branch.name}
+                  aria-label={t("Branch name")}
+                  placeholder="Pro"
+                  onChange={(e) =>
+                    set(
+                      replace(index, { name: e.target.value }),
+                      shared ? undefined : { [branch.name.trim()]: e.target.value.trim() },
+                    )
+                  }
+                  className="h-8 min-w-0 flex-1 text-xs"
+                />
+                <IconButton
+                  label="Remove branch"
+                  className="h-8 w-8"
+                  disabled={branches.length === 1}
+                  onClick={() => set(branches.filter((_, i) => i !== index))}
+                >
+                  <X className="h-3.5 w-3.5" />
+                </IconButton>
+              </div>
+              <TemplateField
+                label="When"
+                value={branch.when}
+                placeholder="{{input.plan}} == pro"
+                onChange={(when) => set(replace(index, { when }))}
+                variables={variables}
+                issues={badStepRefs(doc, step.id, branch.when)}
+                focusKey={index === 0 ? focusKey : null}
+              />
+            </div>
+          );
+        })}
+      </div>
+      <Button
+        size="sm"
+        variant="secondary"
+        className="mt-2"
+        onClick={() => {
+          const taken = new Set(branchNames(step));
+          let name = "branch";
+          for (let n = 2; taken.has(name); n++) name = `branch_${n}`;
+          set([...branches, { name, when: "" }]);
+        }}
+      >
+        <Plus className="h-3.5 w-3.5" />
+        Add branch
+      </Button>
+    </fieldset>
+  );
+}
+
+/** Which branch of each condition it waits for a step sits on. */
+function BranchMembership({
+  doc,
+  step,
+  commit,
+}: {
+  doc: BuilderDoc;
+  step: BuilderStep;
+  commit: Commit;
+}) {
+  const { t } = useI18n();
+  const conditions = doc.steps.filter((s) => step.needs.includes(s.id) && isCondition(s));
+  if (conditions.length === 0) return null;
+  return (
+    <div className="space-y-2 border-t border-border pt-3">
+      {conditions.map((condition) => {
+        const current = step.branch?.of === condition.id ? step.branch.name : "";
+        const names = branchNames(condition);
+        return (
+          <Field
+            key={condition.id}
+            label={t("Branch of {step}", { step: titleOf(doc, condition.id) })}
+            hint="The step runs only when the condition takes this branch."
+            htmlFor={`branch-of-${condition.id}`}
+          >
+            <Select
+              id={`branch-of-${condition.id}`}
+              value={current}
+              onChange={(e) =>
+                commit(
+                  setBranch(
+                    doc,
+                    step.id,
+                    e.target.value ? { of: condition.id, name: e.target.value } : null,
+                  ),
+                )
+              }
+              className="h-9 text-xs"
+            >
+              <option value="">{t("Any branch")}</option>
+              {[...new Set([...names, ...(current ? [current] : [])])].map((name) => (
+                <option key={name} value={name}>
+                  {names.includes(name) ? name : t("{branch} (removed)", { branch: name })}
+                </option>
+              ))}
+            </Select>
+          </Field>
+        );
+      })}
+    </div>
+  );
+}
+
 function StartSettings({ doc, commit }: { doc: BuilderDoc; commit: Commit }) {
   const { t } = useI18n();
   const setField = (index: number, patch: Partial<InputField>, key: string) =>
@@ -146,6 +311,15 @@ function StartSettings({ doc, commit }: { doc: BuilderDoc; commit: Commit }) {
     );
   return (
     <div className="space-y-3">
+      <Field label="Name" hint="Shown on the trigger node." htmlFor="wf-trigger-name">
+        <TextInput
+          id="wf-trigger-name"
+          value={doc.labels?.[START] ?? ""}
+          placeholder="Form submitted"
+          onChange={(e) => commit(setLabel(doc, START, e.target.value), "label:start")}
+          className="h-8 text-xs"
+        />
+      </Field>
       <p className="text-xs text-muted-foreground">
         {t(
           "These fields are what a run receives. Steps read them as {{input.name}}; they also build the form shown when you run the workflow.",
@@ -189,6 +363,13 @@ function StartSettings({ doc, commit }: { doc: BuilderDoc; commit: Commit }) {
               setField(index, { description: e.target.value || undefined }, "description")
             }
             className="h-8 text-xs"
+          />
+          <TextInput
+            value={field.example ?? ""}
+            aria-label={t("Input example")}
+            placeholder="Example value (shown on the trigger node)"
+            onChange={(e) => setField(index, { example: e.target.value || undefined }, "example")}
+            className="h-8 font-mono text-xs"
           />
           <Checkbox
             label="Required"
@@ -288,7 +469,7 @@ export function Inspector({
     return (
       <div className="space-y-4 p-3">
         <div className="flex items-center gap-2">
-          <StartIcon className="h-4 w-4 text-accent" />
+          <IconTile icon={StartIcon} tone={TRIGGER_TONE} />
           <h2 className="text-sm font-semibold text-foreground">{t("Workflow input")}</h2>
         </div>
         <ProblemList problems={own} />
@@ -318,11 +499,13 @@ export function Inspector({
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="space-y-2 border-b border-border p-3">
         <div className="flex items-center gap-2">
-          <Icon className="h-4 w-4 shrink-0 text-accent" />
+          <IconTile icon={Icon} tone={toneOf(info)} />
           <div className="min-w-0 flex-1">
-            <p className="truncate font-mono text-sm font-semibold text-foreground">{step.id}</p>
+            <p className="truncate text-sm font-semibold text-foreground">
+              {titleOf(doc, step.id)}
+            </p>
             <p className="truncate text-xs text-muted-foreground">
-              {t(info?.label ?? step.kind)}
+              {t(info?.label ?? step.kind)} · <span className="font-mono">{step.id}</span>
             </p>
           </div>
           <IconButton label="Duplicate step" className="h-8 w-8" onClick={() => onDuplicate(step.id)}>
@@ -362,23 +545,53 @@ export function Inspector({
             {info?.description && (
               <p className="text-xs leading-5 text-muted-foreground">{t(info.description)}</p>
             )}
-            {(info?.params ?? []).map((param) => (
+            {(info?.params ?? []).map((param) =>
+              param.type === "branches" ? (
+                <BranchesField
+                  key={param.name}
+                  doc={doc}
+                  step={step}
+                  param={param}
+                  commit={commit}
+                  variables={variables}
+                  focusKey={focusKey(param.name)}
+                />
+              ) : (
               <ParamField
                 key={param.name}
                 param={param}
                 value={step.params[param.name]}
                 onChange={(value) =>
-                  commit(setParam(doc, step.id, param.name, value), `param:${step.id}:${param.name}`)
+                  commit(
+                    isCondition(step) && param.name === "default"
+                      ? setDefaultBranch(doc, step.id, String(value ?? ""))
+                      : setParam(doc, step.id, param.name, value),
+                    `param:${step.id}:${param.name}`,
+                  )
                 }
                 variables={variables}
                 issues={collectStrings(step.params[param.name]).flatMap((text) =>
                   badStepRefs(doc, step.id, text),
                 )}
                 pickers={pickers}
-                missing={own.some((p) => p.code === "missing_param" && p.field === param.name)}
+                missing={own.some(
+                  (p) =>
+                    (p.code === "missing_param" || p.code === "duration") &&
+                    p.field === param.name,
+                )}
                 focusKey={focusKey(param.name)}
               />
-            ))}
+              ),
+            )}
+            {step.kind === "delay" &&
+              typeof step.params.duration === "string" &&
+              durationSeconds(step.params.duration) !== null && (
+                <p className="-mt-2 text-xs text-muted-foreground">
+                  {t("Waits {duration}.", {
+                    duration: describeWait(durationSeconds(step.params.duration)!),
+                  })}
+                </p>
+              )}
 
             <fieldset className="border-t border-border pt-3">
               <legend className="float-left mb-1.5 text-xs font-medium text-foreground">
@@ -425,6 +638,8 @@ export function Inspector({
                 )}
               </div>
             </fieldset>
+
+            <BranchMembership doc={doc} step={step} commit={commit} />
 
             <div className="border-t border-border pt-3">
               <TemplateField

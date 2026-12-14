@@ -12,6 +12,7 @@ import {
 import { useAsync } from "@/lib/useAsync";
 import { useI18n } from "@/lib/i18n";
 import { Alert, Badge, Button, Dialog, Spinner } from "../../ui";
+import { MANUAL_TRIGGER, type TriggerInfo } from "./kinds";
 import { WorkflowGraphPreview } from "./WorkflowGraphPreview";
 
 /** Templates that ship with the Builder, used while the template gallery is not available. */
@@ -156,6 +157,22 @@ export function TemplateDialog({
       </ul>
     </Dialog>
   );
+}
+
+/**
+ * What starts a saved workflow, for the trigger node: its first enabled
+ * trigger, else its first enabled schedule, else a manual start.
+ */
+export function useTriggerInfo(workflow: string | null): TriggerInfo {
+  const schedules = useAsync("workflows:builder:schedules", listSchedulesIfAvailable);
+  const triggers = useAsync("workflows:builder:triggers", listTriggersIfAvailable);
+  if (!workflow) return MANUAL_TRIGGER;
+  const own = [
+    ...(triggers.data ?? []).map((t) => ({ ...t, kind: String(t.kind) })),
+    ...(schedules.data ?? []).map((s) => ({ ...s, kind: "schedule" })),
+  ].filter((entry) => entry.workflow === workflow && entry.enabled);
+  if (own.length === 0) return MANUAL_TRIGGER;
+  return { kind: own[0].kind, name: own[0].name, others: own.length - 1 };
 }
 
 const TRIGGER_ICONS: Record<string, typeof Webhook> = {

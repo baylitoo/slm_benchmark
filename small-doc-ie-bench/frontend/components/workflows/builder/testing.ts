@@ -102,6 +102,34 @@ export const TEST_CATALOG: StepKindInfo[] = [
     outputs: [{ path: "status_code", type: "number", description: "HTTP status." }],
     writes_external: true,
   },
+  {
+    kind: "condition",
+    label: "Condition",
+    category: "logic",
+    group: "logic",
+    tone: "violet",
+    description: "Send the run down the first branch whose expression holds.",
+    params: [
+      param("branches", {
+        type: "branches",
+        required: true,
+        default: [{ name: "yes", when: "" }],
+        help: "Tried in order; the first expression that holds wins.",
+      }),
+      param("default", { default: "else" }),
+    ],
+    outputs: [{ path: "branch", type: "string", description: "Name of the branch taken." }],
+  },
+  {
+    kind: "delay",
+    label: "Delay",
+    category: "logic",
+    group: "logic",
+    tone: "amber",
+    description: "Wait before the steps that follow.",
+    params: [param("duration", { type: "duration", required: true, default: "1h" })],
+    outputs: [{ path: "seconds", type: "number", description: "The wait in seconds." }],
+  },
 ];
 
 /** Installs the layout APIs React Flow reads at mount. Call once per test file. */
