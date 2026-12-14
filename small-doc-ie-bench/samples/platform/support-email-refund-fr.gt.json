@@ -1,0 +1,54 @@
+{
+  "id": "support-email-refund-fr",
+  "document_type": "email",
+  "language": "fr",
+  "synthetic": true,
+  "seed": 723,
+  "file": "support-email-refund-fr.txt",
+  "fields": {
+    "category": "billing_refund",
+    "subject": "Remboursement commande CMD-386997",
+    "order_number": "CMD-386997",
+    "customer": "Camille Lambert"
+  },
+  "tables": [],
+  "pii": [
+    {
+      "type": "PERSON",
+      "value": "Camille Lambert",
+      "start": 6,
+      "end": 21
+    },
+    {
+      "type": "EMAIL",
+      "value": "camille.lambert@example.fr",
+      "start": 23,
+      "end": 49
+    },
+    {
+      "type": "CREDIT_CARD",
+      "value": "5555 5555 5555 4444",
+      "start": 253,
+      "end": 272
+    },
+    {
+      "type": "PHONE",
+      "value": "06 39 98 73 35",
+      "start": 336,
+      "end": 350
+    },
+    {
+      "type": "ADDRESS",
+      "value": "75 rue du Moulin, 31000 Toulouse",
+      "start": 387,
+      "end": 419
+    },
+    {
+      "type": "PERSON",
+      "value": "Camille Lambert",
+      "start": 437,
+      "end": 452
+    }
+  ],
+  "text": "From: Camille Lambert <camille.lambert@example.fr>\nTo: service-client@example.fr\nDate: Mon, 02 Nov 2026 09:14:00 +0100\nSubject: Remboursement commande CMD-386997\n\nBonjour,\n\nJ'ai été débité deux fois pour la commande CMD-386997. La carte utilisée est la 5555 5555 5555 4444.\nPouvez-vous rembourser le doublon ? Vous pouvez me joindre au 06 39 98 73 35 en journée.\n\nAdresse de livraison : 75 rue du Moulin, 31000 Toulouse\n\nMerci d'avance,\nCamille Lambert\n"
+}

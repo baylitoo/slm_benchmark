@@ -1,0 +1,68 @@
+{
+  "id": "receipt-fr",
+  "document_type": "receipt",
+  "language": "fr",
+  "synthetic": true,
+  "seed": 723,
+  "file": "receipt-fr.pdf",
+  "fields": {
+    "date": "2026-11-20",
+    "merchant": "Boulangerie Démo",
+    "currency": "EUR",
+    "line_items": [
+      {
+        "description": "Café allongé",
+        "quantity": 2,
+        "unit_price": 2.5,
+        "vat_rate": 10.0,
+        "total": 5.0
+      },
+      {
+        "description": "Jus d'orange pressé",
+        "quantity": 3,
+        "unit_price": 4.5,
+        "vat_rate": 10.0,
+        "total": 13.5
+      },
+      {
+        "description": "Tarte aux pommes",
+        "quantity": 2,
+        "unit_price": 3.8,
+        "vat_rate": 5.5,
+        "total": 7.6
+      },
+      {
+        "description": "Croissant",
+        "quantity": 1,
+        "unit_price": 1.4,
+        "vat_rate": 5.5,
+        "total": 1.4
+      }
+    ],
+    "total": 27.5,
+    "vat_breakdown": [
+      {
+        "rate": 10.0,
+        "base": 16.82,
+        "amount": 1.68
+      },
+      {
+        "rate": 5.5,
+        "base": 8.53,
+        "amount": 0.47
+      }
+    ],
+    "payment_card": "5555 5555 5555 4444"
+  },
+  "tables": [],
+  "pii": [
+    {
+      "type": "CREDIT_CARD",
+      "value": "5555 5555 5555 4444",
+      "start": 274,
+      "end": 293
+    }
+  ],
+  "text": "BOULANGERIE DÉMO\n8 place des Marronniers, 44000 Nantes\nLe 20/11/2026 à 08:47\nTicket n° 89122\n2 x Café allongé\n5,00 €\n3 x Jus d'orange pressé\n13,50 €\n2 x Tarte aux pommes\n7,60 €\n1 x Croissant\n1,40 €\nTOTAL TTC\n27,50 €\ndont TVA 10 %\n1,68 €\ndont TVA 5,5 %\n0,47 €\nPayé par carte 5555 5555 5555 4444\nMerci de votre visite !\nDocument fictif - toutes les données sont synthétiques.",
+  "page_count": 1
+}

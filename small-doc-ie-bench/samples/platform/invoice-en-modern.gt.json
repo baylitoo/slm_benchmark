@@ -1,0 +1,145 @@
+{
+  "id": "invoice-en-modern",
+  "document_type": "invoice",
+  "language": "en",
+  "synthetic": true,
+  "seed": 723,
+  "file": "invoice-en-modern.pdf",
+  "fields": {
+    "invoice_number": "INV-2611-93",
+    "issue_date": "2026-11-22",
+    "due_date": "2026-12-07",
+    "currency": "EUR",
+    "seller": {
+      "name": "Ateliers Tessier SARL",
+      "address": "5 avenue des Acacias, 33000 Bordeaux",
+      "siret": "024 579 906 83898",
+      "iban": "FR76 1497 4363 3846 4727 3737 865",
+      "bic": "TESSFRPP200"
+    },
+    "buyer": {
+      "name": "Manon Durand",
+      "address": "26 place des Marronniers, 75011 Paris",
+      "email": "manon.durand@example.fr",
+      "phone": "+33 6 39 98 05 80"
+    },
+    "line_items": [
+      {
+        "description": "Document capture setup",
+        "quantity": 2,
+        "unit_price": 898.25,
+        "vat_rate": 20.0,
+        "total": 1796.5
+      },
+      {
+        "description": "Support hours",
+        "quantity": 5,
+        "unit_price": 98.6,
+        "vat_rate": 20.0,
+        "total": 493.0
+      },
+      {
+        "description": "On-site catering",
+        "quantity": 6,
+        "unit_price": 23.15,
+        "vat_rate": 10.0,
+        "total": 138.9
+      }
+    ],
+    "subtotal": 2428.4,
+    "vat_breakdown": [
+      {
+        "rate": 20.0,
+        "base": 2289.5,
+        "amount": 457.9
+      },
+      {
+        "rate": 10.0,
+        "base": 138.9,
+        "amount": 13.89
+      }
+    ],
+    "vat_total": 471.79,
+    "total": 2900.19
+  },
+  "tables": [
+    {
+      "columns": [
+        "Item",
+        "Qty",
+        "Unit price",
+        "VAT",
+        "Amount"
+      ],
+      "rows": [
+        [
+          "Document capture setup",
+          "2",
+          "€898.25",
+          "20 %",
+          "€1,796.50"
+        ],
+        [
+          "Support hours",
+          "5",
+          "€98.60",
+          "20 %",
+          "€493.00"
+        ],
+        [
+          "On-site catering",
+          "6",
+          "€23.15",
+          "10 %",
+          "€138.90"
+        ]
+      ]
+    }
+  ],
+  "pii": [
+    {
+      "type": "PERSON",
+      "value": "Manon Durand",
+      "start": 55,
+      "end": 67
+    },
+    {
+      "type": "ADDRESS",
+      "value": "26 place des Marronniers, 75011 Paris",
+      "start": 105,
+      "end": 142
+    },
+    {
+      "type": "SIRET",
+      "value": "024 579 906 83898",
+      "start": 150,
+      "end": 167
+    },
+    {
+      "type": "PHONE",
+      "value": "+33 6 39 98 05 80",
+      "start": 168,
+      "end": 185
+    },
+    {
+      "type": "EMAIL",
+      "value": "contact.tessier@example.fr",
+      "start": 186,
+      "end": 212
+    },
+    {
+      "type": "EMAIL",
+      "value": "manon.durand@example.fr",
+      "start": 213,
+      "end": 236
+    },
+    {
+      "type": "IBAN",
+      "value": "FR76 1497 4363 3846 4727 3737 865",
+      "start": 585,
+      "end": 618
+    }
+  ],
+  "text": "INVOICE\nINV-2611-93\nFrom\nBill to\nAteliers Tessier SARL\nManon Durand\n5 avenue des Acacias, 33000 Bordeaux\n26 place des Marronniers, 75011 Paris\nSIRET: 024 579 906 83898\n+33 6 39 98 05 80\ncontact.tessier@example.fr\nmanon.durand@example.fr\nIssued: 22 Nov 2026    Due: 07 Dec 2026\nItem\nQty\nUnit price\nVAT\nAmount\nDocument capture setup\n2\n€898.25\n20 %\n€1,796.50\nSupport hours\n5\n€98.60\n20 %\n€493.00\nOn-site catering\n6\n€23.15\n10 %\n€138.90\nSubtotal (excl. VAT)\n€2,428.40\nVAT 20 % (on €2,289.50)\n€457.90\nVAT 10 % (on €138.90)\n€13.89\nTotal due (incl. VAT)\n€2,900.19\nPayment by bank transfer\nIBAN FR76 1497 4363 3846 4727 3737 865  -  BIC TESSFRPP200\nReference: INV-2611-93\nFictitious document - all data is synthetic.",
+  "page_count": 1
+}
