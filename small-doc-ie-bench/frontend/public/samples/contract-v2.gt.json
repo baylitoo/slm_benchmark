@@ -1,0 +1,118 @@
+{
+  "id": "contract-v2",
+  "document_type": "contract",
+  "language": "fr",
+  "synthetic": true,
+  "seed": 723,
+  "file": "contract-v2.pdf",
+  "fields": {
+    "reference": "CT-2026-464-B",
+    "parties": [
+      {
+        "role": "provider",
+        "name": "Société Brunet SAS",
+        "siret": "587 009 408 55154",
+        "representative": "Bastien Robin"
+      },
+      {
+        "role": "client",
+        "name": "Maison Marchand SARL",
+        "siret": "670 260 561 44475",
+        "representative": "Nicolas Morel"
+      }
+    ],
+    "effective_date": "2027-03-01",
+    "end_date": "2029-02-28",
+    "duration_months": 24,
+    "monthly_fee_excl_vat": 1530.0,
+    "payment_terms_days": 45,
+    "notice_period_months": 3,
+    "liability_cap": 16560.0,
+    "governing_law": "France"
+  },
+  "tables": [],
+  "pii": [
+    {
+      "type": "SIRET",
+      "value": "587 009 408 55154",
+      "start": 186,
+      "end": 203
+    },
+    {
+      "type": "PERSON",
+      "value": "Bastien Robin",
+      "start": 221,
+      "end": 234
+    },
+    {
+      "type": "SIRET",
+      "value": "670 260 561 44475",
+      "start": 378,
+      "end": 395
+    },
+    {
+      "type": "PERSON",
+      "value": "Nicolas Morel",
+      "start": 413,
+      "end": 426
+    },
+    {
+      "type": "PERSON",
+      "value": "Bastien Robin",
+      "start": 1626,
+      "end": 1639
+    },
+    {
+      "type": "PERSON",
+      "value": "Nicolas Morel",
+      "start": 1640,
+      "end": 1653
+    }
+  ],
+  "text": "CONTRAT DE PRESTATION DE SERVICES\nRéférence : CT-2026-464-B\nENTRE LES SOUSSIGNÉS\nSociété Brunet SAS, dont le siège est situé 96 rue du Moulin, 31000 Toulouse, immatriculée sous le SIRET\n587 009 408 55154, représentée par Bastien Robin, ci-après « le Prestataire » ;\nET Maison Marchand SARL, dont le siège est situé 9 allée des Peupliers, 75011 Paris, immatriculée sous le\nSIRET 670 260 561 44475, représentée par Nicolas Morel, ci-après « le Client ».\nArticle 1 - Objet\nLe Prestataire assure pour le Client l'hébergement, la maintenance et le support de sa plateforme de traitement\ndocumentaire.\nArticle 2 - Durée\nLe présent contrat prend effet le 01/03/2027 pour une durée de 24 mois, soit jusqu'au 28/02/2029. Il est\nrenouvelable par avenant.\nArticle 3 - Prix\nEn contrepartie, le Client verse une redevance mensuelle de 1 530,00 € HT, payable à 45 jours date de facture.\nArticle 4 - Responsabilité\nLa responsabilité totale du Prestataire est plafonnée à 16 560,00 € sur la durée du contrat.\nArticle 5 - Résiliation\nChaque partie peut résilier le contrat par lettre recommandée avec accusé de réception, moyennant un préavis\nde 3 mois. En cas de manquement grave non réparé dans un délai de 30 jours après mise en demeure, la\nrésiliation est immédiate.\nArticle 6 - Données personnelles\nLes parties s'engagent à respecter le Règlement (UE) 2016/679. Les données traitées restent hébergées dans\nl'Union européenne.\nArticle 7 - Droit applicable\nLe contrat est soumis au droit français. Tout litige relève du tribunal de commerce compétent.\nFait à Bordeaux, le 22/02/2027, en deux exemplaires.\nPour le Prestataire\nPour le Client\nBastien Robin\nNicolas Morel\nDocument fictif - toutes les données sont synthétiques.",
+  "page_count": 1,
+  "compare": {
+    "against": "contract-v1",
+    "changes": [
+      {
+        "field": "reference",
+        "before": "CT-2026-464-A",
+        "after": "CT-2026-464-B"
+      },
+      {
+        "field": "end_date",
+        "before": "2028-02-29",
+        "after": "2029-02-28"
+      },
+      {
+        "field": "duration_months",
+        "before": 12,
+        "after": 24
+      },
+      {
+        "field": "monthly_fee_excl_vat",
+        "before": 1380.0,
+        "after": 1530.0
+      },
+      {
+        "field": "payment_terms_days",
+        "before": 30,
+        "after": 45
+      },
+      {
+        "field": "notice_period_months",
+        "before": 2,
+        "after": 3
+      },
+      {
+        "field": "liability_cap",
+        "before": null,
+        "after": 16560.0
+      }
+    ],
+    "added_clauses": [
+      "Article 4 - Responsabilité"
+    ],
+    "removed_clauses": []
+  }
+}
