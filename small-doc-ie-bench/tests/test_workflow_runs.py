@@ -15,7 +15,12 @@ from fastapi.testclient import TestClient
 from docie_bench.api import app
 from docie_bench.platform.workflows import step_runners
 from docie_bench.platform.workflows.contracts import WorkflowSpec
-from docie_bench.platform.workflows.executor import DefaultDefinitionSource, execute, render
+from docie_bench.platform.workflows.executor import (
+    DefaultDefinitionSource,
+    StepError,
+    execute,
+    render,
+)
 from docie_bench.storage.db import dispose_engine, init_engine
 
 SPEC = {
@@ -118,7 +123,7 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     init_engine(f"sqlite:///{tmp_path / 'runs.db'}")
     monkeypatch.setenv("DOCIE_WORKFLOW_EXECUTION", "inline")
     calls: list[tuple[str, Any]] = []
-    monkeypatch.setattr(step_runners, "build_runners", lambda: _fakes(calls))
+    monkeypatch.setattr(step_runners, "build_runners", lambda **_: _fakes(calls))
     try:
         yield TestClient(app), calls
     finally:
@@ -153,3 +158,96 @@ def test_runs_api_404s_an_unknown_workflow_without_spec(client) -> None:
     response = http.post("/v1/workflows/never-saved/runs", json={"input": {}})
     assert response.status_code == 404
     assert http.get("/v1/workflows/runs/wfr_missing").status_code == 404
+
+
+def test_progress_write_never_resurrects_a_cancelled_run(tmp_path: Path) -> None:
+    from docie_bench.platform.workflows import run_store
+
+    init_engine(f"sqlite:///{tmp_path / 'race.db'}")
+    try:
+        run = run_store.create_run(
+            workflow="invoice-intake", inputs={}, trigger="manual", tenant_id="acme"
+        )
+        running = run.model_copy(update={"status": "running"})
+        assert run_store.save_progress(running).status == "running"
+        assert run_store.cancel_run(run.id, tenant_id="other") is None
+        assert run_store.cancel_run(run.id, tenant_id="acme").status == "cancelled"
+        late = running.model_copy(update={"status": "succeeded"})
+        assert run_store.save_progress(late).status == "cancelled"
+        assert run_store.get_owner(run.id) == "acme"
+    finally:
+        dispose_engine()
+
+
+def test_operator_key_delegates_to_the_run_tenant_and_nothing_else_can() -> None:
+    from docie_bench.security import ON_BEHALF_OF_HEADER, TenantContext, _delegated
+
+    operator = TenantContext(tenant_id="ops", authenticated=True, operator=True)
+    acted = _delegated(operator, "acme")
+    assert (acted.tenant_id, acted.authenticated, acted.operator) == ("acme", True, False)
+    issued = TenantContext(tenant_id="beta", authenticated=True, api_key_id="key_1")
+    assert _delegated(issued, "acme") is issued
+    assert _delegated(operator, None) is operator
+
+    client = step_runners.platform_client("acme")
+    try:
+        assert client.headers[ON_BEHALF_OF_HEADER] == "acme"
+    finally:
+        asyncio.run(client.aclose())
+
+
+def test_a_globex_run_never_resolves_acme_resources(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from docie_bench.platform.workflows import run_store, runs_service
+    from docie_bench.security import ON_BEHALF_OF_HEADER
+
+    connectors = {"acme": {"crm"}, "globex": {"erp"}}
+    store = types.ModuleType("docie_bench.platform.workflows.connector_store")
+
+    def deliver_step_runner(tenant_id: str, error_type: type[Exception]) -> Any:
+        async def run(params: dict[str, Any]) -> Any:
+            if params["connector"] not in connectors[tenant_id]:
+                raise error_type(f"connector {params['connector']!r} not found")
+            return {"tenant": tenant_id}
+
+        return run
+
+    store.deliver_step_runner = deliver_step_runner  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, store.__name__, store)
+
+    deliver = step_runners.build_runners(tenant_id="globex")["deliver"]
+    assert asyncio.run(deliver({"connector": "erp"})) == {"tenant": "globex"}
+    with pytest.raises(StepError, match="'crm' not found"):
+        asyncio.run(deliver({"connector": "crm"}))
+    assert "deliver" not in step_runners.build_runners()
+
+    seen: list[str | None] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request.headers.get(ON_BEHALF_OF_HEADER))
+        return httpx.Response(200, json={"results": [{"spans": []}], "counts": {}})
+
+    def client(tenant_id: str | None = None) -> httpx.AsyncClient:
+        return httpx.AsyncClient(
+            transport=httpx.MockTransport(handler),
+            base_url="http://platform.test",
+            headers={ON_BEHALF_OF_HEADER: tenant_id or ""},
+        )
+
+    monkeypatch.setattr(step_runners, "platform_client", client)
+    init_engine(f"sqlite:///{tmp_path / 'tenants.db'}")
+    try:
+        run = run_store.create_run(
+            workflow="x", inputs={"text": "hi"}, trigger="manual", tenant_id="globex"
+        )
+        spec = WorkflowSpec.model_validate(
+            {"name": "x", "steps": [{"id": "p", "kind": "pii_detect",
+                                     "params": {"input": "{{input.text}}"}}]}
+        )
+        final = asyncio.run(runs_service.drive_run(run.id, spec))
+    finally:
+        dispose_engine()
+    assert final is not None
+    assert final.status == "succeeded", final.steps[0].error
+    assert seen == ["globex"]

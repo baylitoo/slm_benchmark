@@ -70,7 +70,8 @@ async def drive_run(
     if runners is None:
         from docie_bench.platform.workflows.step_runners import build_runners
 
-        runners = build_runners()
+        owner = await asyncio.to_thread(run_store.get_owner, run_id)
+        runners = build_runners(tenant_id=owner)
 
     async def persist(update: RunRecord) -> None:
         await asyncio.to_thread(run_store.save_progress, update)

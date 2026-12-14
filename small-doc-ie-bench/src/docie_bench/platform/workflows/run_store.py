@@ -12,7 +12,7 @@ import threading
 import uuid
 from typing import Any
 
-from sqlalchemy import JSON, DateTime, String, Table, select
+from sqlalchemy import JSON, DateTime, String, Table, select, update
 from sqlalchemy import text as sa_text
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Mapped, Session, mapped_column
@@ -170,18 +170,34 @@ def list_runs(
 
 
 def save_progress(record: RunRecord) -> RunRecord:
-    """Write the executor's view of a run, never overwriting a cancellation."""
+    """Write the executor's view of a run, never overwriting a cancellation.
+
+    One conditional UPDATE, so a concurrent ``cancel_run`` either lands first
+    (and this matches no row) or after (and overrides this write).
+    """
     with session_scope() as raw:
         session = _ready(raw)
-        row = session.get(WorkflowRunRow, record.id)
-        if row is None:
-            return record
-        if row.status == "cancelled" and record.status != "cancelled":
-            return _record(row)
-        row.status = record.status
-        row.steps_json = [s.model_dump(mode="json") for s in record.steps]
-        row.finished_at = record.finished_at
-        return _record(row)
+        session.execute(
+            update(WorkflowRunRow)
+            .where(WorkflowRunRow.id == record.id, WorkflowRunRow.status != "cancelled")
+            .values(
+                status=record.status,
+                steps_json=[s.model_dump(mode="json") for s in record.steps],
+                finished_at=record.finished_at,
+            )
+            .execution_options(synchronize_session=False)
+        )
+        row = session.get(WorkflowRunRow, record.id, populate_existing=True)
+        return _record(row) if row is not None else record
+
+
+def get_owner(run_id: str) -> str | None:
+    """The tenant that started the run."""
+    with session_scope() as raw:
+        session = _ready(raw)
+        return session.execute(
+            select(WorkflowRunRow.tenant_id).where(WorkflowRunRow.id == run_id)
+        ).scalar_one_or_none()
 
 
 def get_status(run_id: str) -> RunStatus | None:
@@ -194,16 +210,22 @@ def get_status(run_id: str) -> RunStatus | None:
 
 
 def cancel_run(run_id: str, *, tenant_id: str | None = None) -> RunRecord | None:
-    """Mark a queued/running run cancelled; a finished run is returned as-is."""
+    """Mark a queued/running run cancelled; a finished run is returned as-is.
+
+    A conditional UPDATE, so it cannot race a progress write into a lost cancel.
+    """
     with session_scope() as raw:
         session = _ready(raw)
-        statement = select(WorkflowRunRow).where(WorkflowRunRow.id == run_id)
+        scope = [WorkflowRunRow.id == run_id]
         if tenant_id is not None:
-            statement = statement.where(WorkflowRunRow.tenant_id == tenant_id)
-        row = session.execute(statement).scalar_one_or_none()
-        if row is None:
-            return None
-        if row.status not in TERMINAL:
-            row.status = "cancelled"
-            row.finished_at = utcnow()
-        return _record(row)
+            scope.append(WorkflowRunRow.tenant_id == tenant_id)
+        session.execute(
+            update(WorkflowRunRow)
+            .where(*scope, WorkflowRunRow.status.not_in(TERMINAL))
+            .values(status="cancelled", finished_at=utcnow())
+            .execution_options(synchronize_session=False)
+        )
+        row = session.execute(select(WorkflowRunRow).where(*scope)).scalar_one_or_none()
+        if row is not None:
+            session.refresh(row)
+        return _record(row) if row is not None else None

@@ -36,7 +36,9 @@ The filename (else URL path or MIME type) gives the suffix the parser validates.
 Calls go in-process (httpx ASGI transport against ``docie_bench.api.app``)
 unless ``DOCIE_WORKFLOW_API_BASE_URL`` points at a running API. Requests carry
 ``DOCIE_WORKFLOW_API_KEY``, else the first configured ``API_KEYS`` key, so the
-tenant guard admits them when auth is on.
+tenant guard admits them when auth is on, plus ``x-docie-on-behalf-of: <tenant>``
+naming the tenant that started the run: with an operator key, quota, audit and
+usage are charged to that tenant rather than to the service key.
 """
 
 from __future__ import annotations
@@ -45,6 +47,7 @@ import asyncio
 import base64
 import binascii
 import contextlib
+import importlib
 import json
 import mimetypes
 import os
@@ -56,7 +59,7 @@ from urllib.parse import unquote, urlparse
 
 import httpx
 
-from docie_bench.platform.workflows.executor import Runners, StepError
+from docie_bench.platform.workflows.executor import Runners, StepError, StepRunner
 
 PARSE_ROUTE = "/v1/documents/parse"
 PARSE_STRATEGIES_ROUTE = "/v1/documents/parse/strategies"
@@ -97,11 +100,15 @@ def _service_key() -> str | None:
     return next(iter(keys), None)
 
 
-def platform_client() -> httpx.AsyncClient:
+def platform_client(tenant_id: str | None = None) -> httpx.AsyncClient:
+    from docie_bench.security import ON_BEHALF_OF_HEADER
+
     headers = {}
     key = _service_key()
     if key:
         headers["x-api-key"] = key
+    if tenant_id:
+        headers[ON_BEHALF_OF_HEADER] = tenant_id
     base_url = os.getenv("DOCIE_WORKFLOW_API_BASE_URL", "").strip()
     if base_url:
         return httpx.AsyncClient(base_url=base_url, headers=headers, timeout=_TIMEOUT)
@@ -397,11 +404,15 @@ def _chat_body(model: str, content: Any) -> dict[str, Any]:
 
 
 def build_runners(
-    client_factory: ClientFactory = platform_client,
+    client_factory: ClientFactory | None = None,
     webhook_client_factory: ClientFactory | None = None,
+    *,
+    tenant_id: str | None = None,
 ) -> Runners:
-    """Runners for every step kind. ``webhook_client_factory`` serves ``http``
-    steps and document URL downloads."""
+    """Runners for every step kind, calling the platform as ``tenant_id``.
+    ``webhook_client_factory`` serves ``http`` steps and document URL downloads."""
+    if client_factory is None:
+        client_factory = lambda: platform_client(tenant_id)  # noqa: E731
     fetch = webhook_client_factory or _default_fetch_client
 
     async def post_json(path: str, body: dict[str, Any], label: str) -> dict[str, Any]:
@@ -613,7 +624,7 @@ def build_runners(
             )
         return {"status_code": response.status_code, "body": _json_or_text(response)}
 
-    return {
+    runners: dict[str, StepRunner] = {
         "parse": parse,
         "chunk": chunk,
         "embed": embed,
@@ -625,3 +636,22 @@ def build_runners(
         "agent": agent,
         "http": webhook,
     }
+    deliver = _deliver_runner(tenant_id)
+    if deliver is not None:
+        runners["deliver"] = deliver
+    return runners
+
+
+def _deliver_runner(tenant_id: str | None) -> StepRunner | None:
+    """``deliver`` resolves connectors in the run's tenant only; without a tenant
+    (or without ``connector_store``) the kind has no runner."""
+    if not tenant_id:
+        return None
+    try:
+        connector_store = importlib.import_module(
+            "docie_bench.platform.workflows.connector_store"
+        )
+    except ImportError:
+        return None
+    runner: StepRunner = connector_store.deliver_step_runner(tenant_id, StepError)
+    return runner
