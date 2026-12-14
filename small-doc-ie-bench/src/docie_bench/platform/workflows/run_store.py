@@ -19,8 +19,7 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Mapped, Session, mapped_column
 from sqlalchemy.schema import CreateIndex, CreateTable
 
-from docie_bench.platform.workflows.contracts import RunRecord, RunStatus
-from docie_bench.platform.workflows.run_models import StepOutcome, WorkflowRun
+from docie_bench.platform.workflows.contracts import RunRecord, RunStatus, StepResult
 from docie_bench.storage.db import Base, session_scope
 
 _LOCK_KEY = 0x0D0C1E10
@@ -112,16 +111,16 @@ def _aware(value: dt.datetime | None) -> dt.datetime | None:
     return value
 
 
-def _record(row: WorkflowRunRow) -> WorkflowRun:
+def _record(row: WorkflowRunRow) -> RunRecord:
     created = _aware(row.created_at)
     assert created is not None
-    return WorkflowRun(
+    return RunRecord(
         id=row.id,
         workflow=row.workflow,
         status=row.status,  # type: ignore[arg-type]
         trigger=row.trigger,
         input=row.input_json or {},
-        steps=[StepOutcome.model_validate(s) for s in row.steps_json or []],
+        steps=[StepResult.model_validate(s) for s in row.steps_json or []],
         dry_run=bool(row.dry_run),
         created_at=created,
         finished_at=_aware(row.finished_at),
@@ -141,7 +140,7 @@ def create_run(
     schedule_id: str | None = None,
     run_id: str | None = None,
     dry_run: bool = False,
-) -> WorkflowRun:
+) -> RunRecord:
     with session_scope() as raw:
         session = _ready(raw)
         row = WorkflowRunRow(
@@ -161,7 +160,7 @@ def create_run(
         return _record(row)
 
 
-def get_run(run_id: str, *, tenant_id: str | None = None) -> WorkflowRun | None:
+def get_run(run_id: str, *, tenant_id: str | None = None) -> RunRecord | None:
     """One run; ``tenant_id`` scopes the lookup (None = unscoped)."""
     with session_scope() as raw:
         session = _ready(raw)
@@ -179,7 +178,7 @@ def list_runs(
     status: str | None = None,
     limit: int = 100,
     include_dry_runs: bool = True,
-) -> list[WorkflowRun]:
+) -> list[RunRecord]:
     """Newest first."""
     with session_scope() as raw:
         session = _ready(raw)
@@ -200,7 +199,7 @@ def list_runs(
         return [_record(row) for row in rows]
 
 
-def save_progress(record: RunRecord) -> WorkflowRun:
+def save_progress(record: RunRecord) -> RunRecord:
     """Write the executor's view of a run, never overwriting a cancellation.
 
     One conditional UPDATE, so a concurrent ``cancel_run`` either lands first
@@ -219,7 +218,7 @@ def save_progress(record: RunRecord) -> WorkflowRun:
             .execution_options(synchronize_session=False)
         )
         row = session.get(WorkflowRunRow, record.id, populate_existing=True)
-        return _record(row) if row is not None else WorkflowRun.model_validate(record.model_dump())
+        return _record(row) if row is not None else record
 
 
 def get_owner(run_id: str) -> str | None:
@@ -240,7 +239,7 @@ def get_status(run_id: str) -> RunStatus | None:
         return status  # type: ignore[return-value]
 
 
-def cancel_run(run_id: str, *, tenant_id: str | None = None) -> WorkflowRun | None:
+def cancel_run(run_id: str, *, tenant_id: str | None = None) -> RunRecord | None:
     """Mark a queued/running run cancelled; a finished run is returned as-is.
 
     A conditional UPDATE, so it cannot race a progress write into a lost cancel.

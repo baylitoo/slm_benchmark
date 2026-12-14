@@ -39,7 +39,7 @@ async def run_workflow_job(ctx: inngest.Context) -> dict[str, Any]:
                 trigger=request.trigger,
                 tenant_id=str(data.get("tenant_id") or "system"),
                 schedule_id=request.schedule_id,
-                dry_run=data.get("dry_run") is True,
+                dry_run=request.dry_run,
             ).id
         spec = await runs_service.resolve_spec(request.workflow, data.get("spec"))
         return {"run_id": run_id, "spec": spec.model_dump(mode="json") if spec else None}

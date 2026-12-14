@@ -247,6 +247,32 @@ def test_skips_propagate_and_a_merge_runs_on_the_branch_that_succeeded() -> None
     assert set(_statuses(everything).values()) == {"succeeded"}
 
 
+def test_linear_spec_keeps_running_after_a_skipped_step_unless_it_reads_its_output() -> None:
+    spec = _spec(
+        _step("parse"),
+        _step("redact", when="{{input.redact}}"),
+        _step("summary"),
+        {
+            "id": "publish",
+            "kind": "chat",
+            "params": {"prompt": "publish {{steps.redact.output.text}}"},
+        },
+        _step("archive"),
+    )
+    recorder = Recorder()
+    run = _run(spec, recorder, {"redact": False})
+    assert run.status == "succeeded"
+    assert _statuses(run) == {
+        "parse": "succeeded",
+        "redact": "skipped",
+        "summary": "succeeded",
+        "publish": "skipped",
+        "archive": "succeeded",
+    }
+    assert run.steps[3].reason == "it reads the output of skipped step 'redact'"
+    assert recorder.ran == ["parse", "summary", "archive"]
+
+
 def test_a_failed_branch_lets_its_sibling_finish_and_starts_nothing_after() -> None:
     recorder = Recorder(delay=0.02)
     runners = recorder.runners()

@@ -11,8 +11,12 @@ from fastapi import APIRouter, BackgroundTasks, HTTPException, Query
 from pydantic import BaseModel, Field, ValidationError
 
 from docie_bench.platform.workflows import run_store, runs_service
-from docie_bench.platform.workflows.contracts import RUN_REQUESTED_EVENT, RunRequest, RunStatus
-from docie_bench.platform.workflows.run_models import WorkflowRun
+from docie_bench.platform.workflows.contracts import (
+    RUN_REQUESTED_EVENT,
+    RunRecord,
+    RunRequest,
+    RunStatus,
+)
 from docie_bench.security import TenantContext, TenantDependency
 
 logger = logging.getLogger("docie_bench.platform.workflows")
@@ -83,13 +87,17 @@ async def start_run(
     if _inngest_configured():
         from docie_bench.inngest.client import inngest_client
 
-        request = RunRequest(workflow=name, input=payload.input, trigger=payload.trigger)
+        request = RunRequest(
+            workflow=name,
+            input=payload.input,
+            trigger=payload.trigger,
+            dry_run=payload.dry_run,
+        )
         data = {
             **request.model_dump(mode="json"),
             "run_id": record.id,
             "tenant_id": tenant.tenant_id,
             "spec": payload.spec,
-            "dry_run": payload.dry_run,
         }
         try:
             await inngest_client.send(inngest.Event(name=RUN_REQUESTED_EVENT, data=data))
@@ -103,14 +111,14 @@ async def start_run(
     return StartRunResponse(run_id=record.id, status=record.status, mode="inline")
 
 
-@router.get("/runs", response_model=list[WorkflowRun])
+@router.get("/runs", response_model=list[RunRecord])
 def list_runs(
     tenant: TenantDependency,
     workflow: str | None = None,
     status: RunStatus | None = None,
     limit: int = Query(100, ge=1, le=500),
     include_dry_runs: bool = False,
-) -> list[WorkflowRun]:
+) -> list[RunRecord]:
     """Newest first; dry runs are left out unless ``include_dry_runs`` is true."""
     try:
         return run_store.list_runs(
@@ -124,7 +132,7 @@ def list_runs(
         raise _unavailable(exc) from exc
 
 
-def _get_or_404(run: WorkflowRun | None, run_id: str) -> WorkflowRun:
+def _get_or_404(run: RunRecord | None, run_id: str) -> RunRecord:
     if run is None:
         raise HTTPException(
             status_code=404,
@@ -134,16 +142,16 @@ def _get_or_404(run: WorkflowRun | None, run_id: str) -> WorkflowRun:
     return run
 
 
-@router.get("/runs/{run_id}", response_model=WorkflowRun)
-def get_run(run_id: str, tenant: TenantDependency) -> WorkflowRun:
+@router.get("/runs/{run_id}", response_model=RunRecord)
+def get_run(run_id: str, tenant: TenantDependency) -> RunRecord:
     try:
         return _get_or_404(run_store.get_run(run_id, tenant_id=_scope(tenant)), run_id)
     except run_store.RunStoreUnavailableError as exc:
         raise _unavailable(exc) from exc
 
 
-@router.post("/runs/{run_id}/cancel", response_model=WorkflowRun)
-def cancel_run(run_id: str, tenant: TenantDependency) -> WorkflowRun:
+@router.post("/runs/{run_id}/cancel", response_model=RunRecord)
+def cancel_run(run_id: str, tenant: TenantDependency) -> RunRecord:
     """Stop a queued or running run before its next step; a finished run is unchanged."""
     try:
         return _get_or_404(run_store.cancel_run(run_id, tenant_id=_scope(tenant)), run_id)

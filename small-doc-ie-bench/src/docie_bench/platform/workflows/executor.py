@@ -18,8 +18,10 @@ without ``needs`` is a chain, one step per wave, exactly the listed order.
 
 Whether a ready step runs, in this order:
 
-1. Join rule: it runs if it has no dependency, or at least one dependency
-   succeeded and none failed. It is skipped when every dependency was skipped.
+1. Join rule, for a step with explicit ``needs``: it runs if the list is
+   empty, or at least one dependency succeeded and none failed. It is skipped
+   when every dependency was skipped. Without ``needs`` the previous step only
+   gives the order: the step runs even if that one was skipped.
 2. It is skipped when its params or its ``when`` read the output of a skipped
    step.
 3. ``when`` (see ``conditions``): false, or a reference that does not resolve,
@@ -40,18 +42,23 @@ import importlib
 import json
 import re
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from typing import Any, Protocol
+from typing import Any, Final, Protocol
 
 from docie_bench.platform.workflows import conditions
-from docie_bench.platform.workflows.contracts import RunRecord, StepSpec, WorkflowSpec
+from docie_bench.platform.workflows.contracts import (
+    RunRecord,
+    StepResult,
+    StepSpec,
+    WorkflowSpec,
+)
 from docie_bench.platform.workflows.dry_run import (
     external_write_kinds,
     mask_secrets,
     writes_external,
 )
 from docie_bench.platform.workflows.graph import GraphError, dependency_map
-from docie_bench.platform.workflows.run_models import SKIPPED, StepOutcome, WorkflowRun
 
+SKIPPED: Final = "skipped"
 _STEP_REF = re.compile(r"\{\{\s*steps\.([A-Za-z0-9_-]+)")
 _TEMPLATE = re.compile(r"\{\{\s*([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z0-9_-]+)*)\s*\}\}")
 _MAX_ERROR_CHARS = 2000
@@ -108,7 +115,7 @@ def render(value: Any, context: Mapping[str, Any]) -> Any:
     return value
 
 
-def _context(inputs: dict[str, Any], steps: Sequence[StepOutcome]) -> dict[str, Any]:
+def _context(inputs: dict[str, Any], steps: Sequence[StepResult]) -> dict[str, Any]:
     return {
         "input": inputs,
         "steps": {s.id: {"output": s.output} for s in steps if s.status == "succeeded"},
@@ -116,9 +123,9 @@ def _context(inputs: dict[str, Any], steps: Sequence[StepOutcome]) -> dict[str, 
 
 
 async def run_step(
-    step: StepSpec, inputs: dict[str, Any], done: Sequence[StepOutcome], runners: Runners
+    step: StepSpec, inputs: dict[str, Any], done: Sequence[StepResult], runners: Runners
 ) -> dict[str, Any]:
-    """One step as a JSON-safe ``StepOutcome`` dump; never raises."""
+    """One step as a JSON-safe ``StepResult`` dump; never raises."""
     started = utcnow()
     try:
         runner = runners.get(step.kind)
@@ -126,12 +133,12 @@ async def run_step(
             raise StepError(f"no runner for step kind '{step.kind}'")
         params = render(step.params, _context(inputs, done))
         output = await runner(params)
-        result = StepOutcome(
+        result = StepResult(
             id=step.id, status="succeeded", output=output, started_at=started, finished_at=utcnow()
         )
     except Exception as exc:  # noqa: BLE001 - every failure becomes the step's error
         message = str(exc) if isinstance(exc, StepError) else f"{type(exc).__name__}: {exc}"
-        result = StepOutcome(
+        result = StepResult(
             id=step.id,
             status="failed",
             error=message[:_MAX_ERROR_CHARS],
@@ -151,9 +158,9 @@ def _strings(value: Any) -> list[str]:
     return []
 
 
-def _failed(step_id: str, message: str) -> StepOutcome:
+def _failed(step_id: str, message: str) -> StepResult:
     now = utcnow()
-    return StepOutcome(
+    return StepResult(
         id=step_id,
         status="failed",
         error=message[:_MAX_ERROR_CHARS],
@@ -162,9 +169,9 @@ def _failed(step_id: str, message: str) -> StepOutcome:
     )
 
 
-def _skipped(step_id: str, reason: str, output: Any = None) -> StepOutcome:
+def _skipped(step_id: str, reason: str, output: Any = None) -> StepResult:
     now = utcnow()
-    return StepOutcome(
+    return StepResult(
         id=step_id, status=SKIPPED, reason=reason, output=output, started_at=now, finished_at=now
     )
 
@@ -178,16 +185,17 @@ def settle(
     needs: Sequence[str],
     condition: conditions.Node | None,
     inputs: dict[str, Any],
-    settled: Mapping[str, StepOutcome],
+    settled: Mapping[str, StepResult],
     *,
     simulate: bool = False,
-) -> StepOutcome | None:
+) -> StepResult | None:
     """The step's outcome when it must not run (skipped, or failed on its
     condition); None when it runs. ``simulate``: a dry run's external write."""
-    statuses = [settled[n].status for n in needs]
-    if needs and all(status == SKIPPED for status in statuses):
+    # Implicit order (no ``needs``) is ordering only, never a reason to skip.
+    statuses = [settled[n].status for n in needs] if step.needs is not None else []
+    if statuses and all(status == SKIPPED for status in statuses):
         return _skipped(step.id, f"every step it needs was skipped ({_names(needs)})")
-    if "failed" in statuses or (needs and "succeeded" not in statuses):
+    if "failed" in statuses or (statuses and "succeeded" not in statuses):
         blocking = [n for n in needs if settled[n].status != "succeeded"]
         return _skipped(step.id, f"a step it needs did not succeed ({_names(blocking)})")
 
@@ -230,7 +238,7 @@ def settle(
 def _call(
     step: StepSpec,
     inputs: dict[str, Any],
-    done: Sequence[StepOutcome],
+    done: Sequence[StepResult],
     runners: Runners,
     wrap_step: StepWrapper | None,
 ) -> StepCall:
@@ -254,10 +262,10 @@ async def execute(
     record: RunRecord | None = None,
     wrap_step: StepWrapper | None = None,
     run_batch: StepBatch | None = None,
-    on_update: Callable[[WorkflowRun], Awaitable[None] | None] | None = None,
+    on_update: Callable[[RunRecord], Awaitable[None] | None] | None = None,
     is_cancelled: Callable[[], Awaitable[bool]] | None = None,
     dry_run: bool | None = None,
-) -> WorkflowRun:
+) -> RunRecord:
     """Run ``spec`` in dependency order, stopping at the first failure.
 
     ``wrap_step`` lets a durable runtime memoize each step (Inngest's
@@ -270,15 +278,9 @@ async def execute(
         id="local", workflow=spec.name, status="queued", trigger="manual", created_at=utcnow()
     )
     if dry_run is None:
-        dry_run = bool(getattr(base, "dry_run", False))
-    run = WorkflowRun.model_validate(
-        {
-            **base.model_dump(),
-            "status": "running",
-            "input": inputs,
-            "steps": [],
-            "dry_run": dry_run,
-        }
+        dry_run = base.dry_run
+    run = base.model_copy(
+        update={"status": "running", "input": inputs, "steps": [], "dry_run": dry_run}
     )
 
     async def publish() -> None:
@@ -287,7 +289,7 @@ async def execute(
             if maybe is not None:
                 await maybe
 
-    async def finish(status: str) -> WorkflowRun:
+    async def finish(status: str) -> RunRecord:
         nonlocal run
         run = run.model_copy(update={"status": status, "finished_at": utcnow()})
         await publish()
@@ -312,7 +314,7 @@ async def execute(
             return await finish("failed")
 
     writers = external_write_kinds() if dry_run else frozenset()
-    settled: dict[str, StepOutcome] = {}
+    settled: dict[str, StepResult] = {}
     pending = list(spec.steps)
     while pending:
         if is_cancelled is not None and await is_cancelled():
@@ -320,7 +322,7 @@ async def execute(
         ready = [s for s in pending if all(n in settled for n in needs[s.id])]
         pending = [s for s in pending if s not in ready]
         done = list(run.steps)
-        outcomes: dict[str, StepOutcome] = {}
+        outcomes: dict[str, StepResult] = {}
         for step in ready:
             decided = settle(
                 step,
@@ -342,7 +344,7 @@ async def execute(
             else:
                 raws = await (run_batch or _together)(calls)
             # Keyed by id: a batch may hand results back in another order.
-            for outcome in (StepOutcome.model_validate(raw) for raw in raws):
+            for outcome in (StepResult.model_validate(raw) for raw in raws):
                 outcomes[outcome.id] = outcome
         wave = [outcomes[s.id] for s in ready if s.id in outcomes]
         settled.update({outcome.id: outcome for outcome in wave})
