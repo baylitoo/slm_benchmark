@@ -246,9 +246,9 @@ export function Redact({ active: _active }: { active: boolean }) {
           <SamplePicker
             use="redact"
             filter={isPdfSample}
-            onSelect={(sample) => {
-              pickFile(sample);
-              setSampleName(sample.name);
+            onSelect={(picked) => {
+              pickFile(picked);
+              setSampleName(picked.name);
             }}
           />
         }

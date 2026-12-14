@@ -197,10 +197,10 @@ export function Embed({ active }: { active: boolean }) {
         actions={
           <SamplePicker
             use="search"
-            onSelect={(sample) => {
-              setFile(sample);
+            onSelect={(picked) => {
+              setFile(picked);
               setInputKind("file");
-              setSampleName(sample.name);
+              setSampleName(picked.name);
             }}
           />
         }

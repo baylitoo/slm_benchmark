@@ -91,8 +91,8 @@ export function Tables({ active: _active }: { active: boolean }) {
           <>
             <SamplePicker
               use="tables"
-              onSelect={(sample) => {
-                setFile(sample);
+              onSelect={(picked) => {
+                setFile(picked);
                 setResult(null);
               }}
             />
