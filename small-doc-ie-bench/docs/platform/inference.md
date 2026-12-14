@@ -197,11 +197,16 @@ print(reply.choices[0].message.content)
 print(reply.model_extra.get("docie_agent"))  # what the agent did: masking report, steps, routing
 ```
 
-To scope a credential to one agent, use `base_url=https://api.<your-domain>/v1/agents/support-triage`.
+To point a client at one agent, use `base_url=https://api.<your-domain>/v1/agents/support-triage`.
+This only selects the agent. It is not an access boundary: the same API key
+still works against every other agent and the agent management endpoints.
 
 Every agent completion carries an extra `docie_agent` object. It reports what
 the agent did, for example the PII entity counts, the steps of a workflow or
-the routing audit of an extraction. Raw personal data never appears in it.
+the routing audit of an extraction. The PII report (`docie_agent.pii`) holds
+entity types, counts and placeholders only, never raw values. Other parts can
+carry content: a workflow's `steps[].content` is each step's model answer
+verbatim, so handle a workflow trace as sensitive as the response itself.
 
 ### OCR agent: read a scanned page
 

@@ -138,12 +138,14 @@ print(report["detected"], report["entities"])
 
 ### Pattern: mask before a frontier call
 
-To use the masking without sending the data to a model afterwards, create a
-`detect`-mode agent and read only `docie_agent.pii` from the result. If you
-need the masked text itself, use a `placeholder`-mode agent backed by a tiny
-model whose system prompt is "Repeat the user message verbatim." Then send its
-output to your frontier model. When `POST /v1/security/anonymize` (#677) ships,
-it will do this in one call, with no model involved.
+A `detect`-mode agent still forwards the original, unmasked messages to its
+backing model; only the report tells you what it found. It is not a way to
+detect PII without disclosing it to a model, and a model-free detection API is
+not available yet (see [PII detection](#pii-detection)). To get masked text,
+use a `placeholder`-mode agent backed by a tiny model whose system prompt is
+"Repeat the user message verbatim." Only the masked messages reach that model;
+send its output to your frontier model. When `POST /v1/security/anonymize`
+(#677) ships, it will do this in one call, with no model involved.
 
 ## PII detection
 
