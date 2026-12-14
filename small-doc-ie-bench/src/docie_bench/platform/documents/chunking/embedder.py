@@ -40,6 +40,7 @@ def serving_embedder(model: str) -> Embedder:
     async def embed(texts: list[str]) -> list[list[float]]:
         from docie_bench import chat_api
         from docie_bench.agents.api import _client
+        from docie_bench.serving import recency
 
         resolved = await chat_api._resolve_or_error(model)
         if isinstance(resolved, JSONResponse):
@@ -66,12 +67,14 @@ def serving_embedder(model: str) -> Embedder:
                 error_hint=" (is this an embedding deployment?)",
             )
             if isinstance(result, JSONResponse):
+                rejected = 400 <= result.status_code < 500
                 raise EmbeddingUnavailableError(
                     f"embedding deployment '{model}' failed: {_error_message(result)}",
-                    status_code=502,
+                    status_code=422 if rejected else 502,
                 )
             data = sorted(result.get("data") or [], key=lambda item: item.get("index", 0))
             vectors.extend([float(x) for x in item["embedding"]] for item in data)
+        recency.stamp_served_profile(profile.name)
         return vectors
 
     return embed

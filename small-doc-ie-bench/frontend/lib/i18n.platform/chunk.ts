@@ -1,12 +1,10 @@
 export const FR_CHUNK: Record<string, string> = {
-  Chunk: "Découpage",
   "Split parsed documents into retrieval-ready chunks.":
     "Découpez les documents analysés en segments prêts pour la recherche.",
   "Load sample": "Charger un exemple",
   Input: "Entrée",
   Markdown: "Markdown",
   "Plain text": "Texte brut",
-  "Document text": "Texte du document",
   "Paste text or markdown, or load the sample.":
     "Collez du texte ou du markdown, ou chargez l'exemple.",
   characters: "caractères",
@@ -47,12 +45,10 @@ export const FR_CHUNK: Record<string, string> = {
   "Splits where the topic shifts, measured by sentence embeddings from a deployed embedding model.":
     "Coupe là où le sujet change, mesuré par les embeddings de phrases d'un modèle déployé.",
   Unit: "Unité",
-  Size: "Taille",
   Overlap: "Chevauchement",
   "Max size": "Taille max",
   "Target size": "Taille cible",
   "Overlap sentences": "Phrases en chevauchement",
-  Model: "Modèle",
   "Breakpoint percentile": "Percentile de coupure",
   "Unit of every size parameter (tokens are ~4 chars).":
     "Unité de chaque paramètre de taille (un jeton ≈ 4 caractères).",

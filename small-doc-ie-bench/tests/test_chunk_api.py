@@ -143,3 +143,45 @@ def test_serving_embedder_turns_a_cold_deployment_into_a_retryable_409(
     with pytest.raises(EmbeddingUnavailableError, match="starting") as exc:
         asyncio.run(serving_embedder("store:embeddinggemma-2")(["a", "b"]))
     assert exc.value.status_code == 409
+
+
+def test_serving_embedder_batches_and_keeps_input_order(monkeypatch: pytest.MonkeyPatch) -> None:
+    import asyncio
+    import json
+
+    import httpx
+
+    from docie_bench import chat_api
+    from docie_bench.agents import api as agents_api
+    from docie_bench.llm.model_profiles import ModelProfile
+    from docie_bench.platform.documents.chunking.embedder import serving_embedder
+
+    profile = ModelProfile(
+        name="embeddinggemma-2",
+        model="embeddinggemma-2.gguf",
+        base_url="http://embed.internal:8081/v1",
+        api_key="local",
+        retry_max_attempts=1,
+    )
+    urls: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        urls.append(str(request.url))
+        inputs = json.loads(request.content)["input"]
+        data = [
+            {"index": i, "embedding": [float(text.split()[-1])]} for i, text in enumerate(inputs)
+        ]
+        return httpx.Response(200, json={"data": list(reversed(data))})
+
+    async def resolved(model: str) -> ModelProfile:
+        return profile
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    monkeypatch.setattr(chat_api, "_resolve_or_error", resolved)
+    monkeypatch.setattr(agents_api, "_client", lambda: client)
+
+    texts = [f"sentence {i}" for i in range(70)]
+    vectors = asyncio.run(serving_embedder("embeddinggemma-2")(texts))
+
+    assert vectors == [[float(i)] for i in range(70)]
+    assert urls == ["http://embed.internal:8081/v1/embeddings"] * 2

@@ -243,6 +243,8 @@ def build_source(request: ChunkRequest) -> Source:
         parts.append(body)
         cursor += len(body)
     text = PAGE_SEPARATOR.join(parts)
+    if not text.strip():
+        raise ValueError("no page has 'text' or 'markdown' to chunk")
     if len(text) > MAX_INPUT_CHARS:
         raise ValueError(f"pages exceed {MAX_INPUT_CHARS} characters")
     return Source(text, starts, numbers)

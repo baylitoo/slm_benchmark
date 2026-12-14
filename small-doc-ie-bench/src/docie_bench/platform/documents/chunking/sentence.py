@@ -6,7 +6,9 @@ from docie_bench.platform.documents.chunking.base import Chunk, Chunker, normali
 from docie_bench.platform.documents.chunking.fixed import FixedSizeChunker
 
 # A sentence ends at terminal punctuation followed by whitespace, or at a blank line.
-_BOUNDARY = re.compile(r"(?<=[.!?。])[\"')\]]*\s+|\n[ \t]*\n\s*")
+_BOUNDARY = re.compile(
+    r"(?:(?<=[.!?。])|(?<=[.!?。][\"'”)\]]))\s+|\n[ \t]*\n\s*"
+)
 
 
 def sentence_spans(text: str) -> list[tuple[int, int]]:

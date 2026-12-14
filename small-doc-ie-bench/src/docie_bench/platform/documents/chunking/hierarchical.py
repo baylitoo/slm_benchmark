@@ -1,15 +1,24 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+from functools import cache
 from itertools import accumulate
+from typing import TYPE_CHECKING
 
-from markdown_it import MarkdownIt
 from pydantic import BaseModel, Field
 
 from docie_bench.platform.documents.chunking.base import Chunk, Chunker, normalize_newlines
 from docie_bench.platform.documents.chunking.fixed import FixedSizeChunker
 
-_MD = MarkdownIt("commonmark").enable("table")
+if TYPE_CHECKING:
+    from markdown_it import MarkdownIt
+
+
+@cache
+def _markdown_parser() -> MarkdownIt:
+    from markdown_it import MarkdownIt
+
+    return MarkdownIt("commonmark").enable("table")
 
 
 class Section(BaseModel):
@@ -49,7 +58,7 @@ def parse_sections(markdown: str) -> Section:
     text = normalize_newlines(markdown)
     lines = text.splitlines(keepends=True)
     offsets = [0, *accumulate(len(line) for line in lines)]
-    tokens = _MD.parse(text)
+    tokens = _markdown_parser().parse(text)
     headings = [
         (tok.map[0], tok.map[1], int(tok.tag[1:]), tokens[i + 1].content.strip())
         for i, tok in enumerate(tokens)

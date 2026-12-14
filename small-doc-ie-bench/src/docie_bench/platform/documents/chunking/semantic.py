@@ -85,7 +85,7 @@ class SemanticChunker:
             return []
         vectors = await self.embed([text[s:e] for s, e in spans]) if len(spans) > 1 else [[1.0]]
         if len(vectors) != len(spans):
-            raise ValueError(
+            raise RuntimeError(
                 f"embedding deployment returned {len(vectors)} vectors for {len(spans)} sentences"
             )
         chunks: list[Chunk] = []

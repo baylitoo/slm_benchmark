@@ -39,6 +39,17 @@ def test_sentence_spans_are_exact_source_slices() -> None:
     ]
 
 
+def test_sentence_spans_keep_closing_brackets_and_quotes() -> None:
+    text = 'Terms apply (see Annex A.) Payment is due. He said "pay now!" Then left.'
+
+    assert [text[s:e] for s, e in sentence_spans(text)] == [
+        "Terms apply (see Annex A.)",
+        "Payment is due.",
+        'He said "pay now!"',
+        "Then left.",
+    ]
+
+
 def test_sentence_packing_respects_target_and_never_cuts_a_sentence() -> None:
     chunks = SentenceChunker(target_chars=80).chunk(TEXT)
 
