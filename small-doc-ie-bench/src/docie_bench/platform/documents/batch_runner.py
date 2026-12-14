@@ -33,6 +33,7 @@ logger = logging.getLogger("docie_bench.platform.documents.batch")
 TEXT_SUFFIXES = {".txt", ".md", ".csv", ".json"}
 _TIMEOUT = httpx.Timeout(300.0, connect=10.0)
 MAX_ATTEMPTS = int(os.getenv("DOCIE_DOCUMENT_BATCH_MAX_ATTEMPTS", "3"))
+MAX_LOADING_WAIT = 120.0
 
 
 def batch_concurrency() -> int:
@@ -102,6 +103,16 @@ def _retry_after(response: httpx.Response) -> float | None:
         return None
 
 
+def _loading_eta(response: httpx.Response) -> float | None:
+    """``eta_seconds`` of a 202 "model is starting" answer, capped."""
+    try:
+        detail = response.json().get("detail")
+        eta = float(detail.get("eta_seconds"))
+    except (ValueError, TypeError, AttributeError):
+        return None
+    return max(1.0, min(eta, MAX_LOADING_WAIT))
+
+
 async def _call(
     ctx: OpContext,
     path: str,
@@ -126,6 +137,12 @@ async def _call(
     status = response.status_code
     if ctx.routes is None and status in (404, 405) and not response.headers.get("X-Docie-Error"):
         raise OperationUnavailableError(f"operation not available on this platform ({path})")
+    if status == 202:
+        # A cold model was asked to load: nothing was computed yet.
+        raise TransientError(
+            f"{path}: model loading: {_detail(response)}",
+            _retry_after(response) or _loading_eta(response),
+        )
     if status == 429 or status >= 500:
         raise TransientError(f"{path}: HTTP {status}: {_detail(response)}", _retry_after(response))
     if status >= 400:

@@ -39,6 +39,7 @@ class FakePlatform:
         self.calls: list[tuple[str, dict[str, Any], str | None]] = []
         self.fail: set[str] = set()
         self.throttle_once: set[str] = set()
+        self.loading_once: set[str] = set()
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         body = json.loads(request.content or b"{}")
@@ -47,6 +48,10 @@ class FakePlatform:
         if text in self.throttle_once:
             self.throttle_once.discard(text)
             return httpx.Response(429, json={"detail": "slow down"}, headers={"Retry-After": "0"})
+        if text in self.loading_once:
+            self.loading_once.discard(text)
+            detail = {"status": "loading", "deployment": "nuextract3", "eta_seconds": 0.0}
+            return httpx.Response(202, json={"detail": detail})
         if text in self.fail:
             return httpx.Response(422, json={"detail": "no text found in the document"})
         return httpx.Response(200, json={"top": "invoice", "labels": [{"label": "invoice"}]})
@@ -252,3 +257,20 @@ def test_gc_keeps_document_batch_inputs_results_and_outputs(
 
     assert all(database.exists(k) for k in keys)
     assert not database.exists(orphan)
+
+
+def test_a_cold_model_202_is_retried_not_recorded_as_the_result(
+    platform: FakePlatform, database: studio_store.ArtifactBlobStore
+) -> None:
+    platform.loading_once.add("Invoice INV-5")
+    relkey = database.put(name="a.txt", content=b"Invoice INV-5").relkey
+    job = batch_store.create_job(
+        tenant_id="tenant-a", name="x", operation="classify", params={}, source="upload",
+        credential={"kind": "anonymous"}, mode="inline",
+        files=[{"filename": "a.txt", "input_relkey": relkey}],
+    )
+    asyncio.run(batch_runner.run_job(job["id"]))
+    item = batch_store.list_items(job["id"])[0][0]
+    assert item["status"] == "done"
+    assert item["attempts"] == 2
+    assert json.loads(database.read(item["result_ref"]))["top"] == "invoice"
