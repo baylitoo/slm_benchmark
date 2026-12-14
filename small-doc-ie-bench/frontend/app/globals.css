@@ -11,6 +11,9 @@
  */
 @layer base {
   :root {
+    /* Each family is two subset files; the stack names both. */
+    --font-sans: var(--font-plex-sans), var(--font-plex-sans-ext);
+    --font-mono: var(--font-plex-mono), var(--font-plex-mono-ext);
     /* LIGHT. Cool paper surfaces, violet-gray hairlines, one deep purple. */
     --background: 246 245 249; /* #f6f5f9 app canvas */
     --foreground: 27 23 46; /* #1b172e ink */
