@@ -1,7 +1,8 @@
 import type { Metadata } from "next";
-import { Inter, JetBrains_Mono } from "next/font/google";
+import { Inter, JetBrains_Mono, Sora } from "next/font/google";
 import "./globals.css";
 import { Providers } from "@/components/Providers";
+import { BRAND } from "@/lib/brand";
 
 // The UI shipped with no webfont at all -- the stack was
 // `ui-sans-serif, system-ui, Segoe UI, ...`, so it rendered as whatever the
@@ -24,10 +25,17 @@ const mono = JetBrains_Mono({
   variable: "--font-mono",
 });
 
+// Sora is ADBI's display face (adbi.fr headings); used for brand lockups.
+const display = Sora({
+  subsets: ["latin"],
+  display: "swap",
+  variable: "--font-display",
+});
+
 export const metadata: Metadata = {
-  title: "DocIE Studio",
-  description:
-    "Document information-extraction playground, deploy & benchmark console.",
+  title: BRAND.platform,
+  description: BRAND.description,
+  applicationName: BRAND.platform,
 };
 
 export default function RootLayout({
@@ -39,7 +47,7 @@ export default function RootLayout({
     <html
       lang="en"
       suppressHydrationWarning
-      className={`${sans.variable} ${mono.variable}`}
+      className={`${sans.variable} ${mono.variable} ${display.variable}`}
     >
       <body>
         <Providers>{children}</Providers>

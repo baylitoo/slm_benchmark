@@ -11,17 +11,17 @@
  */
 @layer base {
   :root {
-    /* LIGHT — the primary target. White surfaces, gray hairlines, one indigo. */
+    /* LIGHT — the primary target. White surfaces, gray hairlines, one ADBI rose. */
     --background: 250 250 251; /* near-white app bg */
     --foreground: 24 27 34; /* near-black ink */
     --card: 255 255 255; /* surfaces */
     --elevated: 255 255 255;
     --border: 233 235 239; /* hairline gray */
     --input: 233 235 239;
-    --ring: 109 90 237; /* #6d5aed indigo */
+    --ring: 216 27 114; /* #d81b72 ADBI rose */
     --muted: 247 248 250; /* zebra / header fill */
     --muted-foreground: 113 118 128; /* gray micro-labels */
-    --accent: 109 90 237; /* #6d5aed — the ONE indigo */
+    --accent: 216 27 114; /* #d81b72 — the ONE accent (adbi.fr light accent) */
     --accent-foreground: 255 255 255;
 
     color-scheme: light;
@@ -34,11 +34,11 @@
     --elevated: 22 27 38;
     --border: 30 37 51;
     --input: 30 37 51;
-    --ring: 124 108 246; /* retinted indigo for dark contrast */
+    --ring: 255 95 162; /* #ff5fa2 ADBI rose, dark */
     --muted: 22 27 38;
     --muted-foreground: 148 163 184; /* slate-400 */
-    --accent: 124 108 246; /* indigo, brightened for dark */
-    --accent-foreground: 255 255 255;
+    --accent: 255 95 162; /* #ff5fa2 (adbi.fr dark accent) */
+    --accent-foreground: 27 20 70; /* #1b1446 ADBI night: 6.0:1 on accent */
 
     color-scheme: dark;
   }
