@@ -710,3 +710,36 @@ def test_public_webhook_router_is_mounted_outside_the_tenant_guard(
     response = TestClient(app).post("/v1/workflows/hooks/trg_missing", content=b"{}")
     assert response.status_code == 404
     assert response.json()["detail"] == "trigger not found"
+
+
+def test_every_stored_trigger_file_is_owned_by_the_trigger_tenant(
+    env: dict[str, Any], imap: FakeImap, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    owners: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        trigger_functions, "record_owner", lambda relkey, tenant: owners.append((relkey, tenant))
+    )
+    client: TestClient = env["client"]
+    hook = client.post(
+        "/v1/workflows/triggers",
+        json={"name": "Inbox", "workflow": "invoice-intake", "kind": "webhook"},
+    ).json()
+    pdf = b"%PDF-1.4 facture"
+    sent = client.post(
+        hook["trigger"]["hook_path"],
+        content=pdf,
+        headers={**_signed(hook["secret"], pdf), "Content-Type": "application/pdf"},
+    )
+    assert sent.status_code == 202, sent.text
+
+    trigger = _mailbox_trigger(client, fire_existing=True)
+    imap.deliver(_mail("Facture G", attachments=(("g.pdf", pdf),)))
+    sender = FakeSender()
+    assert asyncio.run(trigger_functions.poll_all(client=sender))["fired"] == 1  # type: ignore[arg-type]
+
+    stored = [f["relkey"] for f in sent.json()["files"]] + [
+        f["relkey"] for f in sender.events[0].data["input"]["_trigger"]["files"]
+    ]
+    assert len(stored) == 3  # webhook upload, attachment, .eml
+    tenant = trigger["tenant_id"]
+    assert sorted(owners) == sorted((relkey, tenant) for relkey in stored)

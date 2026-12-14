@@ -51,13 +51,25 @@ def safe_file_name(name: str | None, fallback: str = "upload") -> str:
     return cleaned[:120] or fallback
 
 
-def store_file(name: str | None, content: bytes, media_type: str | None) -> dict[str, Any]:
-    """Put one input file in the artifact store and return its reference."""
+def record_owner(relkey: str, tenant_id: str) -> None:
+    """Let runs of ``tenant_id`` read this stored file (no-op on a base without file ACLs)."""
+    try:
+        from docie_bench.platform.workflows.run_store import record_file_owner
+    except ImportError:
+        return
+    record_file_owner(relkey, tenant_id)
+
+
+def store_file(
+    tenant_id: str, name: str | None, content: bytes, media_type: str | None
+) -> dict[str, Any]:
+    """Put one input file in the artifact store, owned by ``tenant_id``; return its reference."""
     from docie_bench.studio.store import default_blob_store
 
     file_name = safe_file_name(name)
     kind = media_type or mimetypes.guess_type(file_name)[0] or "application/octet-stream"
     blob = default_blob_store().put(name=file_name, content=content, media_type=kind)
+    record_owner(blob.relkey, tenant_id)
     return {
         "name": file_name,
         "relkey": blob.relkey,
@@ -176,7 +188,9 @@ async def poll_trigger(
             continue
         try:
             content = await asyncio.to_thread(read_source, trigger, obj)
-            file_ref = await asyncio.to_thread(store_file, obj.name, content, None)
+            file_ref = await asyncio.to_thread(
+                store_file, trigger["tenant_id"], obj.name, content, None
+            )
         except Exception as exc:  # noqa: BLE001 - this object retries next tick
             error = str(exc)
             counts["failed"] += 1
@@ -273,8 +287,9 @@ def _poll_mailbox_blocking(
                 store.set_cursor(trigger_id, status.uidvalidity, uid)
                 continue
             try:
-                files = [store_file(a.name, a.content, a.media_type) for a in attachments]
-                files.append(store_file(f"message-{uid}.eml", raw, "message/rfc822"))
+                tenant = trigger["tenant_id"]
+                files = [store_file(tenant, a.name, a.content, a.media_type) for a in attachments]
+                files.append(store_file(tenant, f"message-{uid}.eml", raw, "message/rfc822"))
             except Exception as exc:  # noqa: BLE001
                 error = f"Could not store message UID {uid}: {exc}"
                 counts["failed"] += 1

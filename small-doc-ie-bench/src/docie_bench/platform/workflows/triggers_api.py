@@ -418,7 +418,7 @@ async def _read_capped(request: Request) -> bytes:
 
 
 async def _read_input(
-    request: Request, body: bytes
+    request: Request, body: bytes, tenant_id: str
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     content_type = request.headers.get("content-type", "").split(";")[0].strip().lower()
     if not body:
@@ -439,13 +439,15 @@ async def _read_input(
             if isinstance(value, UploadFile):
                 content = await value.read()
                 files.append(
-                    await asyncio.to_thread(store_file, value.filename, content, value.content_type)
+                    await asyncio.to_thread(
+                        store_file, tenant_id, value.filename, content, value.content_type
+                    )
                 )
             else:
                 fields[name] = value
         return fields, files
     name = request.headers.get("x-adbi-filename") or "payload"
-    file_ref = await asyncio.to_thread(store_file, name, body, content_type or None)
+    file_ref = await asyncio.to_thread(store_file, tenant_id, name, body, content_type or None)
     return {}, [file_ref]
 
 
@@ -484,7 +486,7 @@ async def webhook_route(trigger_id: str, request: Request) -> HookAccepted:
     if not trigger["enabled"]:
         raise HTTPException(status_code=409, detail="trigger is disabled")
 
-    fields, files = await _read_input(request, body)
+    fields, files = await _read_input(request, body, trigger["tenant_id"])
     event_id = (
         f"workflow-hook-{trigger_id}-{hashlib.sha256(dedupe.encode()).hexdigest()[:40]}"
         if dedupe
