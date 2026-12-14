@@ -1,1 +1,45 @@
-export const FR_TABLES: Record<string, string> = {};
+export const FR_TABLES: Record<string, string> = {
+  Tables: "Tableaux",
+  "Pull tables out of documents as clean CSV or JSON.":
+    "Extrayez les tableaux de vos documents en CSV ou JSON propres.",
+  Document: "Document",
+  "PDF or image": "PDF ou image",
+  "Choose a file": "Choisir un fichier",
+  Strategy: "Stratégie",
+  "Text layer (geometry)": "Couche texte (géométrie)",
+  "OCR layout": "Mise en page OCR",
+  "Vision model": "Modèle de vision",
+  unavailable: "indisponible",
+  Pages: "Pages",
+  Page: "Page",
+  "e.g. 1,3-5 — empty for all": "ex. 1,3-5 — vide pour toutes",
+  "All pages": "Toutes les pages",
+  "OCR engine": "Moteur OCR",
+  Default: "Par défaut",
+  "A deployed vision OCR model": "Un modèle OCR de vision déployé",
+  "Merge tables continuing across pages": "Fusionner les tableaux qui continuent sur la page suivante",
+  "Normalize numbers (1 234,56 → 1234.56)": "Normaliser les nombres (1 234,56 → 1234.56)",
+  "Extract tables": "Extraire les tableaux",
+  "Download JSON": "Télécharger le JSON",
+  "Download CSV": "Télécharger le CSV",
+  "Copy CSV": "Copier en CSV",
+  "Copy markdown": "Copier en markdown",
+  "No tables yet": "Aucun tableau pour l'instant",
+  "Upload a document and pick a strategy to extract its tables.":
+    "Importez un document et choisissez une stratégie pour en extraire les tableaux.",
+  "No tables found": "Aucun tableau trouvé",
+  "Try another strategy: OCR layout for scans, a vision model for complex layouts.":
+    "Essayez une autre stratégie : mise en page OCR pour les scans, modèle de vision pour les mises en page complexes.",
+  "table found": "tableau trouvé",
+  "tables found": "tableaux trouvés",
+  Table: "Tableau",
+  columns: "colonnes",
+  rows: "lignes",
+  Confidence: "Confiance",
+  "Text-layer PDFs: rows by position, columns by gaps. Fast, no model.":
+    "PDF avec couche texte : lignes par position, colonnes par espacements. Rapide, sans modèle.",
+  "Scans and images: OCR boxes clustered into rows and columns.":
+    "Scans et images : les zones OCR sont regroupées en lignes et colonnes.",
+  "A deployed vision OCR model reads the tables. Best on complex layouts.":
+    "Un modèle OCR de vision déployé lit les tableaux. Idéal pour les mises en page complexes.",
+};
