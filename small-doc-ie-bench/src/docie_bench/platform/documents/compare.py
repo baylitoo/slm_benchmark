@@ -10,6 +10,7 @@ from typing import Any, Literal
 from docie_bench.platform.documents.transform import (
     CallLog,
     Chat,
+    TransformError,
     input_budget_chars,
     parse_json_object,
 )
@@ -21,6 +22,10 @@ CHANGE_CATEGORIES = ("amount", "date", "party", "obligation", "other")
 _PARAGRAPH_BREAK = re.compile(r"\n\s*\n")
 _SENTENCE_BREAK = re.compile(r"(?<=[.!?])\s+")
 _TOKEN = re.compile(r"\s+|[^\s]+")
+# Parsed pages and lists arrive as line blocks: diff those line by line.
+_LONG_PARAGRAPH = 1500
+_LINE_BLOCK_BREAKS = 3
+MAX_UNITS = 20_000
 
 
 @dataclass
@@ -59,11 +64,23 @@ class DiffResult:
     unchanged: int
 
 
+def _is_line_block(paragraph: str, paragraph_count: int) -> bool:
+    return (
+        paragraph_count == 1
+        or len(paragraph) > _LONG_PARAGRAPH
+        or paragraph.count("\n") >= _LINE_BLOCK_BREAKS
+    )
+
+
 def split_units(text: str, granularity: Granularity) -> list[Unit]:
     """Paragraphs (or sentences) with their character offsets in ``text``."""
     pieces = [p for p in _PARAGRAPH_BREAK.split(text) if p.strip()]
-    if len(pieces) <= 1 and "\n" in text.strip():
-        pieces = [line for line in text.splitlines() if line.strip()]
+    pieces = [
+        line
+        for p in pieces
+        for line in (p.splitlines() if _is_line_block(p, len(pieces)) else [p])
+        if line.strip()
+    ]
     if granularity == "sentence":
         pieces = [s for p in pieces for s in _SENTENCE_BREAK.split(p) if s.strip()]
     units: list[Unit] = []
@@ -142,6 +159,10 @@ def diff_texts(left: str, right: str, granularity: Granularity = "paragraph") ->
     """Aligned rows (equal/added/removed/changed) ready for a side-by-side view."""
     a = split_units(left, granularity)
     b = split_units(right, granularity)
+    if max(len(a), len(b)) > MAX_UNITS:
+        raise TransformError(
+            f"documents are too long to diff by {granularity} (over {MAX_UNITS} units)", 413
+        )
     matcher = difflib.SequenceMatcher(
         None, [_normalized(u) for u in a], [_normalized(u) for u in b], autojunk=False
     )

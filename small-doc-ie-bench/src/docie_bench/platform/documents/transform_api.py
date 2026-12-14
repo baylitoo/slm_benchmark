@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
 import dataclasses
 import json
 import time
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, File, Form, UploadFile
+from fastapi import APIRouter, Depends, File, Form, UploadFile
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
@@ -15,11 +16,18 @@ from docie_bench.llm.model_profiles import ModelProfile
 from docie_bench.platform.documents import compare as compare_engine
 from docie_bench.platform.documents import transform as engine
 from docie_bench.platform.documents.transform import Chat, ChatReply, TransformError
+from docie_bench.security import TenantContext, tenant_guard
 
 router = APIRouter(prefix="/v1/documents", tags=["Document Intelligence"])
 
 MAX_UPLOAD_BYTES = 25 * 1024 * 1024
-MAX_TEXT_CHARS = 2_000_000
+# Starlette caps a non-file multipart field at 1 MB; larger pastes go as a file part.
+MAX_TEXT_CHARS = 1_000_000
+USAGE_SURFACE = "documents"
+
+# Same dependency the platform router is mounted behind: FastAPI caches it per
+# request, so this hands the route that TenantContext without a second acquire.
+TenantParam = Annotated[TenantContext, Depends(tenant_guard)]
 
 
 class UpstreamError(Exception):
@@ -137,10 +145,10 @@ def context_length_for(profile: ModelProfile) -> int | None:
     return found
 
 
-def chat_for(profile: ModelProfile) -> Chat:
+def chat_for(profile: ModelProfile, tenant: TenantContext) -> Chat:
     """One non-streaming completion per call through the shared chat upstream."""
     from docie_bench.agents.api import _client
-    from docie_bench.chat_api import _post_upstream
+    from docie_bench.chat_api import _post_upstream, _record_usage_outcome
     from docie_bench.llm.mojibake import fix_completion_content
     from docie_bench.serving import recency
     from docie_bench.settings import get_settings
@@ -156,7 +164,11 @@ def chat_for(profile: ModelProfile) -> Chat:
             "max_tokens": max_tokens,
             "chat_template_kwargs": {"enable_thinking": False},
         }
+        started = time.perf_counter()
         completion = await _post_upstream(_client(), url, headers, body, profile)
+        _record_usage_outcome(
+            profile.name, USAGE_SURFACE, tenant.tenant_id, started, completion, tenant.api_key_id
+        )
         if isinstance(completion, JSONResponse):
             raise UpstreamError(completion)
         recency.stamp_served_profile(profile.name)
@@ -198,7 +210,9 @@ async def _source_text(file: UploadFile | None, text: str | None, label: str = "
     raise TransformError(f"provide {label}text or a file")
 
 
-async def _resolve(model: str) -> tuple[ServedModel, Chat] | JSONResponse:
+async def _resolve(
+    model: str, tenant: TenantContext
+) -> tuple[ServedModel, Chat] | JSONResponse:
     resolved = await resolve_model(model)
     if isinstance(resolved, JSONResponse):
         return resolved
@@ -212,7 +226,7 @@ async def _resolve(model: str) -> tuple[ServedModel, Chat] | JSONResponse:
         served_by=resolved.served_by_deployment,
         context_length=context_length_for(resolved),
     )
-    return served, chat_for(resolved)
+    return served, chat_for(resolved, tenant)
 
 
 def _glossary_terms(raw: str | None) -> list[str]:
@@ -229,6 +243,18 @@ def _glossary_terms(raw: str | None) -> list[str]:
     return [line.strip() for line in stripped.splitlines() if line.strip()]
 
 
+def _error_message(response: JSONResponse) -> str:
+    try:
+        body = json.loads(bytes(response.body))
+        return str(body["error"]["message"])
+    except (ValueError, KeyError, TypeError):
+        pass
+    try:
+        return str(json.loads(bytes(response.body)).get("message"))
+    except (ValueError, AttributeError):
+        return f"HTTP {response.status_code}"
+
+
 def _elapsed_ms(started: float) -> int:
     return int((time.perf_counter() - started) * 1000)
 
@@ -240,6 +266,7 @@ OptionalFile = Annotated[UploadFile | None, File()]
 
 @router.post("/summarize", response_model=SummarizeResponse)
 async def summarize_document(
+    tenant: TenantParam,
     model: Annotated[str, Form(min_length=1)],
     file: OptionalFile = None,
     text: Annotated[str | None, Form()] = None,
@@ -251,7 +278,7 @@ async def summarize_document(
     started = time.perf_counter()
     try:
         source = await _source_text(file, text)
-        resolved = await _resolve(model)
+        resolved = await _resolve(model, tenant)
         if isinstance(resolved, JSONResponse):
             return resolved
         served, chat = resolved
@@ -284,6 +311,7 @@ async def summarize_document(
 
 @router.post("/translate", response_model=TranslateResponse)
 async def translate_document(
+    tenant: TenantParam,
     model: Annotated[str, Form(min_length=1)],
     target: Annotated[str, Form(min_length=2)],
     file: OptionalFile = None,
@@ -299,7 +327,7 @@ async def translate_document(
     terms = _glossary_terms(glossary)
     try:
         source_text = await _source_text(file, text)
-        resolved = await _resolve(model)
+        resolved = await _resolve(model, tenant)
         if isinstance(resolved, JSONResponse):
             return resolved
         served, chat = resolved
@@ -340,6 +368,7 @@ async def translate_document(
 
 @router.post("/compare", response_model=CompareResponse)
 async def compare_documents(
+    tenant: TenantParam,
     file_a: OptionalFile = None,
     file_b: OptionalFile = None,
     text_a: Annotated[str | None, Form()] = None,
@@ -352,16 +381,17 @@ async def compare_documents(
     try:
         left = await _source_text(file_a, text_a, "the original ")
         right = await _source_text(file_b, text_b, "the revised ")
+        diff = await asyncio.to_thread(compare_engine.diff_texts, left, right, granularity)
     except TransformError as exc:
         return _error(str(exc), exc.status_code)
-    diff = compare_engine.diff_texts(left, right, granularity)
     changes: list[ChangeView] | None = None
     served: ServedModel | None = None
     warnings: list[str] = []
-    if model:
-        resolved = await _resolve(model)
-        if isinstance(resolved, JSONResponse):
-            return resolved
+    resolved = await _resolve(model, tenant) if model else None
+    if isinstance(resolved, JSONResponse):
+        # The diff needs no model: a cold or unknown model degrades to a warning.
+        warnings.append(f"change summary unavailable: {_error_message(resolved)}")
+    elif resolved is not None:
         served, chat = resolved
         try:
             found, warnings = await compare_engine.semantic_changes(
@@ -371,8 +401,7 @@ async def compare_documents(
         except TransformError as exc:
             warnings.append(f"change summary unavailable: {exc}")
         except UpstreamError as exc:
-            detail = bytes(exc.response.body).decode("utf-8", "replace")[:300]
-            warnings.append(f"change summary unavailable: {detail}")
+            warnings.append(f"change summary unavailable: {_error_message(exc.response)}")
     return CompareResponse(
         granularity=granularity,
         stats=CompareStats(

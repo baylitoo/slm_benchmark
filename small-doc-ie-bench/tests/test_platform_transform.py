@@ -6,6 +6,7 @@ import json
 import httpx
 import pytest
 from fastapi import FastAPI
+from fastapi.responses import JSONResponse
 
 from docie_bench.llm.model_profiles import ModelProfile
 from docie_bench.platform.documents import transform_api
@@ -17,6 +18,7 @@ from docie_bench.platform.documents.transform import (
     summarize,
     translate,
 )
+from docie_bench.security import TenantContext, tenant_guard
 
 CONTRACT_V1 = (
     "Services Agreement between Acme SAS and Globex Ltd.\n\n"
@@ -116,7 +118,17 @@ def test_semantic_changes_drop_unknown_hunks() -> None:
 
 
 @pytest.fixture
-def client(monkeypatch: pytest.MonkeyPatch) -> httpx.AsyncClient:
+def usage(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str]]:
+    rows: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        "docie_bench.chat_api._record_usage_outcome",
+        lambda name, surface, *_a: rows.append((name, surface)),
+    )
+    return rows
+
+
+@pytest.fixture
+def client(monkeypatch: pytest.MonkeyPatch, usage: list[tuple[str, str]]) -> httpx.AsyncClient:
     profile = ModelProfile(
         name="store:lfm2.5-350m", model="lfm2.5-350m", base_url="http://node:8080/v1", api_key="x"
     )
@@ -139,10 +151,13 @@ def client(monkeypatch: pytest.MonkeyPatch) -> httpx.AsyncClient:
     monkeypatch.setattr("docie_bench.serving.recency.stamp_served_profile", lambda _n: None)
     app = FastAPI()
     app.include_router(transform_api.router)
+    app.dependency_overrides[tenant_guard] = lambda: TenantContext("acme", authenticated=True)
     return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test")
 
 
-def test_summarize_route_returns_summary_model_and_latency(client: httpx.AsyncClient) -> None:
+def test_summarize_route_returns_summary_model_and_latency(
+    client: httpx.AsyncClient, usage: list[tuple[str, str]]
+) -> None:
     async def go() -> httpx.Response:
         files = {"file": ("contract.txt", CONTRACT_V1.encode(), "text/plain")}
         return await client.post(
@@ -157,6 +172,7 @@ def test_summarize_route_returns_summary_model_and_latency(client: httpx.AsyncCl
     assert body["model"]["context_length"] == 4096
     assert body["latency_ms"] >= 0
     assert body["calls"] == 1
+    assert usage == [("store:lfm2.5-350m", "documents")]
 
 
 def test_compare_route_without_model_is_pure_diff(client: httpx.AsyncClient) -> None:
@@ -180,3 +196,30 @@ def test_routes_reject_missing_input(client: httpx.AsyncClient) -> None:
     response = asyncio.run(go())
     assert response.status_code == 422
     assert "provide" in response.json()["error"]["message"]
+
+
+def test_compare_keeps_the_diff_when_the_model_is_still_loading(
+    client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def loading(model: str) -> JSONResponse:
+        return JSONResponse(status_code=202, content={"status": "loading", "message": "starting"})
+
+    monkeypatch.setattr(transform_api, "resolve_model", loading)
+
+    async def go() -> httpx.Response:
+        data = {"text_a": CONTRACT_V1, "text_b": CONTRACT_V2, "model": "store:nuextract3"}
+        return await client.post("/v1/documents/compare", data=data)
+
+    response = asyncio.run(go())
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["stats"]["changed"] == 1
+    assert body["warnings"] == ["change summary unavailable: starting"]
+
+
+def test_unsupported_upload_is_415(client: httpx.AsyncClient) -> None:
+    async def go() -> httpx.Response:
+        files = {"file": ("scan.docx", b"PK..", "application/octet-stream")}
+        return await client.post("/v1/documents/summarize", data={"model": "m"}, files=files)
+
+    assert asyncio.run(go()).status_code == 415

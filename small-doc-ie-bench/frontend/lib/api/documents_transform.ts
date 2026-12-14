@@ -133,9 +133,14 @@ async function postForm<T>(path: string, form: FormData): Promise<T> {
   throw new ApiError(res.status, err?.message ?? detailOf(body, `Request failed (HTTP ${res.status})`));
 }
 
+// Starlette caps a plain form field at 1 MB; a long paste travels as a file part.
+const MAX_FIELD_CHARS = 250_000;
+
 function appendSource(form: FormData, src: SourceInput, fileKey: string, textKey: string) {
   if (src.file) form.append(fileKey, src.file);
-  else if (src.text) form.append(textKey, src.text);
+  else if (src.text && src.text.length > MAX_FIELD_CHARS) {
+    form.append(fileKey, new Blob([src.text], { type: "text/plain" }), "pasted.txt");
+  } else if (src.text) form.append(textKey, src.text);
 }
 
 export function summarizeDocument(

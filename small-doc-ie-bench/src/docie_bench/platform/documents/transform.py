@@ -21,11 +21,12 @@ CHARS_PER_TOKEN = 3
 DEFAULT_CONTEXT_TOKENS = 4096
 PROMPT_OVERHEAD_TOKENS = 400
 MIN_CHUNK_CHARS = 600
-MAX_CALLS = 96
+MAX_CALLS = 48
 
 SummaryStyle = Literal["brief", "executive", "bullet", "structured"]
 SummaryLength = Literal["short", "medium", "long"]
 
+PARSED_SUFFIXES = {".pdf"}
 TEXT_SUFFIXES = {
     ".txt", ".md", ".markdown", ".csv", ".tsv", ".json", ".html", ".htm", ".xml", ".rst", ".log",
 }
@@ -113,6 +114,10 @@ async def document_text(filename: str, data: bytes) -> str:
     suffix = Path(filename or "").suffix.lower()
     if suffix in TEXT_SUFFIXES or not suffix:
         return _decode(data)
+    if suffix not in PARSED_SUFFIXES:
+        raise TransformError(
+            f"unsupported file type {suffix!r}: upload a PDF or a text file", status_code=415
+        )
     with tempfile.TemporaryDirectory(prefix="docie-transform-") as tmp:
         path = Path(tmp) / f"upload{suffix}"
         path.write_bytes(data)

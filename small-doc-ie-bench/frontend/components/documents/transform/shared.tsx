@@ -100,7 +100,7 @@ export function SourceField({
           ref={fileRef}
           type="file"
           className="sr-only"
-          accept=".pdf,.txt,.md,.csv,.json,.html,.png,.jpg,.jpeg,.tif,.tiff,.docx"
+          accept=".pdf,.txt,.md,.markdown,.csv,.tsv,.json,.html,.htm,.xml,.rst,.log"
           onChange={(e) => onChange({ text: value.text, file: e.target.files?.[0] ?? null })}
         />
         {t("Upload a file")}
