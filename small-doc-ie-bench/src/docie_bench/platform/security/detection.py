@@ -81,23 +81,28 @@ def _luhn(digits: str) -> bool:
 
 
 _AFTER_KEYWORD = r"\b(?:\s*n[°o]\.?)?\W{0,5}"
+# Plain or non-breaking space: French typography groups digits with U+00A0/U+202F.
+_SP = r"[ \xa0\u202f]?"
 _SIRET = re.compile(
-    r"\bSIRET" + _AFTER_KEYWORD + r"(\d{3}[ ]?\d{3}[ ]?\d{3}[ ]?\d{5})\b", re.IGNORECASE
+    r"\bSIRET" + _AFTER_KEYWORD + rf"(\d{{3}}{_SP}\d{{3}}{_SP}\d{{3}}{_SP}\d{{3}}{_SP}\d{{2}})\b",
+    re.IGNORECASE,
 )
 _SIREN = re.compile(
-    r"\bSIREN" + _AFTER_KEYWORD + r"(\d{3}[ ]?\d{3}[ ]?\d{3})\b(?![ ]?\d)", re.IGNORECASE
+    r"\bSIREN" + _AFTER_KEYWORD + rf"(\d{{3}}{_SP}\d{{3}}{_SP}\d{{3}})\b(?!{_SP}\d)",
+    re.IGNORECASE,
 )
-_FR_VAT = re.compile(r"\bFR[ ]?(\d{2})[ ]?(\d{3}[ ]?\d{3}[ ]?\d{3})\b")
+_FR_VAT = re.compile(rf"\bFR{_SP}(\d{{2}}){_SP}(\d{{3}}{_SP}\d{{3}}{_SP}\d{{3}})\b")
+_SPACES = re.compile(r"[ \xa0\u202f]")
 
 
 def _french_business_ids(text: str) -> list[PiiSpan]:
     spans: list[PiiSpan] = []
     for kind, pattern in (("FR_SIRET", _SIRET), ("FR_SIREN", _SIREN)):
         for match in pattern.finditer(text):
-            if _luhn(match.group(1).replace(" ", "")):
+            if _luhn(_SPACES.sub("", match.group(1))):
                 spans.append(_regex_span(kind, text, match.start(1), match.end(1)))
     for match in _FR_VAT.finditer(text):
-        siren = match.group(2).replace(" ", "")
+        siren = _SPACES.sub("", match.group(2))
         if int(match.group(1)) == (12 + 3 * (int(siren) % 97)) % 97:
             spans.append(_regex_span("FR_VAT", text, match.start(), match.end()))
     return spans

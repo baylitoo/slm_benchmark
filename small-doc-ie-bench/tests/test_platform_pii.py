@@ -198,3 +198,21 @@ def test_zero_min_score_reaches_encoder_and_repeated_values_keep_own_scores() ->
     )
     assert calls[0]["threshold"] == 0.0
     assert [(s.start, s.score) for s in spans] == [(0, 0.60), (16, 0.95)]
+
+
+def test_key_valid_nir_is_a_national_id_not_a_card() -> None:
+    # 185057800105279 is Luhn-valid too; the NIR key decides.
+    for text, value in (
+        ("NIR 185057800105279.", "185057800105279"),
+        ("NIR 1 85 05 78 001 052 79.", "1 85 05 78 001 052 79"),
+        ("NIR 2 84 12 2A 004 012 84.", "2 84 12 2A 004 012 84"),
+    ):
+        assert [(s.type, s.text) for s in detect_regex(text)] == [("NATIONAL_ID", value)]
+    assert detect_regex("NIR 185057800105278.", ["NATIONAL_ID"]) == []
+
+
+def test_spaced_siret_is_not_a_card_and_nbsp_grouping_is_read() -> None:
+    assert detect_regex("Ref 732 829 320 00074", ["CREDIT_CARD"]) == []
+    spans = detect_regex("SIRET\xa0: 732\xa0829\xa0320\xa000074")
+    assert [s.type for s in spans] == ["FR_SIRET"]
+    assert [s.type for s in detect_regex("Card 4111 1111 1111 1111")] == ["CREDIT_CARD"]
