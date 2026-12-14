@@ -35,7 +35,9 @@ export interface GuardrailModelInfo {
   languages: string[];
   serving: "gliner2_tasks" | "gliner_entities" | "sequence_classifier";
   gated: boolean;
-  status: "recommended";
+  status: "recommended" | "deployed";
+  /** Live deployments serving this model. */
+  deployments?: string[];
   note: string;
 }
 
@@ -60,6 +62,16 @@ export interface GuardrailCheckResponse {
   checks: GuardrailCheckResult[];
   latency_ms: number;
   model: { name: string; used: boolean; error: string | null } | null;
+}
+
+/** Names of the live classifier deployments in a models listing. */
+export function classifierDeployments(models: GuardrailModelInfo[] | null | undefined): string[] {
+  const names = new Set<string>();
+  for (const model of models ?? []) {
+    if (model.serving !== "sequence_classifier") continue;
+    for (const name of model.deployments ?? []) names.add(name);
+  }
+  return [...names].sort();
 }
 
 export function getGuardrailChecks(): Promise<GuardrailCheckInfo[]> {

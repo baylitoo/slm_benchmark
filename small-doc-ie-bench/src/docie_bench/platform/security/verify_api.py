@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from typing import Any, Literal
 
 import httpx
@@ -10,6 +11,7 @@ from pydantic import BaseModel, Field
 
 from docie_bench.llm.model_profiles import ModelProfile
 from docie_bench.platform.security import verification
+from docie_bench.platform.security.audit_store import AuditDependency
 from docie_bench.serving.model_store import FAMILIES
 from docie_bench.serving.placement_resolver import (
     STORE_PROFILE_PREFIX,
@@ -147,8 +149,23 @@ def _evidence(items: list[verification.Evidence]) -> list[EvidenceOut]:
 
 
 @router.post("/verify", response_model=VerifyResponse)
-async def verify(payload: VerifyRequest) -> VerifyResponse:
+async def verify(payload: VerifyRequest, audit: AuditDependency) -> VerifyResponse:
     """Split ``answer`` into claims and check each against ``sources``."""
+    input_chars = len(payload.answer) + sum(len(s.text) for s in payload.sources)
+    started = time.perf_counter()
+    with audit.failing("verify", input_chars=input_chars):
+        response = await _verify(payload)
+    audit(
+        "verify",
+        "allowed" if response.grounded_ratio >= 1.0 else "flagged",
+        entity_counts={k.upper(): v for k, v in response.counts.items() if v},
+        latency_ms=(time.perf_counter() - started) * 1000,
+        input_chars=input_chars,
+    )
+    return response
+
+
+async def _verify(payload: VerifyRequest) -> VerifyResponse:
     judge_name, nli_name = payload.model, payload.nli_model
     if payload.method == "nli":
         # Explicit nli: ``model`` names the reranker when nli_model is absent.
@@ -198,12 +215,23 @@ async def verify(payload: VerifyRequest) -> VerifyResponse:
 
 
 @router.post("/verify/extraction", response_model=ExtractionVerifyResponse)
-def verify_extraction(payload: ExtractionVerifyRequest) -> ExtractionVerifyResponse:
+def verify_extraction(
+    payload: ExtractionVerifyRequest, audit: AuditDependency
+) -> ExtractionVerifyResponse:
     """Ground every extracted value in ``source_text`` (exact, date-aware, fuzzy)."""
-    fields = verification.verify_extraction(
-        payload.result, payload.source_text, match_threshold=payload.match_threshold
-    )
+    started = time.perf_counter()
+    with audit.failing("verify.extraction", input_chars=len(payload.source_text)):
+        fields = verification.verify_extraction(
+            payload.result, payload.source_text, match_threshold=payload.match_threshold
+        )
     grounded = sum(f.grounded for f in fields)
+    audit(
+        "verify.extraction",
+        "allowed" if grounded == len(fields) else "flagged",
+        entity_counts={"GROUNDED": grounded, "UNGROUNDED": len(fields) - grounded},
+        latency_ms=(time.perf_counter() - started) * 1000,
+        input_chars=len(payload.source_text),
+    )
     return ExtractionVerifyResponse(
         fields=[
             FieldOut(

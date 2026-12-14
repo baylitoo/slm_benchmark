@@ -21,11 +21,18 @@ FastAPI dependency, which binds tenant, key and request id::
         audit("pii.detect", verdict="flagged", entity_counts={"EMAIL": 2},
               latency_ms=elapsed_ms, input_chars=len(body.text))
 
-Actions: ``pii.detect``, ``anonymize``, ``deanonymize``, ``guardrails.check``
-(any lowercase slug is accepted). Verdicts: ``allowed``, ``flagged``,
-``masked``, ``blocked``, ``error``; the Audit page counts ``blocked`` as a
-block and sums entity counts of ``masked`` events (and every ``anonymize``
-event) as entities masked.
+Actions are listed in ``ACTIONS`` (any lowercase slug is accepted). Verdicts:
+``allowed``, ``flagged``, ``masked``, ``blocked``, ``error``; the short forms
+other modules use (``allow``, ``flag``, ``block``) are stored as these. The
+Audit page counts ``blocked`` as a block and sums entity counts of ``masked``
+events (plus every ``anonymize`` event and flagged gateway calls, which mask
+too) as entities masked. ``retention.*``
+events count purged or erased rows per data class, ``guardrails.check`` the
+checks that fired, ``verify`` claims, ``deanonymize`` restored tokens and
+``policies.simulate`` a sample text: those counts stay out of the entity totals.
+
+``overhead_ms`` is what the privacy gateway added to a call, separately from
+``latency_ms`` (the whole round trip).
 
 Recording is best-effort like ``usage_store.record_usage``: no DATABASE_URL or
 a failing database logs a warning and returns ``False``; it never raises into
@@ -37,8 +44,11 @@ from __future__ import annotations
 import datetime as dt
 import logging
 import re
+import time
 import uuid
 import weakref
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Annotated, Any
 
@@ -59,8 +69,25 @@ logger = logging.getLogger("docie_bench.platform.security.audit_store")
 # 0x0D0C1E.. sequence the studio stores use.
 _AUDIT_LOCK_KEY = 0x0D0CA0D1
 
-ACTIONS = ("pii.detect", "anonymize", "deanonymize", "guardrails.check")
+ACTIONS = (
+    "pii.detect",
+    "anonymize",
+    "deanonymize",
+    "guardrails.check",
+    "redact.pdf",
+    "redact.pdf.apply",
+    "verify",
+    "verify.extraction",
+    "gateway.chat",
+    "policies.simulate",
+    "retention.purge",
+    "retention.erasure",
+)
 VERDICTS = ("allowed", "flagged", "masked", "blocked", "error")
+VERDICT_ALIASES = {"allow": "allowed", "flag": "flagged", "mask": "masked", "block": "blocked"}
+# Counts of these actions are rows, checks, claims or a simulation's sample
+# text, not entities detected in traffic.
+_NON_ENTITY_ACTIONS = ("retention.", "guardrails.", "verify", "deanonymize", "policies.")
 WINDOW_HOURS = {"1h": 1, "24h": 24, "7d": 7 * 24, "30d": 30 * 24}
 MAX_ENTITY_TYPES = 32
 
@@ -85,12 +112,13 @@ class SecurityAuditEvent(Base):
     entity_counts_json: Mapped[dict[str, int]] = mapped_column(JSON, default=dict)
     latency_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
     input_chars: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    overhead_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
     request_id: Mapped[str | None] = mapped_column(String(64), index=True, nullable=True)
     node_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
 
 
 def ensure_security_audit_table(engine: Engine) -> bool:
-    """Race-safe ``CREATE TABLE IF NOT EXISTS`` (same shape as ``ensure_usage_record_table``)."""
+    """Race-safe ``CREATE TABLE IF NOT EXISTS`` plus the columns added since."""
     from sqlalchemy.schema import CreateIndex, CreateTable
 
     table = SecurityAuditEvent.__table__
@@ -104,6 +132,14 @@ def ensure_security_audit_table(engine: Engine) -> bool:
         connection.execute(CreateTable(table, if_not_exists=True))
         for index in table.indexes:
             connection.execute(CreateIndex(index, if_not_exists=True))
+        # A table created before the gateway reported its overhead has no such column.
+        name = SecurityAuditEvent.__tablename__
+        if engine.dialect.name == "postgresql":
+            connection.execute(
+                sa_text(f"ALTER TABLE {name} ADD COLUMN IF NOT EXISTS overhead_ms INTEGER")
+            )
+        elif "overhead_ms" not in {c["name"] for c in sa_inspect(connection).get_columns(name)}:
+            connection.execute(sa_text(f"ALTER TABLE {name} ADD COLUMN overhead_ms INTEGER"))
     return not existed
 
 
@@ -122,6 +158,12 @@ def _ensure_for(session: Session) -> None:
 def _slug(value: Any, fallback: str) -> str:
     text = str(value).strip().lower() if value is not None else ""
     return text if _SLUG.match(text) else fallback
+
+
+def normalize_verdict(value: Any) -> str:
+    """A verdict in the audit vocabulary (``allow`` -> ``allowed``, ...)."""
+    slug = _slug(value, "unknown")
+    return VERDICT_ALIASES.get(slug, slug)
 
 
 def _entity_counts(raw: Any) -> dict[str, int]:
@@ -159,6 +201,7 @@ def record_event(
     entity_counts: dict[str, int] | None = None,
     latency_ms: int | float | None = None,
     input_chars: int | None = None,
+    overhead_ms: int | float | None = None,
     request_id: str | None = None,
     node_id: str | None = None,
     **unknown: Any,
@@ -172,10 +215,11 @@ def record_event(
             tenant_id=(tenant_id or "anonymous")[:128],
             api_key_id=_short_id(api_key_id),
             action=_slug(action, "unknown"),
-            verdict=_slug(verdict, "unknown"),
+            verdict=normalize_verdict(verdict),
             entity_counts_json=_entity_counts(entity_counts),
             latency_ms=_non_negative(latency_ms),
             input_chars=_non_negative(input_chars),
+            overhead_ms=_non_negative(overhead_ms),
             request_id=_short_id(request_id),
             node_id=_short_id(node_id, re.compile(r"^[A-Za-z0-9._:-]{1,128}$")),
         )
@@ -231,6 +275,7 @@ def event_view(row: SecurityAuditEvent) -> dict[str, Any]:
         "entity_counts": dict(row.entity_counts_json or {}),
         "latency_ms": row.latency_ms,
         "input_chars": row.input_chars,
+        "overhead_ms": row.overhead_ms,
         "request_id": row.request_id,
         "node_id": row.node_id,
     }
@@ -270,10 +315,14 @@ def aggregate_events(rows: list[tuple[str, str, dict[str, int] | None]]) -> dict
         by_action[action] = by_action.get(action, 0) + 1
         by_verdict[verdict] = by_verdict.get(verdict, 0) + 1
         entity_total = 0
+        if action.startswith(_NON_ENTITY_ACTIONS):
+            continue
         for label, count in (counts or {}).items():
             by_entity_type[label] = by_entity_type.get(label, 0) + int(count)
             entity_total += int(count)
-        if verdict == "masked" or action == "anonymize":
+        if verdict == "masked" or action == "anonymize" or (
+            action == "gateway.chat" and verdict == "flagged"
+        ):
             masked += entity_total
     return {
         "events": len(rows),
@@ -332,6 +381,21 @@ class AuditRecorder:
         )
         return record_event(**fields)
 
+    @contextmanager
+    def failing(self, action: str, *, input_chars: int | None = None) -> Iterator[None]:
+        """Record an ``error`` event when the wrapped call raises; re-raises."""
+        started = time.perf_counter()
+        try:
+            yield
+        except Exception:
+            self(
+                action,
+                "error",
+                latency_ms=(time.perf_counter() - started) * 1000,
+                input_chars=input_chars,
+            )
+            raise
+
 
 def audit_recorder(request: Request, tenant: TenantDependency) -> AuditRecorder:
     """FastAPI dependency: an ``AuditRecorder`` for the current request."""
@@ -356,6 +420,7 @@ __all__ = [
     "aggregate_events",
     "audit_recorder",
     "ensure_security_audit_table",
+    "normalize_verdict",
     "query_events",
     "record_event",
     "summary",

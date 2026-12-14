@@ -51,7 +51,7 @@ export interface ChatMessage {
 
 export interface GatewayOptions {
   entity_types?: string[];
-  guardrails?: { checks: string[] };
+  guardrails?: { checks: string[]; model?: string };
   restore?: boolean;
 }
 
@@ -90,7 +90,20 @@ export interface GatewayExtension {
   model: string;
   masked_counts: Record<string, number>;
   masked_total: number;
-  guardrails?: { verdict: string; flagged: string[] };
+  guardrails?: {
+    verdict: string;
+    flagged: string[];
+    model?: { name: string; used: boolean; error: string | null };
+  };
+  /** Present when a policy sets irreversible operators: values per operator. */
+  masked_by_operator?: Record<string, number>;
+  policy?: {
+    name: string | null;
+    action: string;
+    matched_by: string | null;
+    findings: string[];
+    retain_payloads: boolean;
+  };
   dropped_params?: string[];
   timing_ms?: GatewayTiming;
 }

@@ -9,17 +9,19 @@ Another tenant's policy reads as 404.
 
 from __future__ import annotations
 
+import time
 from typing import Any
 
 import httpx
 from fastapi import APIRouter, HTTPException, Query, Response
 from pydantic import BaseModel, Field
 
-from docie_bench.agents.pii import PII_TYPES
 from docie_bench.platform.security import policy_store as store
+from docie_bench.platform.security.audit_store import AuditDependency
 from docie_bench.platform.security.policy_enforcement import policy_tenant
 from docie_bench.platform.security.policy_engine import (
     PII_OPERATORS,
+    PII_TYPES,
     Decision,
     PolicySpec,
     StoredPolicy,
@@ -94,11 +96,23 @@ def _store_error(exc: store.PolicyStoreError) -> HTTPException:
     return HTTPException(status_code=503, detail=str(exc))
 
 
-async def _simulate(policy: StoredPolicy, body: SimulateRequest) -> Decision:
-    async with httpx.AsyncClient() as client:
-        return await evaluate_with_guard(
-            policy, body.text, model=body.model, surface=body.surface, http_client=client
-        )
+async def _simulate(
+    policy: StoredPolicy, body: SimulateRequest, audit: AuditDependency
+) -> Decision:
+    started = time.perf_counter()
+    with audit.failing("policies.simulate", input_chars=len(body.text)):
+        async with httpx.AsyncClient() as client:
+            decision = await evaluate_with_guard(
+                policy, body.text, model=body.model, surface=body.surface, http_client=client
+            )
+    audit(
+        "policies.simulate",
+        "masked" if decision.output_text is not None else decision.action,
+        entity_counts=decision.pii_counts,
+        latency_ms=(time.perf_counter() - started) * 1000,
+        input_chars=len(body.text),
+    )
+    return decision
 
 
 @router.get("/policies")
@@ -153,11 +167,13 @@ def effective_policy_route(
 
 
 @router.post("/policies/simulate")
-async def simulate_draft_route(body: DraftSimulateRequest, tenant: TenantDependency) -> Decision:
+async def simulate_draft_route(
+    body: DraftSimulateRequest, tenant: TenantDependency, audit: AuditDependency
+) -> Decision:
     """Evaluate an unsaved policy, for the editor's test panel."""
     _require_manage(tenant)
     draft = StoredPolicy(id="draft", spec=body.policy, updated_at=utcnow())
-    return await _simulate(draft, body)
+    return await _simulate(draft, body, audit)
 
 
 @router.post("/policies", status_code=201)
@@ -213,11 +229,11 @@ def delete_policy_route(policy_id: str, tenant: TenantDependency) -> Response:
 
 @router.post("/policies/{policy_id}/simulate")
 async def simulate_policy_route(
-    policy_id: str, body: SimulateRequest, tenant: TenantDependency
+    policy_id: str, body: SimulateRequest, tenant: TenantDependency, audit: AuditDependency
 ) -> Decision:
     """Run a saved policy against sample input; only its guard model is called."""
     _require_manage(tenant)
     policy = store.get_stored_policy(policy_id, scope=_scope(tenant))
     if policy is None:
         raise HTTPException(status_code=404, detail=f"no policy {policy_id!r}")
-    return await _simulate(policy, body)
+    return await _simulate(policy, body, audit)

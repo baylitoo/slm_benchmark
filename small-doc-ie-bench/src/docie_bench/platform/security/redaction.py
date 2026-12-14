@@ -27,9 +27,9 @@ from typing import Any, Literal
 import httpx
 from pydantic import BaseModel
 
-from docie_bench.agents import pii
 from docie_bench.agents.guard import guard_analyze, labels_from_entities
 from docie_bench.llm.model_profiles import ModelProfile
+from docie_bench.platform.security.detection import REGEX_TYPES, detect_regex
 from docie_bench.schemas.common import BoundingBox
 from docie_bench.settings import get_settings
 
@@ -245,7 +245,7 @@ async def detect(
     guard_threshold: float | None = None,
 ) -> list[RedactionBox]:
     """All boxes to redact. Guard errors propagate (fail closed)."""
-    regex_types = [t for t in pii.PII_TYPES if entity_types is None or t in entity_types]
+    regex_types = [t for t in REGEX_TYPES if entity_types is None or t in entity_types]
     boxes: list[RedactionBox] = []
     for page in pages:
         if not page.text:
@@ -253,7 +253,7 @@ async def detect(
         spans = term_spans(page.text, terms)
         if use_regex and regex_types:
             spans.extend(
-                Span(e.type, "regex", e.start, e.end) for e in pii.analyze(page.text, regex_types)
+                Span(s.type, "regex", s.start, s.end) for s in detect_regex(page.text, regex_types)
             )
         if guard is not None and http_client is not None:
             result = await guard_analyze(

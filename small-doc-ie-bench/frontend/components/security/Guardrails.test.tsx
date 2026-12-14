@@ -6,6 +6,7 @@ import { Guardrails } from "@/components/security/Guardrails";
 import * as api from "@/lib/api/security_guardrails";
 
 vi.mock("@/lib/api/security_guardrails", () => ({
+  classifierDeployments: () => ["prompt-guard-2-22m"],
   getGuardrailChecks: vi.fn(async () => [
     {
       id: "prompt_injection",

@@ -99,4 +99,7 @@ export const FR_GATEWAY: Record<string, string> = {
     "Extrapolé : au-delà de la plus grande taille mesurée ({tokens} tokens)",
   "Classifier guardrails are not applied by the gateway chat route yet.":
     "Les garde-fous par classifieur ne sont pas encore appliqués par la route de chat de la passerelle.",
+  "Guardrail classifier": "Classifieur de garde-fous",
+  "A deployed classifier scores the prompt on top of the heuristics. If it cannot answer, the heuristics decide.":
+    "Un classifieur déployé note le prompt en plus des heuristiques. S'il ne répond pas, les heuristiques décident.",
 };

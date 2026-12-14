@@ -94,4 +94,10 @@ export const FR_POLICIES: Record<string, string> = {
   "Policy saved": "Politique enregistrée",
   "Policy created": "Politique créée",
   "Policy deleted": "Politique supprimée",
+  "Deployed text classifier scoring prompt_injection and jailbreak on top of the heuristics. If it is unavailable, requests are blocked.":
+    "Classifieur de texte déployé qui note prompt_injection et jailbreak en plus des heuristiques. S'il est indisponible, les requêtes sont bloquées.",
+  "Heuristics only": "Heuristiques seules",
+  "Fires from": "Se déclenche à partir de",
+  "From the flag score": "Dès le seuil de signalement",
+  "From the block score": "Dès le seuil de blocage",
 };
