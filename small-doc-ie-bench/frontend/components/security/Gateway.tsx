@@ -115,6 +115,7 @@ interface Draft {
   api_key: string;
   default_model: string;
   allowed_models: string;
+  drop_params: boolean | null;
 }
 
 const EMPTY_DRAFT: Draft = {
@@ -124,6 +125,7 @@ const EMPTY_DRAFT: Draft = {
   api_key: "",
   default_model: "",
   allowed_models: "",
+  drop_params: null,
 };
 
 function draftFor(editing: Upstream | null): Draft {
@@ -135,6 +137,7 @@ function draftFor(editing: Upstream | null): Draft {
     api_key: "",
     default_model: editing.default_model ?? "",
     allowed_models: editing.allowed_models.join(", "),
+    drop_params: editing.drop_unsupported_params,
   };
 }
 
@@ -162,6 +165,7 @@ function UpstreamDialog({
       base_url: draft.base_url.trim() || null,
       default_model: draft.default_model.trim() || null,
       allowed_models: splitList(draft.allowed_models),
+      ...(draft.drop_params === null ? {} : { drop_unsupported_params: draft.drop_params }),
     };
     if (!editing || draft.api_key.trim()) body.api_key = draft.api_key.trim();
     try {
@@ -274,6 +278,12 @@ function UpstreamDialog({
             />
           </Field>
         </div>
+        <Checkbox
+          label="Drop sampling parameters the model rejects"
+          hint="temperature / top_p / top_k on models that refuse them; reported in the response."
+          checked={draft.drop_params ?? draft.kind === "anthropic"}
+          onChange={(e) => setDraft({ ...draft, drop_params: e.target.checked })}
+        />
         {error && <Alert tone="err">{error}</Alert>}
       </div>
     </Dialog>

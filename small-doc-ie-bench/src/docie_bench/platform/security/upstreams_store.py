@@ -12,7 +12,7 @@ import weakref
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
-from sqlalchemy import JSON, DateTime, String, Table, Text, UniqueConstraint, select
+from sqlalchemy import JSON, Boolean, DateTime, String, Table, Text, UniqueConstraint, select
 from sqlalchemy import inspect as sa_inspect
 from sqlalchemy import text as sa_text
 from sqlalchemy.engine import Engine
@@ -49,6 +49,7 @@ class GatewayUpstreamRecord(Base):
     api_key_hint: Mapped[str | None] = mapped_column(String(8), nullable=True)
     default_model: Mapped[str | None] = mapped_column(String(256), nullable=True)
     allowed_models_json: Mapped[list[str]] = mapped_column(JSON, default=list)
+    drop_unsupported_params: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[dt.datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, onupdate=utcnow
@@ -64,6 +65,9 @@ class UpstreamSpec(BaseModel):
     api_key: str | None = Field(default=None, max_length=4096)
     default_model: str | None = Field(default=None, max_length=256)
     allowed_models: list[str] = Field(default_factory=list, max_length=100)
+    # Drop sampling params the target model rejects (gateway.UNSUPPORTED_PARAMS).
+    # Unset means: on for Anthropic, off otherwise.
+    drop_unsupported_params: bool | None = None
 
     @field_validator("name")
     @classmethod
@@ -82,6 +86,8 @@ class UpstreamSpec(BaseModel):
         self.base_url = url
         self.allowed_models = [m.strip() for m in self.allowed_models if m.strip()]
         self.default_model = (self.default_model or "").strip() or None
+        if self.drop_unsupported_params is None:
+            self.drop_unsupported_params = self.kind == "anthropic"
         return self
 
 
@@ -132,6 +138,7 @@ def _view(row: GatewayUpstreamRecord) -> dict[str, Any]:
         "base_url": row.base_url,
         "default_model": row.default_model,
         "allowed_models": list(row.allowed_models_json or []),
+        "drop_unsupported_params": bool(row.drop_unsupported_params),
         "has_api_key": row.api_key_ciphertext is not None,
         "api_key_hint": row.api_key_hint,
         "created_at": isoformat(row.created_at),
@@ -145,6 +152,7 @@ def _write(row: GatewayUpstreamRecord, spec: UpstreamSpec) -> None:
     row.base_url = spec.base_url or ""
     row.default_model = spec.default_model
     row.allowed_models_json = list(spec.allowed_models)
+    row.drop_unsupported_params = bool(spec.drop_unsupported_params)
     if spec.api_key is not None:
         key = spec.api_key.strip()
         row.api_key_ciphertext = encrypt_secret(key) if key else None
@@ -237,4 +245,5 @@ def resolve_upstream(name: str, *, tenant_id: str) -> Upstream | None:
             api_key=decrypt_secret(row.api_key_ciphertext) if row.api_key_ciphertext else None,
             default_model=row.default_model,
             allowed_models=tuple(row.allowed_models_json or ()),
+            drop_unsupported_params=bool(row.drop_unsupported_params),
         )

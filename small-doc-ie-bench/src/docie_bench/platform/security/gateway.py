@@ -17,6 +17,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from fnmatch import fnmatchcase
 from typing import Any
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 import httpx
 from pydantic import BaseModel, Field
@@ -38,7 +39,9 @@ def configure_http_transport(transport: httpx.AsyncBaseTransport | None) -> None
 
 
 def http_client() -> httpx.AsyncClient:
-    return httpx.AsyncClient(timeout=UPSTREAM_TIMEOUT, transport=_transport_override)
+    return httpx.AsyncClient(
+        timeout=UPSTREAM_TIMEOUT, transport=_transport_override, follow_redirects=False
+    )
 
 
 class GatewayError(Exception):
@@ -81,6 +84,7 @@ class Upstream:
     api_key: str | None
     default_model: str | None = None
     allowed_models: tuple[str, ...] = ()
+    drop_unsupported_params: bool = False
 
 
 @dataclass
@@ -88,6 +92,7 @@ class MaskResult:
     messages: list[dict[str, Any]]
     placeholders: dict[str, str] = field(default_factory=dict)
     counts: dict[str, int] = field(default_factory=dict)
+    extras: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -194,6 +199,108 @@ async def mask_messages(messages: Sequence[dict[str, Any]], analyze: AnalyzeFn) 
             out["tool_calls"] = masked_calls
         result.messages.append(out)
     return result
+
+
+async def _mask_schema(schema: Any, analyze: AnalyzeFn, result: MaskResult) -> Any:
+    """Mask every ``description`` string inside a JSON schema."""
+    if isinstance(schema, dict):
+        out: dict[str, Any] = {}
+        for key, value in schema.items():
+            if key == "description" and isinstance(value, str):
+                out[key] = await _mask_text(value, analyze, result)
+            else:
+                out[key] = await _mask_schema(value, analyze, result)
+        return out
+    if isinstance(schema, list):
+        return [await _mask_schema(item, analyze, result) for item in schema]
+    return schema
+
+
+async def _mask_strings(value: Any, analyze: AnalyzeFn, result: MaskResult) -> Any:
+    if isinstance(value, str):
+        return await _mask_text(value, analyze, result)
+    if isinstance(value, dict):
+        return {k: await _mask_strings(v, analyze, result) for k, v in value.items()}
+    if isinstance(value, list):
+        return [await _mask_strings(v, analyze, result) for v in value]
+    return value
+
+
+async def _mask_url(url: str, analyze: AnalyzeFn, result: MaskResult) -> str:
+    """Drop query parameters whose value looks like personal data (the value
+    cannot be replaced by a placeholder without breaking the URL anyway)."""
+    parts = urlsplit(url)
+    if parts.scheme not in ("http", "https") or not parts.query:
+        return url
+    kept: list[tuple[str, str]] = []
+    for key, value in parse_qsl(parts.query, keep_blank_values=True):
+        found = await analyze(value)
+        if found:
+            for entity in found:
+                result.counts[entity.type] = result.counts.get(entity.type, 0) + 1
+        else:
+            kept.append((key, value))
+    return urlunsplit(parts._replace(query=urlencode(kept)))
+
+
+async def mask_request(body: dict[str, Any], analyze: AnalyzeFn) -> MaskResult:
+    """Mask every textual field that leaves the platform: message text, tool
+    call arguments, image URL query values, ``user``, ``metadata`` string
+    values, and tool/parameter descriptions. Image bytes are not inspected."""
+    result = await mask_messages(body.get("messages") or [], analyze)
+    for message in result.messages:
+        content = message.get("content")
+        if not isinstance(content, list):
+            continue
+        for index, part in enumerate(content):
+            if not isinstance(part, dict) or part.get("type") != "image_url":
+                continue
+            image = part.get("image_url")
+            url = image.get("url") if isinstance(image, dict) else image
+            if isinstance(url, str):
+                masked = await _mask_url(url, analyze, result)
+                new_image = {**image, "url": masked} if isinstance(image, dict) else masked
+                content[index] = {**part, "image_url": new_image}
+    if isinstance(body.get("user"), str):
+        result.extras["user"] = await _mask_text(body["user"], analyze, result)
+    if isinstance(body.get("metadata"), dict):
+        result.extras["metadata"] = await _mask_strings(body["metadata"], analyze, result)
+    if isinstance(body.get("tools"), list):
+        result.extras["tools"] = [await _mask_schema(t, analyze, result) for t in body["tools"]]
+    return result
+
+
+# Sampling parameters a provider model family rejects. Only consulted when the
+# upstream has drop_unsupported_params; anything not listed is forwarded as is.
+UNSUPPORTED_PARAMS: dict[str, list[tuple[tuple[str, ...], tuple[str, ...]]]] = {
+    "anthropic": [
+        (
+            (
+                "claude-opus-4-7*",
+                "claude-opus-4-8*",
+                "claude-opus-5*",
+                "claude-sonnet-5*",
+                "claude-haiku-5*",
+                "claude-fable-*",
+                "claude-mythos-*",
+            ),
+            ("temperature", "top_p", "top_k"),
+        )
+    ],
+}
+
+
+def drop_unsupported(upstream: Upstream, model: str, body: dict[str, Any]) -> list[str]:
+    """Remove sampling params ``model`` rejects; returns the dropped names."""
+    if not upstream.drop_unsupported_params:
+        return []
+    dropped: list[str] = []
+    for patterns, params in UNSUPPORTED_PARAMS.get(upstream.kind, []):
+        if any(fnmatchcase(model, p) for p in patterns):
+            for param in params:
+                if body.pop(param, None) is not None:
+                    dropped.append(param)
+    return sorted(set(dropped))
 
 
 def restore_completion(completion: dict[str, Any], placeholders: dict[str, str]) -> None:
@@ -431,7 +538,7 @@ def to_anthropic(body: dict[str, Any]) -> dict[str, Any]:
     }
     if system:
         out["system"] = "\n\n".join(s for s in system if s)
-    for key in ("temperature", "top_p"):
+    for key in ("temperature", "top_p", "top_k"):
         if body.get(key) is not None:
             out[key] = body[key]
     stop = body.get("stop")
@@ -531,6 +638,9 @@ def build_outbound(upstream: Upstream, body: dict[str, Any]) -> OutboundRequest:
 # ---------------------------------------------------------------------------
 
 
+_SAMPLING_PARAM = re.compile(r"\b(temperature|top_p|top_k)\b")
+
+
 def _upstream_error(response: httpx.Response, upstream: Upstream) -> GatewayError:
     try:
         payload = response.json()
@@ -539,6 +649,19 @@ def _upstream_error(response: httpx.Response, upstream: Upstream) -> GatewayErro
     except ValueError:
         detail = None
     detail = detail or f"HTTP {response.status_code}"
+    if 300 <= response.status_code < 400:
+        return GatewayError(
+            f"upstream {upstream.name!r} answered with a redirect; redirects are not followed",
+            status_code=502,
+            error_type="upstream_redirect",
+        )
+    if response.status_code == 400 and _SAMPLING_PARAM.search(detail):
+        return GatewayError(
+            f"upstream {upstream.name!r} rejected a sampling parameter: {detail}. "
+            "Remove it from the request or enable drop_unsupported_params on the upstream.",
+            status_code=400,
+            error_type="unsupported_parameter",
+        )
     if response.status_code in (401, 403):
         return GatewayError(
             f"upstream {upstream.name!r} rejected the stored credentials: {detail}",
@@ -570,7 +693,7 @@ async def complete(
         response = await client.post(outbound.url, json=outbound.body, headers=outbound.headers)
     except httpx.HTTPError as exc:
         raise _network_error(exc, upstream) from exc
-    if response.status_code >= 400:
+    if response.status_code >= 300:
         raise _upstream_error(response, upstream)
     try:
         payload = response.json()
@@ -601,7 +724,7 @@ async def open_stream(
         response = await client.send(request, stream=True)
     except httpx.HTTPError as exc:
         raise _network_error(exc, upstream) from exc
-    if response.status_code >= 400:
+    if response.status_code >= 300:
         await response.aread()
         await response.aclose()
         raise _upstream_error(response, upstream)
@@ -798,7 +921,11 @@ async def restored_stream(
 
 
 def extension(
-    upstream: Upstream, model: str, mask: MaskResult, guardrails: dict[str, Any] | None
+    upstream: Upstream,
+    model: str,
+    mask: MaskResult,
+    guardrails: dict[str, Any] | None,
+    dropped_params: list[str] | None = None,
 ) -> dict[str, Any]:
     """``adbi_gateway`` response extension: counts only, never values."""
     ext: dict[str, Any] = {
@@ -809,6 +936,8 @@ def extension(
     }
     if guardrails is not None:
         ext["guardrails"] = guardrails
+    if dropped_params:
+        ext["dropped_params"] = dropped_params
     return ext
 
 

@@ -2,15 +2,16 @@
 
 from __future__ import annotations
 
+import asyncio
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Body, HTTPException, Response
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import ValidationError
 
-from docie_bench.platform.security import gateway
+from docie_bench.platform.security import gateway, gateway_egress
 from docie_bench.platform.security import upstreams_store as store
 from docie_bench.platform.security.gateway import GatewayError, GatewayOptions, MaskResult, Upstream
 from docie_bench.platform.security.upstreams_store import UpstreamSpec
@@ -61,9 +62,17 @@ def list_upstreams(tenant: TenantDependency) -> dict[str, Any]:
     }
 
 
+def _check_egress(spec: UpstreamSpec) -> None:
+    try:
+        gateway_egress.check_url(spec.base_url or "")
+    except gateway_egress.EgressError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
 @router.post("/gateway/upstreams", status_code=201)
 def create_upstream(spec: UpstreamSpec, tenant: TenantDependency) -> dict[str, Any]:
     _require_manage(tenant)
+    _check_egress(spec)
     try:
         return store.create_upstream(spec, tenant_id=_tenant(tenant))
     except (store.UpstreamStoreError, KeyEncryptionUnavailableError) as exc:
@@ -81,6 +90,7 @@ def get_upstream(name: str, tenant: TenantDependency) -> dict[str, Any]:
 @router.put("/gateway/upstreams/{name}")
 def update_upstream(name: str, spec: UpstreamSpec, tenant: TenantDependency) -> dict[str, Any]:
     _require_manage(tenant)
+    _check_egress(spec)
     try:
         view = store.update_upstream(name, spec, tenant_id=_tenant(tenant))
     except (store.UpstreamStoreError, KeyEncryptionUnavailableError) as exc:
@@ -114,6 +124,7 @@ class _Prepared:
     guardrails: dict[str, Any] | None
     outbound: gateway.OutboundRequest
     stream: bool
+    dropped_params: list[str] = field(default_factory=list)
 
 
 def _resolve(name: str, tenant: TenantContext) -> Upstream:
@@ -126,6 +137,18 @@ def _resolve(name: str, tenant: TenantContext) -> Upstream:
             f"no upstream {name!r}", status_code=404, error_type="upstream_not_found"
         )
     return upstream
+
+
+async def _check_egress_now(upstream: Upstream) -> None:
+    """Re-resolve before every forward: the DNS answer may differ from save time."""
+    try:
+        await asyncio.to_thread(gateway_egress.check_url, upstream.base_url)
+    except gateway_egress.EgressError as exc:
+        raise GatewayError(
+            f"upstream {upstream.name!r} refused by egress policy: {exc}",
+            status_code=403,
+            error_type="egress_refused",
+        ) from exc
 
 
 async def _prepare(name: str, body: dict[str, Any], tenant: TenantContext) -> _Prepared:
@@ -141,6 +164,7 @@ async def _prepare(name: str, body: dict[str, Any], tenant: TenantContext) -> _P
             f"invalid adbi options: {exc}", status_code=400, error_type="invalid_request"
         ) from exc
     upstream = _resolve(name, tenant)
+    await _check_egress_now(upstream)
     model = gateway.choose_model(upstream, body.get("model"))
 
     raw_text = gateway.input_text(messages)
@@ -153,16 +177,18 @@ async def _prepare(name: str, body: dict[str, Any], tenant: TenantContext) -> _P
         )
     await gateway.enforce_policy(tenant, raw_text, model)
 
-    mask = await gateway.mask_messages(messages, gateway.build_analyzer(options))
+    mask = await gateway.mask_request(body, gateway.build_analyzer(options))
     forward = {k: v for k, v in body.items() if k != "adbi"}
+    forward.update(mask.extras)
     forward["model"] = model
     forward["messages"] = mask.messages
+    dropped = gateway.drop_unsupported(upstream, model, forward)
     stream = bool(forward.get("stream"))
     if not stream:
         forward.pop("stream", None)
         forward.pop("stream_options", None)
     outbound = gateway.build_outbound(upstream, forward)
-    return _Prepared(upstream, options, model, mask, guard, outbound, stream)
+    return _Prepared(upstream, options, model, mask, guard, outbound, stream, dropped)
 
 
 def _audit(
@@ -191,7 +217,11 @@ async def gateway_chat(
     try:
         prepared = await _prepare(upstream, body, tenant)
         ext = gateway.extension(
-            prepared.upstream, prepared.model, prepared.mask, prepared.guardrails
+            prepared.upstream,
+            prepared.model,
+            prepared.mask,
+            prepared.guardrails,
+            prepared.dropped_params,
         )
         client = gateway.http_client()
         if prepared.stream:
@@ -259,5 +289,6 @@ async def dry_run(name: str, tenant: TenantDependency, body: ChatBody) -> Respon
             "masked_counts": dict(sorted(prepared.mask.counts.items())),
             "masked_total": sum(prepared.mask.counts.values()),
             "guardrails": prepared.guardrails,
+            "dropped_params": prepared.dropped_params,
         }
     )

@@ -23,6 +23,10 @@ export const FR_GATEWAY: Record<string, string> = {
     "Laissez vide pour conserver la clé enregistrée. Les clés sont chiffrées et jamais réaffichées.",
   "Encrypted at rest and never shown again.": "Chiffrée au repos et jamais réaffichée.",
   "Default model": "Modèle par défaut",
+  "Drop sampling parameters the model rejects":
+    "Retirer les paramètres d'échantillonnage refusés par le modèle",
+  "temperature / top_p / top_k on models that refuse them; reported in the response.":
+    "temperature / top_p / top_k sur les modèles qui les refusent ; signalé dans la réponse.",
   "Allowed models": "Modèles autorisés",
   "Comma separated, * wildcards. Empty = any.":
     "Séparés par des virgules, jokers * acceptés. Vide = tous.",

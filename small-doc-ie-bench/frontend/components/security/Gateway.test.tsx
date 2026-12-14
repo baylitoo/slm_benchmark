@@ -25,6 +25,7 @@ const UPSTREAM: api.Upstream = {
   base_url: "https://api.anthropic.com/v1",
   default_model: "claude-opus-5-5",
   allowed_models: [],
+  drop_unsupported_params: true,
   has_api_key: true,
   api_key_hint: "…1234",
   created_at: null,

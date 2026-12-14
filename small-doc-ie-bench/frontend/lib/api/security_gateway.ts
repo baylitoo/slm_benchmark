@@ -15,6 +15,8 @@ export interface Upstream {
   base_url: string;
   default_model: string | null;
   allowed_models: string[];
+  /** Drop sampling params the target model rejects (on by default for Anthropic). */
+  drop_unsupported_params: boolean;
   /** The key itself is write-only; only its presence and a short hint come back. */
   has_api_key: boolean;
   api_key_hint: string | null;
@@ -30,6 +32,7 @@ export interface UpstreamInput {
   api_key?: string;
   default_model?: string | null;
   allowed_models: string[];
+  drop_unsupported_params?: boolean;
 }
 
 export interface UpstreamList {
@@ -64,6 +67,7 @@ export interface GatewayExtension {
   masked_counts: Record<string, number>;
   masked_total: number;
   guardrails?: { verdict: string; flagged: string[] };
+  dropped_params?: string[];
 }
 
 export interface GatewayCompletion {
