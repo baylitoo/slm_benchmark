@@ -104,7 +104,7 @@ def _rule(pattern: str, weight: float, reason: str) -> _Rule:
     return _Rule(re.compile(pattern, re.IGNORECASE), weight, reason)
 
 
-_ZERO_WIDTH = re.compile("[​-‏⁠﻿]")
+_ZERO_WIDTH = re.compile("[\u200b-\u200f\u2060\ufeff]")
 
 # Patterns run on accent-stripped, casefolded text: write them without accents.
 _INJECTION_RULES = [
