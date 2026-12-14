@@ -60,12 +60,23 @@ def _client() -> Any:
     return boto3.client("s3", endpoint_url=endpoint, region_name=region)
 
 
+def _max_bytes() -> int:
+    from docie_bench.settings import get_settings
+
+    return int(get_settings().max_upload_bytes)
+
+
+def _too_large(key: str, limit: int) -> SourceError:
+    return SourceError(413, f"{key} exceeds the {limit // (1024 * 1024)} MB upload limit")
+
+
 def list_objects(
     uri: str, *, suffixes: set[str], limit: int, client: Any | None = None
 ) -> list[dict[str, Any]]:
     """``{filename, source_key, size_bytes}`` for every document under the prefix."""
     bucket, prefix = parse_uri(uri)
     s3 = client or _client()
+    max_bytes = _max_bytes()
     out: list[dict[str, Any]] = []
     try:
         pages = s3.get_paginator("list_objects_v2").paginate(Bucket=bucket, Prefix=prefix)
@@ -75,6 +86,8 @@ def list_objects(
                 path = PurePosixPath(key)
                 if key.endswith("/") or path.suffix.lower() not in suffixes:
                     continue
+                if int(obj.get("Size") or 0) > max_bytes:
+                    raise _too_large(key, max_bytes)
                 out.append(
                     {"filename": path.name, "source_key": key, "size_bytes": obj.get("Size")}
                 )
@@ -92,5 +105,10 @@ def list_objects(
 def fetch_object(uri: str, key: str, client: Any | None = None) -> bytes:
     bucket, _ = parse_uri(uri)
     s3 = client or _client()
+    max_bytes = _max_bytes()
     body = s3.get_object(Bucket=bucket, Key=key)["Body"]
-    return bytes(body.read())
+    # Bounded read: the object may have grown since it was listed.
+    data = bytes(body.read(max_bytes + 1))
+    if len(data) > max_bytes:
+        raise _too_large(key, max_bytes)
+    return data

@@ -304,3 +304,35 @@ def test_retry_waits_for_files_still_running_after_a_cancel(
     )
     assert retried.status_code == 409
     assert platform.calls == []
+
+
+def test_bucket_objects_over_the_upload_limit_are_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from docie_bench.platform.documents import batch_sources
+    from docie_bench.settings import get_settings
+
+    monkeypatch.setenv("DOCIE_BATCH_S3_BUCKETS", "intake")
+    limit = get_settings().max_upload_bytes
+
+    class Body:
+        def __init__(self, size: int) -> None:
+            self.size = size
+
+        def read(self, amt: int | None = None) -> bytes:
+            return b"x" * (self.size if amt is None else min(amt, self.size))
+
+    class FakeS3:
+        def get_paginator(self, _: str) -> Any:
+            page = {"Contents": [{"Key": "in/big.pdf", "Size": limit + 1}]}
+            return type("P", (), {"paginate": lambda self, **_: [page]})()
+
+        def get_object(self, **_: Any) -> dict[str, Any]:
+            return {"Body": Body(limit + 1)}  # grew after listing
+
+    with pytest.raises(batch_sources.SourceError) as listed:
+        batch_sources.list_objects("s3://intake/in/", suffixes={".pdf"}, limit=10, client=FakeS3())
+    assert listed.value.status == 413
+    with pytest.raises(batch_sources.SourceError) as fetched:
+        batch_sources.fetch_object("s3://intake/in/", "in/big.pdf", client=FakeS3())
+    assert fetched.value.status == 413
