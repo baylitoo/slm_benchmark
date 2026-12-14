@@ -12,7 +12,7 @@ from docie_bench.platform.workflows.contracts import STEP_KINDS
 
 ParamType = Literal["string", "text", "template", "integer", "boolean", "select", "string_list"]
 # Which list the Builder offers for a string param (free text stays allowed).
-ParamPicker = Literal["model", "schema", "agent"]
+ParamPicker = Literal["model", "schema", "agent", "connector"]
 PaletteGroup = Literal["documents", "security", "models", "output"]
 
 
@@ -272,6 +272,22 @@ STEP_CATALOG: list[StepKindInfo] = [
         outputs=[
             _o("status_code", "number", "HTTP status of the response."),
             _o("body", "object", "Response body (JSON when it parses, else text)."),
+        ],
+        writes_external=True,
+    ),
+    StepKindInfo(
+        kind="deliver",
+        label="Deliver",
+        category="integration",
+        description="Send results through a saved connector: webhook, S3 bucket or email.",
+        params=[
+            _p("connector", "string", "Connector name.", required=True, picker="connector"),
+            _p("payload", "template", "What to send, usually an earlier step's output."),
+        ],
+        group="output",
+        outputs=[
+            _o("status", "string", "succeeded when the connector accepted the delivery."),
+            _o("delivery_id", "string", "Id of the entry in the connector's delivery log."),
         ],
         writes_external=True,
     ),

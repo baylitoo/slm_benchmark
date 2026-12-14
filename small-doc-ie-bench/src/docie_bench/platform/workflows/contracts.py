@@ -28,6 +28,7 @@ STEP_KINDS = (
     "chat",  # /v1/chat/completions on a deployment
     "agent",  # /v1/agents/{name}
     "http",  # outbound webhook
+    "deliver",  # send results through a saved connector (webhook, S3, email)
 )
 StepKind = Literal[
     "parse",
@@ -40,6 +41,7 @@ StepKind = Literal[
     "chat",
     "agent",
     "http",
+    "deliver",
 ]
 
 

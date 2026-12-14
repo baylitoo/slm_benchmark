@@ -365,6 +365,7 @@ CATALOG_PARAMS: dict[str, dict[str, Any]] = {
     "chat": {"model": "lfm2.5-350m", "prompt": "Summarize INV-2041"},
     "agent": {"name": "invoice-helper", "input": "What is due?"},
     "http": {"url": "https://hooks.example.test/in", "method": "PUT", "body": '{"ok": true}'},
+    "deliver": {"connector": "erp-hook", "payload": '{"ok": true}'},
 }
 WIRE: dict[str, tuple[str, dict[str, Any]]] = {
     "parse": ("/v1/documents/parse", {"strategy": "liteparse"}),
@@ -396,7 +397,7 @@ def test_pinned_catalog_matches_the_step_catalog_when_present() -> None:
     } == {kind: set(params) for kind, params in CATALOG_PARAMS.items()}
 
 
-@pytest.mark.parametrize("kind", sorted(CATALOG_PARAMS))
+@pytest.mark.parametrize("kind", sorted(WIRE))
 def test_every_catalog_param_is_accepted_and_translated(kind: str) -> None:
     seen: list[tuple[str, Any]] = []
 
@@ -533,3 +534,28 @@ def test_a_cross_tenant_platform_artifact_is_a_clean_step_error() -> None:
     nobody = asyncio.run(execute(spec, {}, runners(None)))
     assert "only readable by a tenant's run" in (nobody.steps[0].error or "")
     assert asked == ["globex"]
+
+
+def test_a_deliver_step_sends_through_the_runs_own_connector(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from docie_bench.platform.workflows import connector_store
+
+    calls: list[tuple[str, Any, str]] = []
+
+    async def fake_deliver(name: str, payload: Any, ctx: Any, *, tenant_id: str) -> dict[str, Any]:
+        calls.append((name, payload, tenant_id))
+        return {"status": "succeeded", "delivery_id": "d-1"}
+
+    monkeypatch.setattr(connector_store, "deliver_and_log", fake_deliver)
+    runners = step_runners.build_runners(tenant_id="acme")
+    spec = WorkflowSpec.model_validate(
+        {
+            "name": "x",
+            "steps": [{"id": "s", "kind": "deliver", "params": CATALOG_PARAMS["deliver"]}],
+        }
+    )
+    run = asyncio.run(execute(spec, {}, runners))
+
+    assert run.status == "succeeded", run.steps[0].error
+    assert calls == [("erp-hook", '{"ok": true}', "acme")]
