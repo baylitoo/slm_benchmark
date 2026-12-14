@@ -42,7 +42,7 @@ export function ApiKeyButton() {
         onClick={openDialog}
         aria-label={t("API key")}
         title={t(hasKey ? "API key set" : "No API key set")}
-        className="relative grid h-9 w-9 place-items-center rounded-md border border-border bg-card text-muted-foreground transition hover:bg-muted hover:text-foreground"
+        className="relative grid h-8 w-8 place-items-center rounded text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
       >
         <KeyRound className="h-4 w-4" />
         <StatusDot

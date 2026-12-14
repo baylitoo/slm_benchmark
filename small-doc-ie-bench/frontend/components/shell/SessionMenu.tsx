@@ -28,7 +28,7 @@ export function SessionMenu() {
         onClick={() => void logout()}
         aria-label={t("Sign out")}
         title={t("Sign out")}
-        className="grid h-9 w-9 place-items-center rounded-md border border-border bg-card text-muted-foreground transition hover:bg-muted hover:text-foreground"
+        className="grid h-8 w-8 place-items-center rounded text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
       >
         <LogOut className="h-4 w-4" />
       </button>
