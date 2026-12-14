@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import importlib
+import json
 import re
 import sys
 import types
@@ -14,7 +16,6 @@ from docie_bench.api import app
 from docie_bench.platform.workflows.contracts import WorkflowSpec
 from docie_bench.platform.workflows.templates import TEMPLATES
 from docie_bench.platform.workflows.templates.install import DEFINITION_STORE_MODULE
-from docie_bench.schemas.api import ExtractTextRequest
 from docie_bench.schemas.dynamic import DynamicFieldSpec, DynamicSchemaSpec, DynamicTemplateBuilder
 from docie_bench.storage.db import dispose_engine, init_engine
 from docie_bench.studio.dynamic_schemas import get_dynamic_schema
@@ -22,6 +23,35 @@ from docie_bench.studio.dynamic_schemas import get_dynamic_schema
 _STEP_REF = re.compile(r"\{\{\s*steps\.([a-z][a-z0-9_]*)\.")
 _BARE_REF = re.compile(r"\{\{[^{}]*\}\}")
 _INPUT_REF = re.compile(r"\{\{\s*input\.([A-Za-z_][A-Za-z0-9_]*)")
+
+# Param names of the step catalog (platform/workflows/step_catalog.py), used when
+# that module is not importable on this branch.
+CATALOG_PARAMS: dict[str, tuple[set[str], set[str]]] = {
+    "parse": ({"strategy", "document"}, set()),
+    "chunk": ({"strategy", "size", "overlap", "input"}, set()),
+    "embed": ({"model", "input"}, {"model"}),
+    "extract": ({"schema", "model", "input"}, {"schema", "model"}),
+    "pii_detect": ({"entity_types", "input"}, set()),
+    "anonymize": ({"operators", "reversible", "input"}, set()),
+    "guardrails": ({"checks", "input"}, set()),
+    "chat": ({"model", "prompt"}, {"model", "prompt"}),
+    "agent": ({"name", "input"}, {"name"}),
+    "http": ({"url", "method", "body"}, {"url"}),
+}
+
+
+def _catalog_errors(spec: WorkflowSpec) -> list[str]:
+    try:
+        validation = importlib.import_module("docie_bench.platform.workflows.validation")
+    except ImportError:
+        errors = []
+        for step in spec.steps:
+            known, required = CATALOG_PARAMS[step.kind]
+            errors += [f"{step.id}.{k}: unknown" for k in set(step.params) - known]
+            errors += [f"{step.id}.{k}: required" for k in required if not step.params.get(k)]
+        return errors
+    _, report = validation.validate_workflow(spec.model_dump())
+    return [f"{e.path}: {e.message}" for e in report.errors]
 
 
 def _strings(value: Any) -> Iterator[str]:
@@ -56,6 +86,7 @@ def _wrap(fields: list[DynamicFieldSpec], plain: dict[str, Any]) -> dict[str, An
 def test_every_template_is_a_runnable_workflow(template: Any) -> None:
     spec = WorkflowSpec.model_validate(template.workflow.model_dump())
     assert spec.name == template.id
+    assert _catalog_errors(spec) == []
     schema_types = {s.document_type for s in template.schemas}
     for schema in template.schemas:
         DynamicTemplateBuilder.build_model(DynamicSchemaSpec.model_validate(schema.model_dump()))
@@ -67,14 +98,11 @@ def test_every_template_is_a_runnable_workflow(template: Any) -> None:
             assert set(_STEP_REF.findall(text)) <= seen, f"{step.id} references a later step"
             assert set(_INPUT_REF.findall(text)) <= inputs, f"{step.id} uses an undeclared input"
         if step.kind == "chat":
-            for key in ("system", "prompt"):
-                # A bare template renders to a dict, which the chat runner str()s.
-                assert not _BARE_REF.fullmatch(step.params[key].strip()), f"{step.id}.{key}"
+            # A bare template renders to a dict, which the chat runner str()s.
+            assert not _BARE_REF.fullmatch(step.params["prompt"].strip()), step.id
         if step.kind == "extract":
-            request = ExtractTextRequest.model_validate(step.params)
-            assert request.schema_mode == "dynamic"
-            assert request.dynamic_schema is not None
-            assert request.dynamic_schema["document_type"] in schema_types
+            inline = DynamicSchemaSpec.model_validate(json.loads(step.params["schema"]))
+            assert inline.document_type in schema_types
         seen.add(step.id)
 
     sample_schema = next(
@@ -97,7 +125,10 @@ def test_gallery_lists_and_filters_templates() -> None:
     hr = client.get("/v1/workflows/templates", params={"industry": "hr"}).json()
     assert [t["id"] for t in hr] == ["cv-parsing-anonymized"]
     detail = client.get("/v1/workflows/templates/invoice-intake").json()
-    assert detail["workflow"]["steps"][0]["params"]["model_profile"] == "nuextract3"
+    parse, extract = detail["workflow"]["steps"][:2]
+    assert parse["params"]["document"] == "{{input.file}}"
+    assert extract["params"]["model"] == "nuextract3"
+    assert extract["params"]["input"] == "{{steps.parse.output}}"
     assert client.get("/v1/workflows/templates/nope").status_code == 404
 
 

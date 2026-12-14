@@ -1,15 +1,16 @@
 """The built-in template gallery.
 
-Every workflow starts from ``{{input.text}}`` (document text, e.g. the output of
-Parse) because steps receive JSON params. Extract steps carry their schema
-inline, so an installed workflow runs even when the schema registry is empty.
-Step params are the request bodies the step runners post (``text``,
-``dynamic_schema``, ``model_profile``...); they are built only in the helpers
-below.
+Document templates start from a file (``{{input.file}}``: a stored trigger file,
+``{filename, content_b64}``, a data: URI, an artifact path or a URL) and parse it
+first; text use cases (tickets, meeting notes) start from ``{{input.text}}``.
+Step params use the step catalog's names (``input``, ``schema``, ``model``...)
+and are built only in the helpers below. Extract steps carry their schema inline
+as JSON, so an installed workflow runs even when the schema registry is empty.
 """
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 from docie_bench.platform.workflows.contracts import StepSpec, WorkflowSpec
@@ -53,16 +54,21 @@ def _schema(document_type: str, *fields: Any) -> DynamicSchemaSpec:
     return DynamicSchemaSpec.model_validate({"document_type": document_type, "fields": fields})
 
 
-def _extract(step_id: str, schema: DynamicSchemaSpec, text: str = "{{input.text}}") -> StepSpec:
+PARSED = "{{steps.parse.output}}"
+
+
+def _parse(step_id: str = "parse", document: str = "{{input.file}}") -> StepSpec:
+    return StepSpec(
+        id=step_id, kind="parse", params={"strategy": "auto", "document": document}
+    )
+
+
+def _extract(step_id: str, schema: DynamicSchemaSpec, source: str = PARSED) -> StepSpec:
+    inline = json.dumps(schema.model_dump(mode="json", exclude_none=True), ensure_ascii=False)
     return StepSpec(
         id=step_id,
         kind="extract",
-        params={
-            "text": text,
-            "schema_mode": "dynamic",
-            "dynamic_schema": schema.model_dump(mode="json", exclude_none=True),
-            "model_profile": EXTRACT_MODEL,
-        },
+        params={"input": source, "schema": inline, "model": EXTRACT_MODEL},
     )
 
 
@@ -70,14 +76,16 @@ def _chat(step_id: str, system: str, prompt: str) -> StepSpec:
     return StepSpec(
         id=step_id,
         kind="chat",
-        params={"model": CHAT_MODEL, "system": system, "prompt": prompt, "temperature": 0},
+        params={"model": CHAT_MODEL, "prompt": f"{system}\n\n{prompt}"},
     )
 
 
-def _text_step(
-    step_id: str, kind: Any, text: str = "{{input.text}}", **params: Any
-) -> StepSpec:
-    return StepSpec(id=step_id, kind=kind, params={"text": text, **params})
+def _text_step(step_id: str, kind: Any, source: str = PARSED, **params: Any) -> StepSpec:
+    return StepSpec(id=step_id, kind=kind, params={"input": source, **params})
+
+
+def _file_input(description: str, example: str, name: str = "file") -> TemplateInput:
+    return TemplateInput(name=name, description=description, example=example)
 
 
 def _text_input(description: str, example: str) -> TemplateInput:
@@ -310,17 +318,18 @@ TEMPLATES: list[WorkflowTemplate] = [
             "Extracts supplier, dates, line items, tax and totals from an invoice, then has a "
             "small model check that the lines add up to the total before the invoice is booked."
         ),
-        inputs=[_text_input("Invoice text (from Parse)", "INVOICE FA-2026-0412 ...")],
+        inputs=[_file_input("Supplier invoice (PDF or scan)", "FA-2026-0412.pdf")],
         workflow=WorkflowSpec(
             name="invoice-intake",
             description="Extract an invoice and check its totals.",
             steps=[
+                _parse(),
                 _extract("extract", SUPPLIER_INVOICE),
                 _chat(
                     "check",
                     "You audit invoices. Answer OK, or list each discrepancy on its own line.",
                     "Do the line totals add up to the subtotal, and subtotal plus tax to the "
-                    "total?\n{{steps.extract.output.result}}",
+                    "total?\n{{steps.extract.output.data}}",
                 ),
             ],
         ),
@@ -363,21 +372,23 @@ TEMPLATES: list[WorkflowTemplate] = [
             "prices and totals line by line and reports every mismatch before approval."
         ),
         inputs=[
-            TemplateInput(name="invoice_text", description="Invoice text", example="INVOICE ..."),
-            TemplateInput(name="po_text", description="Purchase order text", example="PO-88213"),
+            _file_input("Supplier invoice (PDF or scan)", "FA-2026-0412.pdf", "invoice_file"),
+            _file_input("Purchase order (PDF)", "PO-88213.pdf", "po_file"),
         ],
         workflow=WorkflowSpec(
             name="po-matching",
             description="Match an invoice against its purchase order.",
             steps=[
-                _extract("invoice", SUPPLIER_INVOICE, "{{input.invoice_text}}"),
-                _extract("order", PURCHASE_ORDER, "{{input.po_text}}"),
+                _parse("parse_invoice", "{{input.invoice_file}}"),
+                _parse("parse_order", "{{input.po_file}}"),
+                _extract("invoice", SUPPLIER_INVOICE, "{{steps.parse_invoice.output}}"),
+                _extract("order", PURCHASE_ORDER, "{{steps.parse_order.output}}"),
                 _chat(
                     "match",
                     "You match invoices to purchase orders. Answer MATCH, or list each "
                     "mismatch (line, field, invoice value, order value).",
-                    "Invoice:\n{{steps.invoice.output.result}}\n\n"
-                    "Purchase order:\n{{steps.order.output.result}}",
+                    "Invoice:\n{{steps.invoice.output.data}}\n\n"
+                    "Purchase order:\n{{steps.order.output.data}}",
                 ),
             ],
         ),
@@ -408,17 +419,18 @@ TEMPLATES: list[WorkflowTemplate] = [
             "Reads a delivery note or goods receipt, extracts what was delivered and any reserve "
             "noted on receipt, and writes a one-paragraph receiving report."
         ),
-        inputs=[_text_input("Delivery note text", "BON DE LIVRAISON BL-55102 ...")],
+        inputs=[_file_input("Delivery note or goods receipt (PDF or photo)", "BL-55102.pdf")],
         workflow=WorkflowSpec(
             name="delivery-receipt",
             description="Extract a delivery note and report reserves.",
             steps=[
+                _parse(),
                 _extract("extract", DELIVERY_NOTE),
                 _chat(
                     "report",
                     "You write short receiving reports for a warehouse.",
                     "Summarize this delivery in three sentences; call out any damaged or "
-                    "missing line.\n{{steps.extract.output.result}}",
+                    "missing line.\n{{steps.extract.output.data}}",
                 ),
             ],
         ),
@@ -451,11 +463,14 @@ TEMPLATES: list[WorkflowTemplate] = [
             "passport or residence permit, and lists every personal-data span found for the "
             "compliance file."
         ),
-        inputs=[_text_input("ID document text (OCR)", "REPUBLIQUE FRANCAISE CARTE NATIONALE ...")],
+        inputs=[
+            _file_input("ID card, passport or residence permit (scan or photo)", "id-card.jpg")
+        ],
         workflow=WorkflowSpec(
             name="kyc-onboarding",
             description="Extract an identity document and inventory its personal data.",
             steps=[
+                _parse(),
                 _extract("extract", IDENTITY_DOCUMENT),
                 _text_step("pii", "pii_detect"),
             ],
@@ -484,17 +499,18 @@ TEMPLATES: list[WorkflowTemplate] = [
             "Pulls parties, term, renewal, notice period, value, liability cap and governing law "
             "out of a contract, then flags clauses a reviewer should look at first."
         ),
-        inputs=[_text_input("Contract text", "MASTER SERVICES AGREEMENT between ...")],
+        inputs=[_file_input("Contract (PDF)", "msa-nordline-cobalt.pdf")],
         workflow=WorkflowSpec(
             name="contract-review",
             description="Extract key contract terms and flag risks.",
             steps=[
+                _parse(),
                 _extract("extract", CONTRACT_TERMS),
                 _chat(
                     "risks",
                     "You are a contracts paralegal. List at most five points a lawyer should "
                     "review, one per line, most important first.",
-                    "Key terms:\n{{steps.extract.output.result}}",
+                    "Key terms:\n{{steps.extract.output.data}}",
                 ),
             ],
         ),
@@ -527,13 +543,14 @@ TEMPLATES: list[WorkflowTemplate] = [
             "experience, education, skills and languages from the anonymized resume, so "
             "reviewers screen on skills only."
         ),
-        inputs=[_text_input("Resume text", "Claire Martin - Data engineer - claire@...")],
+        inputs=[_file_input("Resume (PDF or scan)", "cv-claire-martin.pdf")],
         workflow=WorkflowSpec(
             name="cv-parsing-anonymized",
             description="Anonymize a resume, then extract a structured profile.",
             steps=[
+                _parse(),
                 _text_step("anonymize", "anonymize"),
-                _extract("extract", CANDIDATE_RESUME, "{{steps.anonymize.output.text}}"),
+                _extract("extract", CANDIDATE_RESUME, "{{steps.anonymize.output}}"),
             ],
         ),
         schemas=[CANDIDATE_RESUME],
@@ -573,13 +590,15 @@ TEMPLATES: list[WorkflowTemplate] = [
             name="ticket-triage",
             description="Screen, classify and draft a reply to a support ticket.",
             steps=[
-                _text_step("screen", "guardrails", checks=["prompt_injection", "secrets"]),
-                _extract("classify", SUPPORT_TICKET),
+                _text_step(
+                    "screen", "guardrails", "{{input.text}}", checks=["prompt_injection", "secrets"]
+                ),
+                _extract("classify", SUPPORT_TICKET, "{{input.text}}"),
                 _chat(
                     "draft",
                     "You are a courteous support agent. Write a reply under 120 words. Never "
                     "promise refunds or dates.",
-                    "Ticket:\n{{input.text}}\n\nTriage:\n{{steps.classify.output.result}}",
+                    "Ticket:\n{{input.text}}\n\nTriage:\n{{steps.classify.output.data}}",
                 ),
             ],
         ),
@@ -605,7 +624,7 @@ TEMPLATES: list[WorkflowTemplate] = [
             "assembled within the legal deadline."
         ),
         inputs=[
-            _text_input("The request (email or letter)", "Under article 15 GDPR I request ..."),
+            _file_input("The request (letter, form or saved email)", "dsar-leroy.pdf"),
             TemplateInput(
                 name="records_text",
                 description="Records to search (CRM export, tickets, emails)",
@@ -616,12 +635,13 @@ TEMPLATES: list[WorkflowTemplate] = [
             name="gdpr-dsar",
             description="Qualify a data subject request and locate personal data.",
             steps=[
+                _parse(),
                 _extract("request", DSAR_REQUEST),
                 _text_step("search", "pii_detect", "{{input.records_text}}"),
                 _chat(
                     "summary",
                     "You assist a data protection officer. Be factual and brief.",
-                    "Request:\n{{steps.request.output.result}}\n\nPersonal data found in "
+                    "Request:\n{{steps.request.output.data}}\n\nPersonal data found in "
                     "records:\n{{steps.search.output.counts}}\n\nWrite the next steps to "
                     "answer this request.",
                 ),
@@ -647,17 +667,18 @@ TEMPLATES: list[WorkflowTemplate] = [
             "Extracts balances and every transaction from a bank statement, assigns each line a "
             "bookkeeping category, and summarizes spending by category."
         ),
-        inputs=[_text_input("Bank statement text", "RELEVE DE COMPTE du 01/11/2026 au ...")],
+        inputs=[_file_input("Bank statement (PDF)", "releve-2026-11.pdf")],
         workflow=WorkflowSpec(
             name="bank-statement-categorization",
             description="Extract and categorize bank statement transactions.",
             steps=[
+                _parse(),
                 _extract("extract", BANK_STATEMENT),
                 _chat(
                     "summary",
                     "You are a bookkeeper. Answer with one line per category: category, "
                     "total, count.",
-                    "Statement:\n{{steps.extract.output.result}}",
+                    "Statement:\n{{steps.extract.output.data}}",
                 ),
             ],
         ),
@@ -696,18 +717,19 @@ TEMPLATES: list[WorkflowTemplate] = [
             "Extracts policy, incident, damaged items and claimed amount from a claim form or "
             "email, inventories personal data, and recommends fast-track or adjuster review."
         ),
-        inputs=[_text_input("Claim form or email", "Declaration de sinistre - contrat ...")],
+        inputs=[_file_input("Claim form or declaration (PDF or scan)", "sinistre-HAB-118734.pdf")],
         workflow=WorkflowSpec(
             name="insurance-claim",
             description="Extract a claim, inventory personal data and route it.",
             steps=[
+                _parse(),
                 _extract("extract", INSURANCE_CLAIM),
                 _text_step("pii", "pii_detect"),
                 _chat(
                     "route",
                     "You triage insurance claims. Answer FAST_TRACK or ADJUSTER on the first "
                     "line, then one sentence explaining why.",
-                    "Claim:\n{{steps.extract.output.result}}",
+                    "Claim:\n{{steps.extract.output.data}}",
                 ),
             ],
         ),
@@ -742,12 +764,12 @@ TEMPLATES: list[WorkflowTemplate] = [
             name="meeting-notes-actions",
             description="Extract decisions and action items, then write a recap.",
             steps=[
-                _extract("extract", MEETING_ACTIONS),
+                _extract("extract", MEETING_ACTIONS, "{{input.text}}"),
                 _chat(
                     "recap",
                     "You write crisp meeting recaps: decisions, then actions as "
                     "'owner - task - due date'.",
-                    "Meeting notes, structured:\n{{steps.extract.output.result}}",
+                    "Meeting notes, structured:\n{{steps.extract.output.data}}",
                 ),
             ],
         ),

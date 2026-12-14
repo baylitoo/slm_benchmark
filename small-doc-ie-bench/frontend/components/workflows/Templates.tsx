@@ -270,7 +270,7 @@ function TemplateDetail({ id }: { id: string }) {
       <SectionTitle>Steps</SectionTitle>
       <ol className="space-y-1.5">
         {template.workflow.steps.map((step, index) => {
-          const model = step.params.model_profile ?? step.params.model;
+          const model = step.params.model;
           return (
             <li key={step.id} className="flex items-center gap-2 text-sm">
               <span className="grid h-5 w-5 shrink-0 place-items-center rounded-full border border-border text-[11px] tabular-nums text-muted-foreground">

@@ -31,12 +31,12 @@ const DETAIL: WorkflowTemplate = {
   industry: "finance",
   summary: SUMMARIES[0].summary,
   description: "Extracts supplier, dates, line items, tax and totals from an invoice.",
-  inputs: [{ name: "text", description: "Invoice text (from Parse)", example: "" }],
+  inputs: [{ name: "file", description: "Supplier invoice (PDF or scan)", example: "" }],
   workflow: {
     name: "invoice-intake",
     description: "",
     steps: [
-      { id: "extract", kind: "extract", params: { model_profile: "nuextract3" } },
+      { id: "extract", kind: "extract", params: { model: "nuextract3" } },
       { id: "check", kind: "chat", params: { model: "lfm25_350m" } },
     ],
   },
