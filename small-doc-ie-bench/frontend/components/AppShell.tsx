@@ -17,7 +17,12 @@ import { Routing } from "./Routing";
 import { Sidebar } from "./shell/Sidebar";
 import { TopBar } from "./shell/TopBar";
 import { SectionActivityProvider } from "./shell/SectionActivity";
-import { SECTIONS, DEFAULT_VIEW, type SectionId } from "./shell/nav";
+import { SECTIONS, DEFAULT_VIEW, SECTION_PRODUCT, type SectionId } from "./shell/nav";
+import { productById, type ProductId } from "@/lib/products";
+import { Home } from "./home/Home";
+import { Documents } from "./documents/Documents";
+import { Security } from "./security/Security";
+import { Workflows } from "./workflows/Workflows";
 
 function isSection(value: string | undefined): value is SectionId {
   return value != null && (SECTIONS as readonly string[]).includes(value);
@@ -32,7 +37,7 @@ export function AppShell() {
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const [seg0, seg1] = pathname.split("/").filter(Boolean);
-  const active: SectionId = isSection(seg0) ? seg0 : "playground";
+  const active: SectionId = isSection(seg0) ? seg0 : "home";
   const urlView = isSection(seg0) ? seg1 : undefined;
 
   // Per-section view memory so returning to a section restores its last
@@ -42,6 +47,14 @@ export function AppShell() {
     const next = urlView ?? DEFAULT_VIEW[active];
     setViews((current) => (current[active] === next ? current : { ...current, [active]: next }));
   }, [active, urlView]);
+
+  // The product lens follows the active section; platform-wide sections
+  // (home, API keys) keep whichever product was last in use.
+  const [product, setProduct] = useState<ProductId>("inference");
+  useEffect(() => {
+    const owner = SECTION_PRODUCT[active];
+    if (owner !== "platform") setProduct(owner);
+  }, [active]);
 
   const [mobileOpen, setMobileOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
@@ -72,6 +85,7 @@ export function AppShell() {
 
       <Sidebar
         active={active}
+        product={product}
         view={viewFor(active)}
         onNavigate={onNavigate}
         collapsed={collapsed}
@@ -87,6 +101,11 @@ export function AppShell() {
           onToggleMobile={() => setMobileOpen(true)}
           onToggleCollapse={() => setCollapsed((c) => !c)}
           health={health}
+          product={product}
+          onSelectProduct={(id) => {
+            setProduct(id);
+            onNavigate(productById(id).home as SectionId);
+          }}
         />
 
         <main className="flex-1 overflow-y-auto bg-background">
@@ -126,6 +145,16 @@ export function AppShell() {
                   {id === "fleet" && <Fleet active={active === "fleet"} />}
                   {id === "routing" && <Routing active={active === "routing"} />}
                   {id === "api-keys" && <ApiKeys active={active === "api-keys"} />}
+                  {id === "home" && <Home onNavigate={onNavigate} />}
+                  {id === "documents" && (
+                    <Documents active={active === "documents"} view={viewFor(id)} onNavigate={onNavigate} />
+                  )}
+                  {id === "security" && (
+                    <Security active={active === "security"} view={viewFor(id)} onNavigate={onNavigate} />
+                  )}
+                  {id === "workflows" && (
+                    <Workflows active={active === "workflows"} view={viewFor(id)} onNavigate={onNavigate} />
+                  )}
                   {id === "observability" && (
                     <Observability active={active === "observability"} onNavigate={onNavigate} />
                   )}

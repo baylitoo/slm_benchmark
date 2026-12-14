@@ -10,6 +10,9 @@ import { ApiKeyButton } from "./ApiKeyDialog";
 import { SessionMenu } from "./SessionMenu";
 import { NodesStatus } from "./NodesStatus";
 import { useI18n } from "@/lib/i18n";
+import { BRAND } from "@/lib/brand";
+import type { ProductId } from "@/lib/products";
+import { ProductSwitcher } from "./ProductSwitcher";
 
 const GITHUB_URL = "https://github.com/baylitoo/slm_benchmark";
 
@@ -52,10 +55,14 @@ export function TopBar({
   onToggleMobile,
   onToggleCollapse,
   health,
+  product,
+  onSelectProduct,
 }: {
   onToggleMobile: () => void;
   onToggleCollapse: () => void;
   health: Health;
+  product: ProductId;
+  onSelectProduct: (id: ProductId) => void;
 }) {
   const { t } = useI18n();
   const meta = HEALTH_META[health];
@@ -82,8 +89,9 @@ export function TopBar({
           <span className="grid h-7 w-7 place-items-center rounded-md bg-accent text-accent-foreground">
             <Layers className="h-4 w-4" />
           </span>
-          <span className="text-sm font-semibold text-foreground">DocIE Studio</span>
+          <span className="text-sm font-semibold text-foreground">{BRAND.platform}</span>
         </span>
+        <ProductSwitcher product={product} onSelect={onSelectProduct} />
       </div>
 
       <div className="flex items-center gap-2 sm:gap-3">
@@ -113,7 +121,7 @@ export function TopBar({
         </a>
         <span className="flex items-center gap-2 rounded-md px-1 py-1">
           <span className="grid h-8 w-8 place-items-center rounded-full bg-accent/10 text-xs font-semibold text-accent">
-            DS
+            {BRAND.mark}
           </span>
           <span className="hidden text-sm font-medium text-foreground md:inline">{t("Operator")}</span>
         </span>

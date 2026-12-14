@@ -7,7 +7,9 @@ import type { Health } from "@/lib/useBackendHealth";
 import { cn } from "@/lib/cn";
 import { Badge, StatusDot } from "../ui";
 import { NavItem } from "./NavItem";
-import { NAV_GROUPS, type NavItem as NavItemData, type SectionId } from "./nav";
+import { groupsForProduct, type NavItem as NavItemData, type SectionId } from "./nav";
+import { BRAND } from "@/lib/brand";
+import { productById, type ProductId } from "@/lib/products";
 import { useI18n } from "@/lib/i18n";
 
 const HEALTH_META: Record<Health, { tone: "ok" | "warn" | "err"; label: string }> = {
@@ -31,6 +33,7 @@ function isItemActive(item: NavItemData, active: SectionId, view: string): boole
  */
 export function Sidebar({
   active,
+  product,
   view,
   onNavigate,
   collapsed,
@@ -40,6 +43,7 @@ export function Sidebar({
   health,
 }: {
   active: SectionId;
+  product: ProductId;
   view: string;
   onNavigate: (id: SectionId, view?: string) => void;
   collapsed: boolean;
@@ -92,11 +96,16 @@ export function Sidebar({
         </span>
         {!collapsed && (
           <>
-            <span className="truncate text-sm font-semibold text-foreground">
-              DocIE Studio
+            <span className="min-w-0">
+              <span className="block truncate text-sm font-semibold text-foreground">
+                {BRAND.platform}
+              </span>
+              <span className="block truncate text-[11px] text-muted-foreground">
+                {t(productById(product).name)}
+              </span>
             </span>
             <Badge tone="neutral" className="ml-auto font-mono text-[10px]">
-              v0.1
+              {BRAND.version}
             </Badge>
           </>
         )}
@@ -112,7 +121,7 @@ export function Sidebar({
 
       {/* Grouped nav */}
       <nav className="scroll-thin flex-1 space-y-1 overflow-y-auto px-2 py-3" aria-label={t("Primary")}>
-        {NAV_GROUPS.map((group) => {
+        {groupsForProduct(product).map((group) => {
           const open = isOpen(group.heading);
           return (
             <div key={group.heading} className="pb-1">

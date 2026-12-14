@@ -3,7 +3,10 @@
  * client compact: existing component props can opt into translation without
  * inventing parallel message ids, and missing entries safely remain English.
  */
+import { FR_PLATFORM } from "./i18n.platform";
+
 export const FR_MESSAGES: Record<string, string> = {
+  ...FR_PLATFORM,
   "Open navigation": "Ouvrir la navigation",
   "Close navigation": "Fermer la navigation",
   "Toggle sidebar": "Afficher ou masquer la barre latérale",
