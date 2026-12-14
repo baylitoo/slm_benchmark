@@ -1,0 +1,186 @@
+{
+  "id": "bundle-5-documents",
+  "document_type": "bundle",
+  "language": "fr",
+  "synthetic": true,
+  "seed": 723,
+  "file": "bundle-5-documents.pdf",
+  "fields": {
+    "document_count": 5
+  },
+  "tables": [],
+  "pii": [
+    {
+      "type": "SIRET",
+      "value": "927 076 802 73256",
+      "start": 66,
+      "end": 83
+    },
+    {
+      "type": "PHONE",
+      "value": "01 99 00 21 75",
+      "start": 117,
+      "end": 131
+    },
+    {
+      "type": "EMAIL",
+      "value": "contact.delorme@example.fr",
+      "start": 134,
+      "end": 160
+    },
+    {
+      "type": "PERSON",
+      "value": "Julien Girard",
+      "start": 283,
+      "end": 296
+    },
+    {
+      "type": "SIRET",
+      "value": "456 603 364 05913",
+      "start": 339,
+      "end": 356
+    },
+    {
+      "type": "IBAN",
+      "value": "FR76 9708 4320 0297 5377 9727 379",
+      "start": 776,
+      "end": 809
+    },
+    {
+      "type": "SIRET",
+      "value": "456 603 364 05913",
+      "start": 1046,
+      "end": 1063
+    },
+    {
+      "type": "PHONE",
+      "value": "01 99 00 02 66",
+      "start": 1097,
+      "end": 1111
+    },
+    {
+      "type": "EMAIL",
+      "value": "contact.lemaire@example.fr",
+      "start": 1114,
+      "end": 1140
+    },
+    {
+      "type": "PERSON",
+      "value": "Sarah Lefebvre",
+      "start": 1306,
+      "end": 1320
+    },
+    {
+      "type": "PHONE",
+      "value": "01 99 00 76 20",
+      "start": 1323,
+      "end": 1337
+    },
+    {
+      "type": "EMAIL",
+      "value": "sarah.lefebvre@example.fr",
+      "start": 1340,
+      "end": 1365
+    },
+    {
+      "type": "SIRET",
+      "value": "927 076 802 73256",
+      "start": 1862,
+      "end": 1879
+    },
+    {
+      "type": "PHONE",
+      "value": "01 99 00 21 75",
+      "start": 1913,
+      "end": 1927
+    },
+    {
+      "type": "EMAIL",
+      "value": "contact.delorme@example.fr",
+      "start": 1930,
+      "end": 1956
+    },
+    {
+      "type": "PERSON",
+      "value": "Mathis Moreau",
+      "start": 2299,
+      "end": 2312
+    },
+    {
+      "type": "SIRET",
+      "value": "927 076 802 73256",
+      "start": 2594,
+      "end": 2611
+    },
+    {
+      "type": "PERSON",
+      "value": "Théo Perrin",
+      "start": 2629,
+      "end": 2640
+    },
+    {
+      "type": "SIRET",
+      "value": "456 603 364 05913",
+      "start": 2782,
+      "end": 2799
+    },
+    {
+      "type": "PERSON",
+      "value": "Julien Girard",
+      "start": 2817,
+      "end": 2830
+    },
+    {
+      "type": "PERSON",
+      "value": "Théo Perrin",
+      "start": 3910,
+      "end": 3921
+    },
+    {
+      "type": "PERSON",
+      "value": "Julien Girard",
+      "start": 3922,
+      "end": 3935
+    },
+    {
+      "type": "CREDIT_CARD",
+      "value": "5555 5555 5555 4444",
+      "start": 4266,
+      "end": 4285
+    }
+  ],
+  "text": "Groupe Delorme SAS\n34 allée des Peupliers, 33000 Bordeaux\nSIRET : 927 076 802 73256\nTVA intracom. FR52927076802\nTél. 01 99 00 21 75 - contact.delorme@example.fr\nFACTURE N° FA-2026-0259\nDate de facture : 19/11/2026\nÉchéance : 19/12/2026\nFacturé à\nSociété Lemaire SAS\nÀ l'attention de Julien Girard\n17 avenue des Acacias, 69003 Lyon\nSIRET : 456 603 364 05913\nDésignation\nQté\nPU HT\nTVA\nTotal HT\nLicence logicielle annuelle\n1\n841,00 €\n20 %\n841,00 €\nMaintenance serveur (forfait mensuel)\n1\n546,45 €\n20 %\n546,45 €\nFormation sur site (journée)\n5\n1 029,70 €\n20 %\n5 148,50 €\nOuvrage technique « Réseaux »\n1\n27,05 €\n5,5 %\n27,05 €\nTotal HT\n6 563,00 €\nTVA 20 % (base 6 535,95 €)\n1 307,19 €\nTVA 5,5 % (base 27,05 €)\n1,49 €\nTotal TTC\n7 871,68 €\nRèglement par virement sous 30 jours.\nIBAN : FR76 9708 4320 0297 5377 9727 379\nBIC : DELOFRPP200\nPénalités de retard : 3 fois le taux d'intérêt légal. Indemnité forfaitaire de recouvrement : 40 €.\nDocument fictif - toutes les données sont synthétiques.\fSociété Lemaire SAS\n17 avenue des Acacias, 69003 Lyon\nSIRET : 456 603 364 05913\nTVA intracom. FR63456603364\nTél. 01 99 00 02 66 - contact.lemaire@example.fr\nBON DE COMMANDE N° BC-2026-2676\nDate : 07/11/2026\nLivraison souhaitée : 17/11/2026\nFournisseur\nGroupe Delorme SAS\n34 allée des Peupliers, 33000 Bordeaux\nDemandeur : Sarah Lefebvre - 01 99 00 76 20 - sarah.lefebvre@example.fr\nAdresse de livraison : 17 avenue des Acacias, 69003 Lyon\nArticle\nQté\nPU HT\nTotal HT\nFrais de déplacement\n5\n179,20 €\n896,00 €\nFormation sur site (journée)\n4\n748,10 €\n2 992,40 €\nOuvrage technique « Réseaux »\n6\n54,15 €\n324,90 €\nTotal HT\n4 213,30 €\nTVA 20 % (base 3 888,40 €)\n777,68 €\nTVA 5,5 % (base 324,90 €)\n17,87 €\nTotal TTC\n5 008,85 €\nBon pour accord - signature et cachet\nDocument fictif - toutes les données sont synthétiques.\fGroupe Delorme SAS\n34 allée des Peupliers, 33000 Bordeaux\nSIRET : 927 076 802 73256\nTVA intracom. FR52927076802\nTél. 01 99 00 21 75 - contact.delorme@example.fr\nBON DE LIVRAISON N° BL-2026-1306\nDate d'expédition : 15/11/2026\nRéférence commande : BC-2026-2676\nTransporteur : Transports Exemple\nLivré à\nSociété Lemaire SAS\n17 avenue des Acacias, 69003 Lyon\nArticle\nCommandé\nLivré\nReliquat\nFrais de déplacement\n5\n5\n0\nFormation sur site (journée)\n4\n4\n0\nOuvrage technique « Réseaux »\n6\n6\n0\nRéceptionné par : Mathis Moreau\nSignature : ____________________\nDocument fictif - toutes les données sont synthétiques.\fCONTRAT DE PRESTATION DE SERVICES\nRéférence : CT-2026-781-A\nENTRE LES SOUSSIGNÉS\nGroupe Delorme SAS, dont le siège est situé 34 allée des Peupliers, 33000 Bordeaux, immatriculée sous le\nSIRET 927 076 802 73256, représentée par Théo Perrin, ci-après « le Prestataire » ;\nET Société Lemaire SAS, dont le siège est situé 17 avenue des Acacias, 69003 Lyon, immatriculée sous le\nSIRET 456 603 364 05913, représentée par Julien Girard, ci-après « le Client ».\nArticle 1 - Objet\nLe Prestataire assure pour le Client l'hébergement, la maintenance et le support de sa plateforme de traitement\ndocumentaire.\nArticle 2 - Durée\nLe présent contrat prend effet le 01/01/2027 pour une durée de 12 mois, soit jusqu'au 31/12/2027. Il est\nrenouvelable par avenant.\nArticle 3 - Prix\nEn contrepartie, le Client verse une redevance mensuelle de 1 830,00 € HT, payable à 30 jours date de facture.\nArticle 4 - Résiliation\nChaque partie peut résilier le contrat par lettre recommandée avec accusé de réception, moyennant un préavis\nde 3 mois. En cas de manquement grave non réparé dans un délai de 30 jours après mise en demeure, la\nrésiliation est immédiate.\nArticle 5 - Données personnelles\nLes parties s'engagent à respecter le Règlement (UE) 2016/679. Les données traitées restent hébergées dans\nl'Union européenne.\nArticle 6 - Droit applicable\nLe contrat est soumis au droit français. Tout litige relève du tribunal de commerce compétent.\nFait à Bordeaux, le 25/12/2026, en deux exemplaires.\nPour le Prestataire\nPour le Client\nThéo Perrin\nJulien Girard\nDocument fictif - toutes les données sont synthétiques.\fBOULANGERIE DÉMO\n8 place des Marronniers, 44000 Nantes\nLe 20/11/2026 à 08:47\nTicket n° 89122\n2 x Café allongé\n5,00 €\n3 x Jus d'orange pressé\n13,50 €\n2 x Tarte aux pommes\n7,60 €\n1 x Croissant\n1,40 €\nTOTAL TTC\n27,50 €\ndont TVA 10 %\n1,68 €\ndont TVA 5,5 %\n0,47 €\nPayé par carte 5555 5555 5555 4444\nMerci de votre visite !\nDocument fictif - toutes les données sont synthétiques.",
+  "page_count": 5,
+  "segments": [
+    {
+      "source_id": "invoice-fr-classic",
+      "document_type": "invoice",
+      "page_start": 1,
+      "page_end": 1
+    },
+    {
+      "source_id": "purchase-order-fr",
+      "document_type": "purchase_order",
+      "page_start": 2,
+      "page_end": 2
+    },
+    {
+      "source_id": "delivery-note-fr",
+      "document_type": "delivery_note",
+      "page_start": 3,
+      "page_end": 3
+    },
+    {
+      "source_id": "contract-fr",
+      "document_type": "contract",
+      "page_start": 4,
+      "page_end": 4
+    },
+    {
+      "source_id": "receipt-fr",
+      "document_type": "receipt",
+      "page_start": 5,
+      "page_end": 5
+    }
+  ]
+}

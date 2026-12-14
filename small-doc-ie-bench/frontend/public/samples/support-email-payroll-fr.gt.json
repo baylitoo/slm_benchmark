@@ -1,0 +1,65 @@
+{
+  "id": "support-email-payroll-fr",
+  "document_type": "email",
+  "language": "fr",
+  "synthetic": true,
+  "seed": 723,
+  "file": "support-email-payroll-fr.txt",
+  "fields": {
+    "category": "hr_payroll",
+    "subject": "Mise à jour de mon RIB pour la paie",
+    "employee": "Nicolas Chevalier"
+  },
+  "tables": [],
+  "pii": [
+    {
+      "type": "PERSON",
+      "value": "Nicolas Chevalier",
+      "start": 6,
+      "end": 23
+    },
+    {
+      "type": "EMAIL",
+      "value": "nicolas.chevalier@example.com",
+      "start": 25,
+      "end": 54
+    },
+    {
+      "type": "EMAIL",
+      "value": "paie@example.fr",
+      "start": 60,
+      "end": 75
+    },
+    {
+      "type": "IBAN",
+      "value": "FR76 3673 1309 2039 9387 8072 160",
+      "start": 277,
+      "end": 310
+    },
+    {
+      "type": "NATIONAL_ID",
+      "value": "183125916418250",
+      "start": 368,
+      "end": 383
+    },
+    {
+      "type": "DATE_OF_BIRTH",
+      "value": "03/12/1983",
+      "start": 391,
+      "end": 401
+    },
+    {
+      "type": "PHONE",
+      "value": "01 99 00 03 13",
+      "start": 419,
+      "end": 433
+    },
+    {
+      "type": "PERSON",
+      "value": "Nicolas Chevalier",
+      "start": 449,
+      "end": 466
+    }
+  ],
+  "text": "From: Nicolas Chevalier <nicolas.chevalier@example.com>\nTo: paie@example.fr\nDate: Tue, 03 Nov 2026 17:42:00 +0100\nSubject: Mise à jour de mon RIB pour la paie\n\nBonjour le service paie,\n\nSuite à mon changement de banque, merci de verser mon salaire sur le compte suivant :\nIBAN FR76 3673 1309 2039 9387 8072 160\n\nPour retrouver mon dossier : numéro de sécurité sociale 183125916418250, né le 03/12/1983.\nMon téléphone : 01 99 00 03 13\n\nCordialement,\nNicolas Chevalier\n"
+}

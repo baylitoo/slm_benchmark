@@ -1,0 +1,74 @@
+{
+  "id": "contract-fr",
+  "document_type": "contract",
+  "language": "fr",
+  "synthetic": true,
+  "seed": 723,
+  "file": "contract-fr.pdf",
+  "fields": {
+    "reference": "CT-2026-781-A",
+    "parties": [
+      {
+        "role": "provider",
+        "name": "Groupe Delorme SAS",
+        "siret": "927 076 802 73256",
+        "representative": "Théo Perrin"
+      },
+      {
+        "role": "client",
+        "name": "Société Lemaire SAS",
+        "siret": "456 603 364 05913",
+        "representative": "Julien Girard"
+      }
+    ],
+    "effective_date": "2027-01-01",
+    "end_date": "2027-12-31",
+    "duration_months": 12,
+    "monthly_fee_excl_vat": 1830.0,
+    "payment_terms_days": 30,
+    "notice_period_months": 3,
+    "liability_cap": null,
+    "governing_law": "France"
+  },
+  "tables": [],
+  "pii": [
+    {
+      "type": "SIRET",
+      "value": "927 076 802 73256",
+      "start": 192,
+      "end": 209
+    },
+    {
+      "type": "PERSON",
+      "value": "Théo Perrin",
+      "start": 227,
+      "end": 238
+    },
+    {
+      "type": "SIRET",
+      "value": "456 603 364 05913",
+      "start": 380,
+      "end": 397
+    },
+    {
+      "type": "PERSON",
+      "value": "Julien Girard",
+      "start": 415,
+      "end": 428
+    },
+    {
+      "type": "PERSON",
+      "value": "Théo Perrin",
+      "start": 1508,
+      "end": 1519
+    },
+    {
+      "type": "PERSON",
+      "value": "Julien Girard",
+      "start": 1520,
+      "end": 1533
+    }
+  ],
+  "text": "CONTRAT DE PRESTATION DE SERVICES\nRéférence : CT-2026-781-A\nENTRE LES SOUSSIGNÉS\nGroupe Delorme SAS, dont le siège est situé 34 allée des Peupliers, 33000 Bordeaux, immatriculée sous le\nSIRET 927 076 802 73256, représentée par Théo Perrin, ci-après « le Prestataire » ;\nET Société Lemaire SAS, dont le siège est situé 17 avenue des Acacias, 69003 Lyon, immatriculée sous le\nSIRET 456 603 364 05913, représentée par Julien Girard, ci-après « le Client ».\nArticle 1 - Objet\nLe Prestataire assure pour le Client l'hébergement, la maintenance et le support de sa plateforme de traitement\ndocumentaire.\nArticle 2 - Durée\nLe présent contrat prend effet le 01/01/2027 pour une durée de 12 mois, soit jusqu'au 31/12/2027. Il est\nrenouvelable par avenant.\nArticle 3 - Prix\nEn contrepartie, le Client verse une redevance mensuelle de 1 830,00 € HT, payable à 30 jours date de facture.\nArticle 4 - Résiliation\nChaque partie peut résilier le contrat par lettre recommandée avec accusé de réception, moyennant un préavis\nde 3 mois. En cas de manquement grave non réparé dans un délai de 30 jours après mise en demeure, la\nrésiliation est immédiate.\nArticle 5 - Données personnelles\nLes parties s'engagent à respecter le Règlement (UE) 2016/679. Les données traitées restent hébergées dans\nl'Union européenne.\nArticle 6 - Droit applicable\nLe contrat est soumis au droit français. Tout litige relève du tribunal de commerce compétent.\nFait à Bordeaux, le 25/12/2026, en deux exemplaires.\nPour le Prestataire\nPour le Client\nThéo Perrin\nJulien Girard\nDocument fictif - toutes les données sont synthétiques.",
+  "page_count": 1
+}

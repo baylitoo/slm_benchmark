@@ -1,0 +1,14 @@
+From: Camille Lambert <camille.lambert@example.fr>
+To: service-client@example.fr
+Date: Mon, 02 Nov 2026 09:14:00 +0100
+Subject: Remboursement commande CMD-386997
+
+Bonjour,
+
+J'ai été débité deux fois pour la commande CMD-386997. La carte utilisée est la 5555 5555 5555 4444.
+Pouvez-vous rembourser le doublon ? Vous pouvez me joindre au 06 39 98 73 35 en journée.
+
+Adresse de livraison : 75 rue du Moulin, 31000 Toulouse
+
+Merci d'avance,
+Camille Lambert

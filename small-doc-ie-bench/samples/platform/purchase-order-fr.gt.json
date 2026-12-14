@@ -1,0 +1,129 @@
+{
+  "id": "purchase-order-fr",
+  "document_type": "purchase_order",
+  "language": "fr",
+  "synthetic": true,
+  "seed": 723,
+  "file": "purchase-order-fr.pdf",
+  "fields": {
+    "po_number": "BC-2026-2676",
+    "issue_date": "2026-11-07",
+    "requested_delivery": "2026-11-17",
+    "buyer": {
+      "name": "Société Lemaire SAS",
+      "siret": "456 603 364 05913",
+      "requester": "Sarah Lefebvre"
+    },
+    "supplier": {
+      "name": "Groupe Delorme SAS"
+    },
+    "line_items": [
+      {
+        "description": "Frais de déplacement",
+        "quantity": 5,
+        "unit_price": 179.2,
+        "vat_rate": 20.0,
+        "total": 896.0
+      },
+      {
+        "description": "Formation sur site (journée)",
+        "quantity": 4,
+        "unit_price": 748.1,
+        "vat_rate": 20.0,
+        "total": 2992.4
+      },
+      {
+        "description": "Ouvrage technique « Réseaux »",
+        "quantity": 6,
+        "unit_price": 54.15,
+        "vat_rate": 5.5,
+        "total": 324.9
+      }
+    ],
+    "subtotal": 4213.3,
+    "vat_breakdown": [
+      {
+        "rate": 20.0,
+        "base": 3888.4,
+        "amount": 777.68
+      },
+      {
+        "rate": 5.5,
+        "base": 324.9,
+        "amount": 17.87
+      }
+    ],
+    "vat_total": 795.55,
+    "total": 5008.85
+  },
+  "tables": [
+    {
+      "columns": [
+        "Article",
+        "Qté",
+        "PU HT",
+        "Total HT"
+      ],
+      "rows": [
+        [
+          "Frais de déplacement",
+          "5",
+          "179,20 €",
+          "896,00 €"
+        ],
+        [
+          "Formation sur site (journée)",
+          "4",
+          "748,10 €",
+          "2 992,40 €"
+        ],
+        [
+          "Ouvrage technique « Réseaux »",
+          "6",
+          "54,15 €",
+          "324,90 €"
+        ]
+      ]
+    }
+  ],
+  "pii": [
+    {
+      "type": "SIRET",
+      "value": "456 603 364 05913",
+      "start": 62,
+      "end": 79
+    },
+    {
+      "type": "PHONE",
+      "value": "01 99 00 02 66",
+      "start": 113,
+      "end": 127
+    },
+    {
+      "type": "EMAIL",
+      "value": "contact.lemaire@example.fr",
+      "start": 130,
+      "end": 156
+    },
+    {
+      "type": "PERSON",
+      "value": "Sarah Lefebvre",
+      "start": 322,
+      "end": 336
+    },
+    {
+      "type": "PHONE",
+      "value": "01 99 00 76 20",
+      "start": 339,
+      "end": 353
+    },
+    {
+      "type": "EMAIL",
+      "value": "sarah.lefebvre@example.fr",
+      "start": 356,
+      "end": 381
+    }
+  ],
+  "text": "Société Lemaire SAS\n17 avenue des Acacias, 69003 Lyon\nSIRET : 456 603 364 05913\nTVA intracom. FR63456603364\nTél. 01 99 00 02 66 - contact.lemaire@example.fr\nBON DE COMMANDE N° BC-2026-2676\nDate : 07/11/2026\nLivraison souhaitée : 17/11/2026\nFournisseur\nGroupe Delorme SAS\n34 allée des Peupliers, 33000 Bordeaux\nDemandeur : Sarah Lefebvre - 01 99 00 76 20 - sarah.lefebvre@example.fr\nAdresse de livraison : 17 avenue des Acacias, 69003 Lyon\nArticle\nQté\nPU HT\nTotal HT\nFrais de déplacement\n5\n179,20 €\n896,00 €\nFormation sur site (journée)\n4\n748,10 €\n2 992,40 €\nOuvrage technique « Réseaux »\n6\n54,15 €\n324,90 €\nTotal HT\n4 213,30 €\nTVA 20 % (base 3 888,40 €)\n777,68 €\nTVA 5,5 % (base 324,90 €)\n17,87 €\nTotal TTC\n5 008,85 €\nBon pour accord - signature et cachet\nDocument fictif - toutes les données sont synthétiques.",
+  "page_count": 1
+}
