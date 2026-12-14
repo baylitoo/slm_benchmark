@@ -47,12 +47,21 @@ class StepSpec(BaseModel):
     id: str = Field(pattern=r"^[a-z][a-z0-9_]{0,39}$")
     kind: StepKind
     params: dict[str, Any] = Field(default_factory=dict)
+    # Steps that must finish first. None keeps the historical meaning: the
+    # step runs after the one listed before it. An empty list is a root.
+    needs: list[str] | None = None
+    # Skip the step unless this template renders truthy, e.g.
+    # "{{steps.check.output.verdict}} == allow".
+    when: str | None = None
 
 
 class WorkflowSpec(BaseModel):
     name: str = Field(pattern=r"^[a-z][a-z0-9-]{0,62}$")
     description: str = ""
     steps: list[StepSpec] = Field(min_length=1)
+    # Canvas state owned by the Builder (node positions, viewport, notes).
+    # Opaque to the executor.
+    layout: dict[str, Any] | None = None
 
 
 class RunRequest(BaseModel):
