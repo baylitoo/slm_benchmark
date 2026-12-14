@@ -26,6 +26,12 @@
       "end": 49
     },
     {
+      "type": "EMAIL",
+      "value": "service-client@example.fr",
+      "start": 55,
+      "end": 80
+    },
+    {
       "type": "CREDIT_CARD",
       "value": "5555 5555 5555 4444",
       "start": 253,

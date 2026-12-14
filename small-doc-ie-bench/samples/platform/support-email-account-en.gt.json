@@ -25,6 +25,12 @@
       "end": 46
     },
     {
+      "type": "EMAIL",
+      "value": "helpdesk@example.com",
+      "start": 52,
+      "end": 72
+    },
+    {
       "type": "IP_ADDRESS",
       "value": "203.0.113.19",
       "start": 248,

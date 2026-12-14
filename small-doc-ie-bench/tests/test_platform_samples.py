@@ -155,3 +155,10 @@ def test_bundle_segments_cover_every_page(pack: dict[str, bytes]) -> None:
     for prev, nxt in zip(segments, segments[1:], strict=False):
         assert nxt["page_start"] == prev["page_end"] + 1
     assert len(_pdf_pages(pack["bundle-5-documents.pdf"])) == gt["page_count"]
+
+
+def test_every_detected_email_is_in_the_ground_truth(pack: dict[str, bytes]) -> None:
+    for name, gt in _gts(pack).items():
+        labelled = {s["value"] for s in gt["pii"] if s["type"] == "EMAIL"}
+        detected = {e.value for e in analyze(gt["text"]) if e.type == "EMAIL"}
+        assert detected <= labelled, (name, detected - labelled)

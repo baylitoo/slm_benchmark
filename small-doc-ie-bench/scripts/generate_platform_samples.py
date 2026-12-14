@@ -1706,7 +1706,7 @@ def _email(
         ["pii", "anonymize", "redact", "classify"],
         text_body=text,
         fields={"category": category, "subject": subject, **fields},
-        pii=pii,
+        pii=[*pii, ("EMAIL", to)],
     )
 
 

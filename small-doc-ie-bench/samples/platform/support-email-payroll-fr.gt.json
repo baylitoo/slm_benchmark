@@ -25,6 +25,12 @@
       "end": 54
     },
     {
+      "type": "EMAIL",
+      "value": "paie@example.fr",
+      "start": 60,
+      "end": 75
+    },
+    {
       "type": "IBAN",
       "value": "FR76 3673 1309 2039 9387 8072 160",
       "start": 277,
