@@ -71,7 +71,7 @@ class RunRequest(BaseModel):
     schedule_id: str | None = None
 
 
-RunStatus = Literal["queued", "running", "succeeded", "failed", "cancelled"]
+RunStatus = Literal["queued", "running", "succeeded", "failed", "cancelled", "skipped"]
 
 
 class StepResult(BaseModel):
