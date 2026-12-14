@@ -5,8 +5,10 @@ A row records WHO (tenant + Studio-issued key id, same attribution as
 (latency, input length, request id, node). It never holds the text that was
 inspected, a detected value or a placeholder mapping: ``record_event`` accepts
 a fixed set of fields, drops anything else, and only keeps entity-type keys
-that look like a type label (``EMAIL``, ``CREDIT_CARD``), so a value passed by
-mistake is discarded rather than stored.
+made of letters and underscores (``EMAIL``, ``CREDIT_CARD``; case-folded to
+upper). Emails, numbers, IBANs and multi-word names are rejected; a single
+alphabetic word cannot be told apart from a label, so callers pass their
+detector's type labels, never span text.
 
 Recording from a security route is one line through the ``AuditDependency``
 FastAPI dependency, which binds tenant, key and request id::
@@ -63,7 +65,7 @@ WINDOW_HOURS = {"1h": 1, "24h": 24, "7d": 7 * 24, "30d": 30 * 24}
 MAX_ENTITY_TYPES = 32
 
 _SLUG = re.compile(r"^[a-z][a-z0-9_.-]{0,47}$")
-_ENTITY_TYPE = re.compile(r"^[A-Z][A-Z0-9_]{0,47}$")
+_ENTITY_TYPE = re.compile(r"^[A-Z][A-Z_]{0,31}$")
 _REQUEST_ID = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 
 
@@ -129,7 +131,7 @@ def _entity_counts(raw: Any) -> dict[str, int]:
     for key, value in raw.items():
         if not isinstance(key, str) or isinstance(value, bool) or not isinstance(value, int):
             continue
-        label = re.sub(r"[\s-]+", "_", key.strip()).upper()
+        label = key.upper()
         if not _ENTITY_TYPE.match(label) or value < 0:
             continue
         counts[label] = counts.get(label, 0) + value
@@ -183,9 +185,9 @@ def record_event(
             _ensure_for(session)
             session.add(row)
         return True
-    except Exception:  # noqa: BLE001 - the audited request must never fail on its audit row
-        # Type only: the message or traceback could carry a field value.
-        logger.warning("security audit unavailable: event not recorded")
+    except Exception as exc:  # noqa: BLE001 - the audited request must never fail on it
+        # Exception type only: its message could carry a field value.
+        logger.warning("security audit unavailable (%s): event not recorded", type(exc).__name__)
         return False
 
 
@@ -199,9 +201,9 @@ class AuditFilters:
 
 
 def _utc(value: dt.datetime | None) -> dt.datetime | None:
-    if value is not None and value.tzinfo is None:
-        return value.replace(tzinfo=dt.UTC)
-    return value
+    if value is None:
+        return None
+    return value.replace(tzinfo=dt.UTC) if value.tzinfo is None else value.astimezone(dt.UTC)
 
 
 def _filtered(statement: Any, tenant_id: str, filters: AuditFilters) -> Any:
@@ -318,16 +320,17 @@ class AuditRecorder:
         self.request_id = request_id
         self.node_id = node_id
 
-    def __call__(self, action: str, verdict: str = "allowed", **fields: Any) -> bool:
+    def __call__(self, action: str, verdict: str, **fields: Any) -> bool:
+        # Bound identity wins over caller kwargs, so a collision cannot raise.
         fields.setdefault("node_id", self.node_id)
-        return record_event(
+        fields.update(
             action=action,
             verdict=verdict,
             tenant_id=self.tenant_id,
             api_key_id=self.api_key_id,
             request_id=self.request_id,
-            **fields,
         )
+        return record_event(**fields)
 
 
 def audit_recorder(request: Request, tenant: TenantDependency) -> AuditRecorder:

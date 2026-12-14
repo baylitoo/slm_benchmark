@@ -7,10 +7,12 @@ import logging
 from pathlib import Path
 
 import pytest
+from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
 
 import docie_bench.api as api
 from docie_bench.platform.security.audit_store import (
+    AuditDependency,
     AuditFilters,
     AuditRecorder,
     SecurityAuditEvent,
@@ -18,6 +20,7 @@ from docie_bench.platform.security.audit_store import (
     record_event,
     summary,
 )
+from docie_bench.security import tenant_guard
 from docie_bench.storage.db import dispose_engine, init_engine, session_scope
 
 TENANT_A = "tenant-a"
@@ -81,12 +84,20 @@ def test_raw_values_never_reach_the_row_or_the_log(
 ) -> None:
     secret_email = "jane.doe@example.com"  # noqa: S105
     secret_card = "4111 1111 1111 1111"  # noqa: S105
+    hostile_keys = [
+        secret_email,
+        secret_card,
+        "FR76 3000 6000 0112 3456 7890 189",
+        "FR7630006000011234567890189",
+        "Jane Doe",
+        "AB1234567",
+    ]
     with caplog.at_level(logging.DEBUG):
         record_event(
             action="anonymize",
             verdict="masked",
             tenant_id=TENANT_A,
-            entity_counts={secret_email: 1, secret_card: 1, "EMAIL": 1},
+            entity_counts={**dict.fromkeys(hostile_keys, 1), "EMAIL": 1},
             text=f"Contact {secret_email}",
             mapping={"[EMAIL_1]": secret_email},
         )
@@ -100,7 +111,7 @@ def test_raw_values_never_reach_the_row_or_the_log(
         )
     assert rows[0].entity_counts_json == {"EMAIL": 1}
     assert rows[1].verdict == "unknown"
-    for secret in (secret_email, secret_card, "jane"):
+    for secret in [*hostile_keys, "jane", "JANE", "FR76"]:
         assert secret not in stored
         assert secret not in caplog.text
 
@@ -111,7 +122,9 @@ def test_api_filters_scope_to_the_caller_and_reject_unknown_windows(
     record_event(
         action="pii.detect", verdict="flagged", tenant_id=TENANT_A, entity_counts={"EMAIL": 1}
     )
-    record_event(action="guardrails.check", verdict="blocked", tenant_id=TENANT_A)
+    record_event(
+        action="guardrails.check", verdict="blocked", tenant_id=TENANT_A, api_key_id="studio-key-1"
+    )
     record_event(action="guardrails.check", verdict="blocked", tenant_id=TENANT_B)
 
     response = client.get(
@@ -128,6 +141,14 @@ def test_api_filters_scope_to_the_caller_and_reject_unknown_windows(
         headers={"X-API-Key": "key-a"},
     )
     assert future.json()["total"] == 0
+    by_action = client.get(
+        "/v1/security/audit", params={"action": "pii.detect"}, headers={"X-API-Key": "key-a"}
+    ).json()
+    assert [e["entity_counts"] for e in by_action["events"]] == [{"EMAIL": 1}]
+    by_key = client.get(
+        "/v1/security/audit", params={"key": "studio-key-1"}, headers={"X-API-Key": "key-a"}
+    ).json()
+    assert [e["api_key_id"] for e in by_key["events"]] == ["studio-key-1"]
 
     summary_response = client.get(
         "/v1/security/audit/summary", params={"window": "24h"}, headers={"X-API-Key": "key-b"}
@@ -150,3 +171,22 @@ def test_a_failing_database_never_raises_into_the_caller(
     with caplog.at_level(logging.WARNING):
         assert record_event(action="pii.detect", verdict="flagged", tenant_id=TENANT_A) is False
     assert "jane.doe" not in caplog.text
+
+
+def test_audit_dependency_binds_tenant_and_request_id(
+    audit_database: None, client: TestClient
+) -> None:
+    app = FastAPI()
+
+    @app.post("/check", dependencies=[Depends(tenant_guard)])
+    def check(audit: AuditDependency) -> dict[str, bool]:
+        # A colliding kwarg is ignored, never raised into the route.
+        return {"ok": audit("guardrails.check", "allowed", request_id="spoofed", latency_ms=3)}
+
+    response = TestClient(app).post(
+        "/check", headers={"X-API-Key": "key-a", "X-Request-ID": "req-abc"}
+    )
+    assert response.json() == {"ok": True}
+    row = query_events(tenant_id=TENANT_A, filters=AuditFilters())["events"][0]
+    assert row["request_id"] == "req-abc"
+    assert row["latency_ms"] == 3
