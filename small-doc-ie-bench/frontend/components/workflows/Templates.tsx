@@ -346,7 +346,7 @@ function TemplateDetail({ id }: { id: string }) {
             })}
           </Alert>
         )}
-        {error instanceof ApiUnavailable ? (
+        {error instanceof ApiUnavailable && error.status === 501 ? (
           <Alert tone="warn" className="mt-3">
             Workflow definitions are not available on this server yet, so templates cannot be
             installed.

@@ -20,6 +20,7 @@ from docie_bench.storage.db import dispose_engine, init_engine
 from docie_bench.studio.dynamic_schemas import get_dynamic_schema
 
 _STEP_REF = re.compile(r"\{\{\s*steps\.([a-z][a-z0-9_]*)\.")
+_BARE_REF = re.compile(r"\{\{[^{}]*\}\}")
 _INPUT_REF = re.compile(r"\{\{\s*input\.([A-Za-z_][A-Za-z0-9_]*)")
 
 
@@ -65,6 +66,10 @@ def test_every_template_is_a_runnable_workflow(template: Any) -> None:
         for text in _strings(step.params):
             assert set(_STEP_REF.findall(text)) <= seen, f"{step.id} references a later step"
             assert set(_INPUT_REF.findall(text)) <= inputs, f"{step.id} uses an undeclared input"
+        if step.kind == "chat":
+            for key in ("system", "prompt"):
+                # A bare template renders to a dict, which the chat runner str()s.
+                assert not _BARE_REF.fullmatch(step.params[key].strip()), f"{step.id}.{key}"
         if step.kind == "extract":
             request = ExtractTextRequest.model_validate(step.params)
             assert request.schema_mode == "dynamic"

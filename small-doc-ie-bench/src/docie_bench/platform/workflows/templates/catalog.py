@@ -3,6 +3,9 @@
 Every workflow starts from ``{{input.text}}`` (document text, e.g. the output of
 Parse) because steps receive JSON params. Extract steps carry their schema
 inline, so an installed workflow runs even when the schema registry is empty.
+Step params are the request bodies the step runners post (``text``,
+``dynamic_schema``, ``model_profile``...); they are built only in the helpers
+below.
 """
 
 from __future__ import annotations
@@ -69,6 +72,12 @@ def _chat(step_id: str, system: str, prompt: str) -> StepSpec:
         kind="chat",
         params={"model": CHAT_MODEL, "system": system, "prompt": prompt, "temperature": 0},
     )
+
+
+def _text_step(
+    step_id: str, kind: Any, text: str = "{{input.text}}", **params: Any
+) -> StepSpec:
+    return StepSpec(id=step_id, kind=kind, params={"text": text, **params})
 
 
 def _text_input(description: str, example: str) -> TemplateInput:
@@ -448,7 +457,7 @@ TEMPLATES: list[WorkflowTemplate] = [
             description="Extract an identity document and inventory its personal data.",
             steps=[
                 _extract("extract", IDENTITY_DOCUMENT),
-                StepSpec(id="pii", kind="pii_detect", params={"text": "{{input.text}}"}),
+                _text_step("pii", "pii_detect"),
             ],
         ),
         schemas=[IDENTITY_DOCUMENT],
@@ -523,7 +532,7 @@ TEMPLATES: list[WorkflowTemplate] = [
             name="cv-parsing-anonymized",
             description="Anonymize a resume, then extract a structured profile.",
             steps=[
-                StepSpec(id="anonymize", kind="anonymize", params={"text": "{{input.text}}"}),
+                _text_step("anonymize", "anonymize"),
                 _extract("extract", CANDIDATE_RESUME, "{{steps.anonymize.output.text}}"),
             ],
         ),
@@ -564,11 +573,7 @@ TEMPLATES: list[WorkflowTemplate] = [
             name="ticket-triage",
             description="Screen, classify and draft a reply to a support ticket.",
             steps=[
-                StepSpec(
-                    id="screen",
-                    kind="guardrails",
-                    params={"text": "{{input.text}}", "checks": ["prompt_injection", "secrets"]},
-                ),
+                _text_step("screen", "guardrails", checks=["prompt_injection", "secrets"]),
                 _extract("classify", SUPPORT_TICKET),
                 _chat(
                     "draft",
@@ -612,7 +617,7 @@ TEMPLATES: list[WorkflowTemplate] = [
             description="Qualify a data subject request and locate personal data.",
             steps=[
                 _extract("request", DSAR_REQUEST),
-                StepSpec(id="search", kind="pii_detect", params={"text": "{{input.records_text}}"}),
+                _text_step("search", "pii_detect", "{{input.records_text}}"),
                 _chat(
                     "summary",
                     "You assist a data protection officer. Be factual and brief.",
@@ -652,7 +657,7 @@ TEMPLATES: list[WorkflowTemplate] = [
                     "summary",
                     "You are a bookkeeper. Answer with one line per category: category, "
                     "total, count.",
-                    "{{steps.extract.output.result}}",
+                    "Statement:\n{{steps.extract.output.result}}",
                 ),
             ],
         ),
@@ -697,12 +702,12 @@ TEMPLATES: list[WorkflowTemplate] = [
             description="Extract a claim, inventory personal data and route it.",
             steps=[
                 _extract("extract", INSURANCE_CLAIM),
-                StepSpec(id="pii", kind="pii_detect", params={"text": "{{input.text}}"}),
+                _text_step("pii", "pii_detect"),
                 _chat(
                     "route",
                     "You triage insurance claims. Answer FAST_TRACK or ADJUSTER on the first "
                     "line, then one sentence explaining why.",
-                    "{{steps.extract.output.result}}",
+                    "Claim:\n{{steps.extract.output.result}}",
                 ),
             ],
         ),
@@ -742,7 +747,7 @@ TEMPLATES: list[WorkflowTemplate] = [
                     "recap",
                     "You write crisp meeting recaps: decisions, then actions as "
                     "'owner - task - due date'.",
-                    "{{steps.extract.output.result}}",
+                    "Meeting notes, structured:\n{{steps.extract.output.result}}",
                 ),
             ],
         ),
