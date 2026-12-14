@@ -8,6 +8,7 @@ import { LogIn } from "lucide-react";
 
 import { changePassword, login } from "@/lib/auth";
 import { useI18n } from "@/lib/i18n";
+import { BrandLogo } from "./BrandLogo";
 import { Button, Field, TextInput } from "./ui";
 
 export function LoginScreen() {
@@ -50,10 +51,12 @@ export function LoginScreen() {
     <main className="grid min-h-screen place-items-center bg-muted/30 px-4">
       <form
         onSubmit={submit}
-        className="w-full max-w-sm space-y-4 rounded-lg border border-border bg-card p-6 shadow-sm"
+        className="w-full max-w-sm space-y-4 rounded-lg border border-border bg-card p-6"
       >
-        <div className="space-y-1">
-          <h1 className="text-lg font-semibold text-foreground">DocIE Studio</h1>
+        <div className="space-y-3">
+          <h1>
+            <BrandLogo size="md" showProduct />
+          </h1>
           <p className="text-xs text-muted-foreground">
             {t(changing ? "Set a new password for this account." : "Sign in with your company account.")}
           </p>

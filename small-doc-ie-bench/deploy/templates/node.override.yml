@@ -1,0 +1,20 @@
+# Serving node: production overrides on top of docker-compose.serving-node.yml.
+# Written by deploy/install.sh as docker-compose.serving-node.override.yml:
+#
+#   docker compose -f docker-compose.serving-node.yml \
+#     -f docker-compose.serving-node.override.yml up -d
+#
+# The port window, advertise host and publish IP stay in .env; this file only
+# adds what the base leaves at Compose defaults.
+
+services:
+  serving:
+    # Recreating the container kills its llama-server children; give
+    # in-flight requests time to finish. Drain the node first for a clean
+    # handover (docs/operations/fleet-runbook.md, "Take a node out").
+    stop_grace_period: 60s
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "5"

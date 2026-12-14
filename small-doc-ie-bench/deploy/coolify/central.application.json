@@ -1,0 +1,24 @@
+{
+  "project_uuid": "PROJECT_UUID",
+  "server_uuid": "CENTRAL_SERVER_UUID",
+  "environment_name": "production",
+  "private_key_uuid": "DEPLOY_KEY_UUID",
+  "git_repository": "git@github.com:OWNER/REPO.git",
+  "git_branch": "master",
+  "build_pack": "dockercompose",
+  "base_directory": "/small-doc-ie-bench",
+  "docker_compose_location": "/docker-compose.yml",
+  "ports_exposes": "3000",
+  "name": "adbi-central",
+  "docker_compose_domains": [
+    {
+      "name": "web",
+      "domain": "https://STUDIO_DOMAIN"
+    },
+    {
+      "name": "api",
+      "domain": "https://API_DOMAIN"
+    }
+  ],
+  "instant_deploy": false
+}

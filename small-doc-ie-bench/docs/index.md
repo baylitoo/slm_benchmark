@@ -8,6 +8,14 @@ whole thing.
 This documentation is written for the people building and running it.
 
 ```{toctree}
+:caption: Platform
+:maxdepth: 1
+:glob:
+
+platform/*
+```
+
+```{toctree}
 :caption: Architecture
 :maxdepth: 1
 
