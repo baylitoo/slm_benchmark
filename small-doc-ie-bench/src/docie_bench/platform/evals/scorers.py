@@ -65,31 +65,37 @@ def match_spans(
 ) -> list[tuple[int, int]]:
     """One-to-one (gold index, predicted index) matches of the same type.
 
-    ``exact`` needs identical offsets; ``overlap`` any shared character, pairs
-    taken greedily by largest overlap so one long prediction cannot satisfy
-    two gold spans.
+    ``exact`` needs identical offsets; ``overlap`` any shared character. The
+    matching has maximum cardinality (one long prediction cannot satisfy two gold
+    spans, and no pair is lost to a greedy choice); larger overlaps are preferred.
     """
-    candidates: list[tuple[int, int, int]] = []
-    for gi, g in enumerate(gold):
+    options: list[list[int]] = []
+    for g in gold:
+        scored: list[tuple[int, int]] = []
         for pi, p in enumerate(predicted):
             if g.type != p.type:
                 continue
             if mode == "exact":
                 if (g.start, g.end) == (p.start, p.end):
-                    candidates.append((g.end - g.start, gi, pi))
+                    scored.append((g.end - g.start, pi))
             elif (size := _overlap(g, p)) > 0:
-                candidates.append((size, gi, pi))
-    candidates.sort(key=lambda c: (-c[0], c[1], c[2]))
-    used_gold: set[int] = set()
-    used_pred: set[int] = set()
-    pairs: list[tuple[int, int]] = []
-    for _, gi, pi in candidates:
-        if gi in used_gold or pi in used_pred:
-            continue
-        used_gold.add(gi)
-        used_pred.add(pi)
-        pairs.append((gi, pi))
-    return sorted(pairs)
+                scored.append((size, pi))
+        options.append([pi for _, pi in sorted(scored, key=lambda c: (-c[0], c[1]))])
+    owner: dict[int, int] = {}
+
+    def augment(gi: int, seen: set[int]) -> bool:
+        for pi in options[gi]:
+            if pi in seen:
+                continue
+            seen.add(pi)
+            if pi not in owner or augment(owner[pi], seen):
+                owner[pi] = gi
+                return True
+        return False
+
+    for gi in range(len(gold)):
+        augment(gi, set())
+    return sorted((gi, pi) for pi, gi in owner.items())
 
 
 def span_scores(
@@ -97,15 +103,17 @@ def span_scores(
     mode: MatchMode,
     *,
     supported: Iterable[str] | None = None,
+    types: Iterable[str] | None = None,
 ) -> dict[str, Any]:
     """Per-type and micro P/R/F1 over (gold, predicted) span lists.
 
     Only types present in the gold data are scored; predictions of other types
     are counted under ``unscored_predictions``. ``supported`` adds a second
-    micro average over the types the target claims to detect.
+    micro average over the types the target claims to detect. ``types`` widens
+    the scored vocabulary (a subset scored with its suite's types).
     """
     pairs = [(list(g), list(p)) for g, p in pairs]
-    gold_types = sorted({s.type for gold, _ in pairs for s in gold})
+    gold_types = sorted({s.type for gold, _ in pairs for s in gold} | set(types or ()))
     counts: dict[str, list[int]] = {t: [0, 0, 0] for t in gold_types}
     unscored: dict[str, int] = defaultdict(int)
     for gold, predicted in pairs:

@@ -170,3 +170,37 @@ def test_http_target_shapes_and_failures() -> None:
     with pytest.raises(EvalTargetError, match="503"):
         run(target, suites=("anonymization",))
     assert run(target, suites=("parse",))["suites"]["parse"]["status"] == "skipped"
+
+
+def test_overlap_matching_is_maximum_cardinality() -> None:
+    gold = [Span("PERSON", 22, 35), Span("PERSON", 37, 51)]
+    pred = [Span("PERSON", 22, 26), Span("PERSON", 27, 40)]
+    assert scorers.match_spans(gold, pred, "overlap") == [(0, 0), (1, 1)]
+    assert scorers.span_scores([(gold, pred)], "overlap")["micro"]["f1"] == 1.0
+
+
+def test_language_breakdown_counts_suite_types_absent_from_the_subset() -> None:
+    examples = datasets.load_pii(datasets.DEFAULT_DATA_DIR / "pii.jsonl")
+    gold = {ex.text: (ex.lang, list(ex.spans)) for ex in examples}
+    assert not any(s.type == "FR_SIREN" for lang, spans in gold.values() if lang == "en"
+                   for s in spans)
+
+    def detect(text: str) -> list[Span]:
+        lang, spans = gold[text]
+        return spans + ([Span("FR_SIREN", 0, 1)] if lang == "en" else [])
+
+    report = run(CallableTarget(detect=detect), suites=("pii",))
+    english = report["suites"]["pii"]["metrics"]["overlap_micro_by_lang"]["en"]
+    assert english["fp"] > 0
+    assert english["precision"] < 1.0
+
+
+def test_http_parse_rejects_a_response_without_text() -> None:
+    target = HttpTarget(
+        "http://platform:8000", transport=httpx.MockTransport(
+            lambda request: httpx.Response(200, json={})
+        ),
+    )
+    report_path = datasets.load_parse(datasets.DEFAULT_DATA_DIR / "parse.jsonl")[0].path
+    with pytest.raises(EvalTargetError, match="pages"):
+        target.parse(report_path)

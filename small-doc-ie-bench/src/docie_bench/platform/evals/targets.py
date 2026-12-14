@@ -226,8 +226,12 @@ class HttpTarget:
             raise EvalTargetError("parse response is not an object")
         if isinstance(body.get("text"), str):
             return str(body["text"])
-        pages = body.get("pages") or []
-        return "\n".join(str(p.get("text") or "") for p in pages if isinstance(p, dict))
+        pages = body.get("pages")
+        if not isinstance(pages, list) or not all(
+            isinstance(p, dict) and isinstance(p.get("text"), str) for p in pages
+        ):
+            raise EvalTargetError("parse response has neither 'text' nor pages[].text")
+        return "\n".join(p["text"] for p in pages)
 
 
 @dataclass

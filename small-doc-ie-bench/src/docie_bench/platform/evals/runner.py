@@ -42,10 +42,13 @@ def _pii_suite(target: Target, data_dir: Path) -> dict[str, Any]:
     supported = target.pii_types
     modes: tuple[scorers.MatchMode, ...] = ("exact", "overlap")
     metrics = {mode: scorers.span_scores(pairs, mode, supported=supported) for mode in modes}
+    vocabulary = {s.type for ex in examples for s in ex.spans}
     by_lang: dict[str, Any] = {}
     for lang in sorted({ex.lang for ex in examples}):
         subset = [pair for ex, pair in zip(examples, pairs, strict=True) if ex.lang == lang]
-        by_lang[lang] = scorers.span_scores(subset, "overlap", supported=supported)["micro"]
+        by_lang[lang] = scorers.span_scores(
+            subset, "overlap", supported=supported, types=vocabulary
+        )["micro"]
     return {
         "dataset": {**datasets.dataset_info(path), "examples": len(examples)},
         "metrics": {**metrics, "overlap_micro_by_lang": by_lang},
