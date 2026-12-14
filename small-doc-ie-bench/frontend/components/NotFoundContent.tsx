@@ -10,7 +10,7 @@ export function NotFoundContent() {
       <p className="text-5xl font-semibold text-accent">404</p>
       <h1 className="text-lg font-medium text-foreground">{t("Page not found")}</h1>
       <p className="max-w-sm text-sm text-muted-foreground">
-        {t("This route doesn't exist in DocIE Studio.")}
+        {t("This page doesn't exist on the platform.")}
       </p>
       <Link
         href="/"

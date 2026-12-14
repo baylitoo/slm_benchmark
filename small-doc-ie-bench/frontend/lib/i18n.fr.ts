@@ -71,7 +71,7 @@ export const FR_MESSAGES: Record<string, string> = {
   "Notifications": "Notifications",
   "Dismiss notification": "Fermer la notification",
   "Page not found": "Page introuvable",
-  "This route doesn't exist in DocIE Studio.": "Cette adresse n’existe pas dans DocIE Studio.",
+  "This page doesn't exist on the platform.": "Cette page n’existe pas sur la plateforme.",
   "Back to Studio": "Retour au Studio",
   "Switch to light mode": "Passer au thème clair",
   "Switch to dark mode": "Passer au thème sombre",
