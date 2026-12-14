@@ -36,6 +36,7 @@ RUN if [ -n "${LLAMA_REF}" ]; then \
       -DBUILD_SHARED_LIBS=OFF \
       -DLLAMA_CURL=OFF \
       -DGGML_NATIVE=OFF \
+      -DLLAMA_USE_PREBUILT_UI=OFF \
  && cmake --build /src/build --target llama-server -j "${LLAMA_BUILD_JOBS}"
 
 FROM python:3.11-slim-bookworm

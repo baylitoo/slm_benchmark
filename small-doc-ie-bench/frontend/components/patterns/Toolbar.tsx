@@ -22,7 +22,7 @@ export function Toolbar({
   const { t } = useI18n();
   return (
     <div className="mb-3 flex flex-wrap items-center gap-2">
-      <span className="inline-flex items-center gap-1.5 rounded-md border border-border bg-card px-2.5 py-1.5 text-xs font-medium text-muted-foreground">
+      <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
         <SlidersHorizontal className="h-3.5 w-3.5" />
         {t("Filters")}
       </span>

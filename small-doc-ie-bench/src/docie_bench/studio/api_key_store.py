@@ -294,7 +294,11 @@ def lookup_by_secret(api_key: str) -> tuple[str, str] | None:
             # milliseconds. The column exists to spot DORMANT keys, so minute
             # resolution is more than enough.
             now = utcnow()
-            if record.last_used_at is None or (now - record.last_used_at) > _LAST_USED_RESOLUTION:
+            last_used = record.last_used_at
+            if last_used is not None and last_used.tzinfo is None:
+                # SQLite returns the column naive; it was written as UTC.
+                last_used = last_used.replace(tzinfo=dt.UTC)
+            if last_used is None or (now - last_used) > _LAST_USED_RESOLUTION:
                 session.execute(
                     update(ApiKeyRecord)
                     .where(ApiKeyRecord.id == record.id)

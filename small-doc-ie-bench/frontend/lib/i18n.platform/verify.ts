@@ -1,1 +1,54 @@
-export const FR_VERIFY: Record<string, string> = {};
+export const FR_VERIFY: Record<string, string> = {
+  "Answer verification": "Vérification des réponses",
+  "Check model answers against their sources and flag unsupported claims.":
+    "Confrontez les réponses des modèles à leurs sources et signalez les affirmations non étayées.",
+  "Answer and sources": "Réponse et sources",
+  "Paste the model answer and the passages it should rely on.":
+    "Collez la réponse du modèle et les passages sur lesquels elle doit s'appuyer.",
+  "The answer produced by the model": "La réponse produite par le modèle",
+  "Source id": "Identifiant de la source",
+  "Source text": "Texte source",
+  "Source passage": "Passage source",
+  "Remove source": "Retirer la source",
+  "Add source": "Ajouter une source",
+  "Source ids must be unique.": "Les identifiants de source doivent être uniques.",
+  Method: "Méthode",
+  "Auto (escalate)": "Auto (escalade)",
+  Lexical: "Lexicale",
+  "NLI (reranker)": "NLI (reranker)",
+  "LLM judge": "Juge LLM",
+  "NLI model": "Modèle NLI",
+  "Judge model": "Modèle juge",
+  None: "Aucun",
+  "Auto checks figures and wording first, then sends only undecided claims to the NLI model, then to the judge.":
+    "Le mode auto vérifie d'abord les chiffres et la formulation, puis n'envoie que les affirmations indécises au modèle NLI, puis au juge.",
+  Verify: "Vérifier",
+  "No verification yet": "Aucune vérification pour l'instant",
+  "Each claim of the answer comes back as supported, contradicted or unsupported, with the source sentence that decides it.":
+    "Chaque affirmation de la réponse revient étayée, contredite ou non étayée, avec la phrase source qui en décide.",
+  Grounded: "Ancré",
+  Supported: "Étayée",
+  Contradicted: "Contredite",
+  Unsupported: "Non étayée",
+  Claims: "Affirmations",
+  "A model check failed; the cheaper verdict was kept: {error}":
+    "Une vérification par modèle a échoué ; le verdict moins coûteux a été conservé : {error}",
+  "Click a claim to see its evidence.": "Cliquez sur une affirmation pour voir ses preuves.",
+  "No claims found in the answer": "Aucune affirmation trouvée dans la réponse",
+  Evidence: "Preuves",
+  "Score {score} · checked by {method}": "Score {score} · vérifiée par {method}",
+  "No passage in the sources backs this claim.":
+    "Aucun passage des sources n'étaye cette affirmation.",
+  "Extraction and source": "Extraction et source",
+  "Check that every extracted value appears in the document text.":
+    "Vérifiez que chaque valeur extraite figure dans le texte du document.",
+  "Extraction result (JSON)": "Résultat d'extraction (JSON)",
+  "Document text (OCR or parsed)": "Texte du document (OCR ou analysé)",
+  "The extraction result is not valid JSON.": "Le résultat d'extraction n'est pas un JSON valide.",
+  "{grounded} of {total} fields grounded": "{grounded} champs ancrés sur {total}",
+  Field: "Champ",
+  Value: "Valeur",
+  Confidence: "Confiance",
+  "Not found": "Introuvable",
+  "No values to check": "Aucune valeur à vérifier",
+};

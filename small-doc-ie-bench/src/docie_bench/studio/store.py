@@ -555,6 +555,7 @@ class RunStore:
                     relkey = artifact.get("relkey") if isinstance(artifact, dict) else None
                     if relkey:
                         referenced.add(str(relkey))
+            referenced.update(_document_batch_relkeys(session))
 
         # Row-driven reclamation first: these are provably dead (their run is gone),
         # so they are reclaimed regardless of age.
@@ -577,6 +578,27 @@ class RunStore:
             "deleted_blobs": deleted_blobs,
             "retained_runs": survivors,
         }
+
+
+def _document_batch_relkeys(session: Session) -> set[str]:
+    """Inputs, results and produced files of document batch jobs (same blob store)."""
+    from sqlalchemy import inspect as sa_inspect
+
+    from docie_bench.platform.documents.batch_store import DocumentBatchItem
+
+    if not sa_inspect(session.get_bind()).has_table(DocumentBatchItem.__tablename__):
+        return set()
+    columns = (
+        DocumentBatchItem.input_relkey,
+        DocumentBatchItem.result_relkey,
+        DocumentBatchItem.output_relkey,
+    )
+    return {
+        str(key)
+        for row in session.execute(select(*columns))
+        for key in row
+        if key
+    }
 
 
 def _artifact_to_dict(artifact: StudioRunArtifact) -> dict[str, Any]:
