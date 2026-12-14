@@ -1,8 +1,10 @@
 """Durable workflow runs: one Inngest function, one ``step.run`` per step;
-steps that do not depend on each other are scheduled together."""
+steps that do not depend on each other are scheduled together, and a ``delay``
+step is a ``step.sleep``: the run is suspended, no worker waits."""
 
 from __future__ import annotations
 
+import datetime as dt
 from collections.abc import Sequence
 from typing import Any
 
@@ -11,6 +13,7 @@ import inngest
 from docie_bench.inngest.client import inngest_client
 from docie_bench.platform.workflows import run_store, runs_service
 from docie_bench.platform.workflows.contracts import RUN_REQUESTED_EVENT, RunRequest, WorkflowSpec
+from docie_bench.platform.workflows.executor import durable_sleep
 
 
 @inngest_client.create_function(
@@ -65,7 +68,14 @@ async def run_workflow_job(ctx: inngest.Context) -> dict[str, Any]:
         # cannot abort its siblings.
         return await ctx.group.parallel(calls)
 
-    final = await runs_service.drive_run(run_id, spec, wrap_step=wrap, run_batch=together)
+    async def sleep(step_id: str, seconds: float) -> None:
+        await ctx.step.sleep(step_id, dt.timedelta(seconds=seconds))
+
+    token = durable_sleep.set(sleep)
+    try:
+        final = await runs_service.drive_run(run_id, spec, wrap_step=wrap, run_batch=together)
+    finally:
+        durable_sleep.reset(token)
     return {"run_id": run_id, "status": final.status if final else "missing"}
 
 

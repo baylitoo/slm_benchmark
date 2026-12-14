@@ -29,6 +29,11 @@ Whether a ready step runs, in this order:
 4. In a dry run, a step that writes outside the platform is skipped with
    ``{"simulated": true, "would_send": <params, secrets masked>}`` as output.
 
+Two kinds run here, without a runner (``logic_steps``). ``condition`` evaluates
+its branch expressions unrendered, so a value never changes their shape.
+``delay`` waits through ``sleep`` when the runtime has a durable one (Inngest's
+``step.sleep``), else in-process for short waits only; a dry run does not wait.
+
 The run fails on the first failed step: steps of the same wave finish and are
 recorded, nothing later starts. A malformed graph or ``when`` fails the run
 before any step runs.
@@ -42,9 +47,10 @@ import importlib
 import json
 import re
 from collections.abc import Awaitable, Callable, Mapping, Sequence
+from contextvars import ContextVar
 from typing import Any, Final, Protocol
 
-from docie_bench.platform.workflows import conditions
+from docie_bench.platform.workflows import conditions, logic_steps
 from docie_bench.platform.workflows.contracts import (
     RunRecord,
     StepResult,
@@ -74,6 +80,10 @@ StepWrapper = Callable[[str, Callable[[], Awaitable[dict[str, Any]]]], Awaitable
 StepCall = Callable[[], Awaitable[Any]]
 # Runs the steps of one wave together and returns their results in order.
 StepBatch = Callable[[tuple[StepCall, ...]], Awaitable[Sequence[Any]]]
+# Waits ``seconds`` under a step id, surviving a restart of the worker.
+StepSleep = Callable[[str, float], Awaitable[None]]
+# The durable sleep of the runtime driving this run, when ``execute`` gets none.
+durable_sleep: ContextVar[StepSleep | None] = ContextVar("workflow_durable_sleep", default=None)
 
 
 class DefinitionSource(Protocol):
@@ -128,16 +138,27 @@ async def run_step(
     """One step as a JSON-safe ``StepResult`` dump; never raises."""
     started = utcnow()
     try:
-        runner = runners.get(step.kind)
-        if runner is None:
-            raise StepError(f"no runner for step kind '{step.kind}'")
-        params = render(step.params, _context(inputs, done))
-        output = await runner(params)
+        context = _context(inputs, done)
+        if step.kind == "condition":
+
+            def lookup(path: str) -> Any:
+                try:
+                    return _resolve(path, context)
+                except StepError as exc:
+                    raise LookupError(path) from exc
+
+            output = logic_steps.choose_branch(step.params, lookup)
+        else:
+            runner = runners.get(step.kind)
+            if runner is None:
+                raise StepError(f"no runner for step kind '{step.kind}'")
+            output = await runner(render(step.params, context))
         result = StepResult(
             id=step.id, status="succeeded", output=output, started_at=started, finished_at=utcnow()
         )
     except Exception as exc:  # noqa: BLE001 - every failure becomes the step's error
-        message = str(exc) if isinstance(exc, StepError) else f"{type(exc).__name__}: {exc}"
+        known = isinstance(exc, StepError | logic_steps.LogicError)
+        message = str(exc) if known else f"{type(exc).__name__}: {exc}"
         result = StepResult(
             id=step.id,
             status="failed",
@@ -146,6 +167,67 @@ async def run_step(
             finished_at=utcnow(),
         )
     return result.model_dump(mode="json")
+
+
+def _delay_call(
+    step: StepSpec,
+    inputs: dict[str, Any],
+    done: Sequence[StepResult],
+    wrap_step: StepWrapper | None,
+    sleep: StepSleep | None,
+    dry_run: bool,
+) -> StepCall:
+    """A ``delay`` step: plan the wait, wait, record. The wait itself is never
+    inside a memoized step, so a durable runtime can suspend the run on it."""
+
+    async def memo(name: str, fn: Callable[[], Awaitable[dict[str, Any]]]) -> dict[str, Any]:
+        found = await (fn() if wrap_step is None else wrap_step(name, fn))
+        return dict(found)
+
+    async def plan() -> dict[str, Any]:
+        planned: dict[str, Any] = {"started_at": utcnow().isoformat()}
+        try:
+            params = render(step.params, _context(inputs, done))
+            seconds = logic_steps.delay_seconds(params)
+            if not dry_run and sleep is None and seconds > logic_steps.IN_PROCESS_MAX_DELAY_SECONDS:
+                limit = int(logic_steps.IN_PROCESS_MAX_DELAY_SECONDS)
+                raise StepError(
+                    f"delays longer than {limit} s need the queue: this run is executing "
+                    f"in-process, start it with Inngest configured to wait {params['duration']}"
+                )
+            planned.update(duration=str(params["duration"]).strip(), seconds=seconds)
+        except (StepError, logic_steps.LogicError) as exc:
+            planned["error"] = str(exc)
+        return planned
+
+    async def call() -> dict[str, Any]:
+        planned = await memo(f"step-{step.id}-start", plan)
+        started = dt.datetime.fromisoformat(planned["started_at"])
+        error = planned.get("error")
+        if error is None and not dry_run:
+            if sleep is not None:
+                await sleep(f"step-{step.id}-sleep", float(planned["seconds"]))
+            else:
+                await asyncio.sleep(float(planned["seconds"]))
+
+        async def finish() -> dict[str, Any]:
+            if error is not None:
+                result = _failed(step.id, str(error)).model_copy(update={"started_at": started})
+            else:
+                output = {"duration": planned["duration"], "seconds": planned["seconds"]}
+                result = StepResult(
+                    id=step.id,
+                    status="succeeded",
+                    output={**output, "simulated": True} if dry_run else output,
+                    reason="dry run: the delay was not waited" if dry_run else None,
+                    started_at=started,
+                    finished_at=utcnow(),
+                )
+            return result.model_dump(mode="json")
+
+        return await memo(f"step-{step.id}", finish)
+
+    return call
 
 
 def _strings(value: Any) -> list[str]:
@@ -241,7 +323,12 @@ def _call(
     done: Sequence[StepResult],
     runners: Runners,
     wrap_step: StepWrapper | None,
+    sleep: StepSleep | None = None,
+    dry_run: bool = False,
 ) -> StepCall:
+    if step.kind == "delay":
+        return _delay_call(step, inputs, done, wrap_step, sleep, dry_run)
+
     async def call() -> dict[str, Any]:
         return await run_step(step, inputs, done, runners)
 
@@ -262,6 +349,7 @@ async def execute(
     record: RunRecord | None = None,
     wrap_step: StepWrapper | None = None,
     run_batch: StepBatch | None = None,
+    sleep: StepSleep | None = None,
     on_update: Callable[[RunRecord], Awaitable[None] | None] | None = None,
     is_cancelled: Callable[[], Awaitable[bool]] | None = None,
     dry_run: bool | None = None,
@@ -270,7 +358,9 @@ async def execute(
 
     ``wrap_step`` lets a durable runtime memoize each step (Inngest's
     ``step.run``) and ``run_batch`` start a wave's steps together (default:
-    ``asyncio.gather``); ``on_update`` persists progress after every wave;
+    ``asyncio.gather``); ``sleep`` is the durable wait of ``delay`` steps
+    (default: ``durable_sleep``, else in-process and capped);
+    ``on_update`` persists progress after every wave;
     ``is_cancelled`` is checked before every wave. ``dry_run`` defaults to the
     record's own flag.
     """
@@ -279,6 +369,8 @@ async def execute(
     )
     if dry_run is None:
         dry_run = base.dry_run
+    if sleep is None:
+        sleep = durable_sleep.get()
     run = base.model_copy(
         update={"status": "running", "input": inputs, "steps": [], "dry_run": dry_run}
     )
@@ -337,8 +429,9 @@ async def execute(
         to_run = [s for s in ready if s.id not in outcomes]
         # A step that failed on its condition stops the wave before it starts.
         if to_run and not any(o.status == "failed" for o in outcomes.values()):
-
-            calls = tuple(_call(step, inputs, done, runners, wrap_step) for step in to_run)
+            calls = tuple(
+                _call(step, inputs, done, runners, wrap_step, sleep, dry_run) for step in to_run
+            )
             if len(calls) == 1:
                 raws: Sequence[Any] = [await calls[0]()]
             else:

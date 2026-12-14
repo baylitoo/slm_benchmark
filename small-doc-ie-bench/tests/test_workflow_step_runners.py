@@ -366,6 +366,11 @@ CATALOG_PARAMS: dict[str, dict[str, Any]] = {
     "agent": {"name": "invoice-helper", "input": "What is due?"},
     "http": {"url": "https://hooks.example.test/in", "method": "PUT", "body": '{"ok": true}'},
     "deliver": {"connector": "erp-hook", "payload": '{"ok": true}'},
+    "condition": {
+        "branches": [{"name": "big", "when": "{{input.total}} >= 1000"}],
+        "default": "else",
+    },
+    "delay": {"duration": "30s"},
 }
 WIRE: dict[str, tuple[str, dict[str, Any]]] = {
     "parse": ("/v1/documents/parse", {"strategy": "liteparse"}),
