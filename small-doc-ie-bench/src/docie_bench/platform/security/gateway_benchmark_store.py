@@ -197,16 +197,19 @@ def cancel_requested(run_id: str) -> bool:
 
 
 def overview() -> dict[str, Any]:
-    """``current``: the run in progress; ``latest``: the last one with results."""
+    """``current``: the run in progress; ``latest``: the last one with results;
+    ``failed``: a failed run newer than ``latest``."""
     with _memory_lock, session_scope() as session:
         current: dict[str, Any] | None = None
         latest: dict[str, Any] | None = None
+        failed: dict[str, Any] | None = None
         for row in _rows(session):
+            if row.status == RUNNING and _is_stale(row):
+                _expire(row)
             if row.status == RUNNING:
-                if _is_stale(row):
-                    _expire(row)
-                elif current is None:
-                    current = _view(row)
+                current = current or _view(row)
             elif latest is None and row.result_json:
                 latest = _view(row)
-        return {"current": current, "latest": latest}
+            elif latest is None and failed is None and row.status == "failed":
+                failed = _view(row)
+        return {"current": current, "latest": latest, "failed": failed}

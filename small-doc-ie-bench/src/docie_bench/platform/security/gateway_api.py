@@ -369,12 +369,10 @@ def start_benchmark(
 @router.get("/gateway/benchmark/latest")
 def latest_benchmark(tenant: TenantDependency) -> dict[str, Any]:
     """``latest``: the last run with results (null before the first one);
-    ``current``: the run in progress, with ``progress``."""
+    ``current``: the run in progress, with ``progress``; ``failed``: a failed
+    run more recent than ``latest``."""
     overview = gateway_benchmark_store.overview()
-    return {
-        "latest": _run_view(overview["latest"]),
-        "current": _run_view(overview["current"]),
-    }
+    return {name: _run_view(overview[name]) for name in ("latest", "current", "failed")}
 
 
 @router.get("/gateway/benchmark/{run_id}")

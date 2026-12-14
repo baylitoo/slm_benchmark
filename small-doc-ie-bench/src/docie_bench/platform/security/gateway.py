@@ -86,11 +86,14 @@ class Timing:
             return round(seconds * 1000, 3)
 
         total = self.total if self.total is not None else self.elapsed()
+        named = self.mask + self.guardrails + self.policy + self.restore
         out: dict[str, Any] = {
             "mask": ms(self.mask),
             "guardrails": ms(self.guardrails),
             "policy": ms(self.policy),
             "restore": ms(self.restore),
+            # Egress check, upstream lookup, wire translation.
+            "other": ms(max(self.overhead() - named, 0.0)),
             "overhead": ms(self.overhead()),
             "upstream": ms(self.upstream),
             "total": ms(total),
@@ -949,8 +952,8 @@ async def restored_stream(
 ) -> AsyncIterator[bytes]:
     """Re-emit the provider stream as OpenAI SSE with placeholders restored.
 
-    With ``timing`` the stream ends on one extra chunk (empty ``choices``)
-    whose ``adbi_gateway.timing_ms`` carries the final durations."""
+    With ``timing`` the stream ends on one extra chunk (empty delta) whose
+    ``adbi_gateway.timing_ms`` carries the final durations."""
     active = placeholders if restore else {}
     opened = now()
     ttfb = timing.upstream if timing is not None else 0.0
@@ -972,6 +975,7 @@ async def restored_stream(
     arguments: dict[tuple[int, int], StreamRestorer] = {}
     outcome = "allow"
     first = True
+    last_id: Any = None
 
     def flush_choice(index: int) -> tuple[str, list[dict[str, Any]]]:
         text = restored(content.pop(index), None) if index in content else ""
@@ -1011,6 +1015,7 @@ async def restored_stream(
             if first:
                 chunk["adbi_gateway"] = extension
                 first = False
+            last_id = chunk.get("id") or last_id
             yield _sse(chunk)
         tail: list[dict[str, Any]] = []
         for index in sorted({*content, *(k[0] for k in arguments)}):
@@ -1033,11 +1038,13 @@ async def restored_stream(
             yield _sse(final)
         if timing is not None:
             settle()
+            # One empty choice: clients that read chunk.choices[0] keep working.
             yield _sse(
                 {
+                    "id": last_id,
                     "object": "chat.completion.chunk",
                     "model": model,
-                    "choices": [],
+                    "choices": [{"index": 0, "delta": {}, "finish_reason": None}],
                     "adbi_gateway": {**extension, "timing_ms": timing.as_ms()},
                 }
             )

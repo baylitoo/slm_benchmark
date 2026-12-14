@@ -88,7 +88,10 @@ export function TimingBar({ timing }: { timing: GatewayTiming }) {
           {t("Gateway")} {formatMs(timing.overhead)}
         </span>{" "}
         ({t("masking")} {formatMs(timing.mask)}, {t("guardrails")} {formatMs(timing.guardrails)},{" "}
-        {t("restore")} {formatMs(timing.restore)})
+        {t("restore")} {formatMs(timing.restore)}
+        {(timing.other ?? 0) + timing.policy >= 0.5 &&
+          `, ${t("policy and routing")} ${formatMs((timing.other ?? 0) + timing.policy)}`}
+        )
         {timing.upstream > 0 && (
           <>
             {" · "}
@@ -102,7 +105,8 @@ export function TimingBar({ timing }: { timing: GatewayTiming }) {
 
 function LatencyChart({ configs }: { configs: BenchmarkConfiguration[] }) {
   const { t } = useI18n();
-  const series = configs.filter((c) => measured(c).length > 0).slice(0, CHART_SERIES);
+  const plottable = configs.filter((c) => measured(c).length > 0);
+  const series = plottable.slice(0, CHART_SERIES);
   const points = series.flatMap(measured);
   if (points.length === 0) return null;
   const width = 640;
@@ -219,6 +223,14 @@ function LatencyChart({ configs }: { configs: BenchmarkConfiguration[] }) {
           </li>
         ))}
       </ul>
+      {plottable.length > series.length && (
+        <p className="mt-2 text-xs text-muted-foreground">
+          {t("The chart shows the first {n} configurations; the table lists all of them.").replace(
+            "{n}",
+            String(series.length),
+          )}
+        </p>
+      )}
     </div>
   );
 }
@@ -417,6 +429,7 @@ export function GatewayLatency({ active, upstreams }: { active: boolean; upstrea
   const [error, setError] = useState<string | null>(null);
   const current = overview.data?.current ?? null;
   const latest = overview.data?.latest ?? null;
+  const failed = overview.data?.failed ?? null;
   const reload = overview.reload;
 
   useEffect(() => {
@@ -466,12 +479,20 @@ export function GatewayLatency({ active, upstreams }: { active: boolean; upstrea
     <div className="space-y-5">
       <Card
         title="Added latency by context length"
-        subtitle="Time the gateway itself adds to a request on this server (guardrails, detection and masking, restore), measured on synthetic conversations without calling any provider. Tokens are estimated as characters / 4."
+        subtitle="Time the gateway's guardrails, detection and masking, and restore add to a request on this server, measured on synthetic conversations without calling any provider. Tokens are estimated as characters / 4."
         actions={runButton}
       >
         {error && (
           <Alert tone="err" className="mb-3">
             {error}
+          </Alert>
+        )}
+        {failed && !current && (
+          <Alert tone="err" className="mb-3">
+            {t("The last benchmark run failed ({error}).").replace(
+              "{error}",
+              failed.error ?? "error",
+            )}
           </Alert>
         )}
         {overview.error && !overview.data ? (

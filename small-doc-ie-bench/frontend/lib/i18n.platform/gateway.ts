@@ -53,8 +53,12 @@ export const FR_GATEWAY: Record<string, string> = {
   Gateway: "Passerelle",
   Latency: "Latence",
   "Added latency by context length": "Latence ajoutée selon la taille du contexte",
-  "Time the gateway itself adds to a request on this server (guardrails, detection and masking, restore), measured on synthetic conversations without calling any provider. Tokens are estimated as characters / 4.":
-    "Temps que la passerelle ajoute elle-même à une requête sur ce serveur (garde-fous, détection et masquage, restauration), mesuré sur des conversations synthétiques sans appeler aucun fournisseur. Les tokens sont estimés à caractères / 4.",
+  "Time the gateway's guardrails, detection and masking, and restore add to a request on this server, measured on synthetic conversations without calling any provider. Tokens are estimated as characters / 4.":
+    "Temps que les garde-fous, la détection et le masquage, puis la restauration de la passerelle ajoutent à une requête sur ce serveur, mesuré sur des conversations synthétiques sans appeler aucun fournisseur. Les tokens sont estimés à caractères / 4.",
+  "policy and routing": "politique et routage",
+  "The chart shows the first {n} configurations; the table lists all of them.":
+    "Le graphique montre les {n} premières configurations ; le tableau les liste toutes.",
+  "The last benchmark run failed ({error}).": "Le dernier benchmark a échoué ({error}).",
   "No benchmark run on this server yet": "Aucun benchmark exécuté sur ce serveur pour l'instant",
   "Run the benchmark to measure what masking adds on this deployment.":
     "Lancez le benchmark pour mesurer ce que le masquage ajoute sur ce déploiement.",

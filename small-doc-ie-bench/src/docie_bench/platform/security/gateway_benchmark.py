@@ -19,7 +19,7 @@ import random
 import threading
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 import httpx
 from pydantic import BaseModel, Field
@@ -36,7 +36,9 @@ from docie_bench.platform.security.gateway import (
 logger = logging.getLogger(__name__)
 
 DEFAULT_SIZES = (1_000, 4_000, 16_000, 32_000, 64_000, 128_000)
+MIN_TOKENS, MAX_TOKENS = 100, 1_000_000
 MESSAGE_TOKENS = 2_000
+PROBE_SECONDS = 20.0
 # The guardrails classifier surface accepts at most this much text per call.
 CLASSIFIER_MAX_CHARS = 200_000
 PROBE_TEXT = "Camille Martin (camille.martin@acme.fr) asked for the March invoice."
@@ -45,7 +47,9 @@ GuardrailMode = Literal["off", "heuristics", "classifier"]
 
 
 class BenchmarkParams(BaseModel):
-    sizes: list[int] = Field(default_factory=lambda: list(DEFAULT_SIZES), min_length=1)
+    sizes: list[Annotated[int, Field(ge=MIN_TOKENS, le=MAX_TOKENS)]] = Field(
+        default_factory=lambda: list(DEFAULT_SIZES), min_length=1, max_length=12
+    )
     repetitions: int = Field(default=5, ge=1, le=50)
     warmup: int = Field(default=1, ge=0, le=5)
     budget_seconds: float = Field(default=120.0, ge=5.0, le=900.0)
@@ -304,9 +308,21 @@ def _classifier(client: httpx.AsyncClient) -> ClassifyFn:
     return classify
 
 
-async def discover(classify: ClassifyFn, notes: list[str]) -> list[Configuration]:
+async def discover(
+    classify: ClassifyFn,
+    notes: list[str],
+    *,
+    deadline: float | None = None,
+    should_cancel: Callable[[], bool] | None = None,
+) -> list[Configuration]:
     """Configurations this server can run: one short probe per live encoder
-    deployment decides whether it works as a PII guard and/or a classifier."""
+    deployment decides whether it works as a PII guard and/or a classifier.
+    Probes stop at ``deadline`` (gateway clock) or on cancel."""
+
+    async def probe(call: Awaitable[Any]) -> None:
+        left = PROBE_SECONDS if deadline is None else min(PROBE_SECONDS, deadline - gateway.now())
+        await asyncio.wait_for(call, timeout=max(left, 0.001))
+
     from docie_bench.platform.security import detection
 
     try:
@@ -322,14 +338,21 @@ async def discover(classify: ClassifyFn, notes: list[str]) -> list[Configuration
     guards: list[str] = []
     classifiers: list[str] = []
     for name in models:
+        if (should_cancel is not None and should_cancel()) or (
+            deadline is not None and gateway.now() >= deadline
+        ):
+            notes.append(f"{name} was not probed: the run stopped first.")
+            continue
         try:
-            await detection.detect_async(PROBE_TEXT, analyzers=("model",), guard_model=name)
+            await probe(
+                detection.detect_async(PROBE_TEXT, analyzers=("model",), guard_model=name)
+            )
             guards.append(name)
         except Exception as exc:  # noqa: BLE001
             notes.append(f"{name} is not usable as a PII guard ({type(exc).__name__}).")
         if gateway.guardrails_available():
             try:
-                await classify(PROBE_TEXT, name)
+                await probe(classify(PROBE_TEXT, name))
                 classifiers.append(name)
             except Exception as exc:  # noqa: BLE001
                 notes.append(
@@ -491,7 +514,9 @@ async def run_benchmark(
     async with httpx.AsyncClient() as client:
         classify = classify or _classifier(client)
         if configs is None:
-            configs = await discover(classify, notes)
+            configs = await discover(
+                classify, notes, deadline=deadline, should_cancel=should_cancel
+            )
         run = _Run(params.model_copy(update={"sizes": sizes}), configs, notes)
         per_token: dict[str, float] = {}
         stopped: dict[str, str] = {}

@@ -67,6 +67,8 @@ export interface GatewayTiming {
   guardrails: number;
   policy: number;
   restore: number;
+  /** Egress check, upstream lookup, wire translation. */
+  other?: number;
   overhead: number;
   upstream: number;
   /** Time to the provider's first byte. */
@@ -174,6 +176,8 @@ export interface BenchmarkOverview {
   /** Last run with results on this server; null before the first one. */
   latest: BenchmarkRun | null;
   current: BenchmarkRun | null;
+  /** A failed run more recent than `latest`. */
+  failed?: BenchmarkRun | null;
 }
 
 const BASE = "/v1/security/gateway";

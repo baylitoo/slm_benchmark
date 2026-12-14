@@ -167,6 +167,7 @@ def test_response_reports_each_phase_and_overhead_excludes_the_provider(
         "guardrails": pytest.approx(4.0),
         "policy": 0.0,
         "restore": pytest.approx(2.0),
+        "other": pytest.approx(0.0, abs=1e-6),
         "overhead": pytest.approx(16.0),
         "upstream": pytest.approx(500.0),
         "upstream_ttfb": pytest.approx(500.0),
@@ -241,7 +242,8 @@ def test_stream_sends_pre_provider_overhead_in_headers_and_final_timings_last(
     assert text == f"Hi {EMAIL}"
     assert "timing_ms" not in chunks[0]["adbi_gateway"]
     last = chunks[-1]
-    assert last["choices"] == []
+    assert last["choices"] == [{"index": 0, "delta": {}, "finish_reason": None}]
+    assert last["id"] == "c1"
     assert last["adbi_gateway"]["masked_counts"] == {"EMAIL": 1}
     timing = last["adbi_gateway"]["timing_ms"]
     assert timing["mask"] == pytest.approx(10.0)
@@ -465,7 +467,11 @@ def test_benchmark_api_runs_in_background_and_serves_the_latest_result(
     assert client.get("/v1/security/gateway/benchmark/latest", headers=ACME).json() == {
         "latest": None,
         "current": None,
+        "failed": None,
     }
+    for sizes in ([0], [5_000_000], []):
+        bad = client.post("/v1/security/gateway/benchmark", headers=ACME, json={"sizes": sizes})
+        assert bad.status_code == 422
 
     started = client.post(
         "/v1/security/gateway/benchmark",
@@ -508,3 +514,48 @@ def test_benchmark_is_one_at_a_time_and_needs_a_manager(client: TestClient) -> N
     with pytest.raises(HTTPException) as denied:
         gateway_api.start_benchmark(client_key, None)
     assert denied.value.status_code == 403
+
+
+def test_one_measurement_runs_the_real_rules_and_heuristics_path(clock: Clock) -> None:
+    """The clock is frozen: this checks the wiring, it measures nothing."""
+    messages = gateway_benchmark.conversation(1000)
+    config = Configuration(guardrails="heuristics")
+
+    async def classify(text: str, model: str) -> None:
+        raise AssertionError("no classifier in this configuration")
+
+    sample = asyncio.run(
+        gateway_benchmark.measure_once(
+            config,
+            messages,
+            analyze=gateway.build_analyzer(config.options()),
+            classify=classify,
+        )
+    )
+    assert sample.spans > 0
+    assert sample.overhead == 0.0
+
+
+def test_discovery_stops_probing_at_the_deadline(
+    clock: Clock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        detection, "list_guard_models", lambda: [{"name": "gliner-multi-pii", "model": "x"}]
+    )
+
+    async def classify(text: str, model: str) -> None:
+        raise AssertionError("probed past the deadline")
+
+    notes: list[str] = []
+    configs = asyncio.run(gateway_benchmark.discover(classify, notes, deadline=clock.t))
+    assert [c.id for c in configs] == ["rules|off", "rules|heuristics"]
+    assert notes == ["gliner-multi-pii was not probed: the run stopped first."]
+
+
+def test_a_failed_run_is_reported_until_a_newer_result_exists(client: TestClient) -> None:
+    run = store.create_run({"budget_seconds": 120}, requested_by="acme")
+    assert run is not None
+    store.update_run(run["id"], status="failed", error="RuntimeError")
+    overview = client.get("/v1/security/gateway/benchmark/latest", headers=ACME).json()
+    assert overview["latest"] is None
+    assert (overview["failed"]["id"], overview["failed"]["error"]) == (run["id"], "RuntimeError")
