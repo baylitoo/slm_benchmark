@@ -9,8 +9,18 @@ export const DONE: unique symbol = Symbol("done");
 export class SSEDecoder {
   private buffer = "";
   private data: string[] = [];
+  private pending: unknown;
+
+  /** Throw an error frame held back so the events before it were delivered first. */
+  raisePending(): void {
+    if (this.pending === undefined) return;
+    const error = this.pending;
+    this.pending = undefined;
+    throw error;
+  }
 
   feed(chunk: string): Array<unknown | typeof DONE> {
+    this.raisePending();
     this.buffer += chunk;
     const out: Array<unknown | typeof DONE> = [];
     let newline: number;
@@ -20,7 +30,14 @@ export class SSEDecoder {
       // A lone trailing "\r" may be the first half of "\r\n": wait for more.
       if (width === 1 && this.buffer[newline] === "\r" && newline === this.buffer.length - 1) break;
       this.buffer = this.buffer.slice(newline + width);
-      const event = this.line(line);
+      let event: unknown | typeof DONE | undefined;
+      try {
+        event = this.line(line);
+      } catch (error) {
+        if (out.length === 0) throw error;
+        this.pending = error;
+        return out;
+      }
       if (event !== undefined) out.push(event);
     }
     return out;
@@ -28,6 +45,7 @@ export class SSEDecoder {
 
   /** Flush whatever is left when the stream ends without a blank line. */
   close(): Array<unknown | typeof DONE> {
+    if (this.pending !== undefined) return [];
     const out: Array<unknown | typeof DONE> = [];
     if (this.buffer) {
       const event = this.line(this.buffer.replace(/\r$/, ""));

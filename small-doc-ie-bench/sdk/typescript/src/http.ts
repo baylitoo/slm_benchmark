@@ -91,6 +91,11 @@ class Deadline {
     }
   }
 
+  /** Disarm until the next `touch()`: time spent outside a network read is not idle time. */
+  pause(): void {
+    clearTimeout(this.timer);
+  }
+
   clear(): void {
     clearTimeout(this.timer);
     this.outer?.removeEventListener("abort", this.onAbort);
@@ -217,11 +222,13 @@ export class HTTP {
       for (;;) {
         deadline.touch();
         const { done, value } = await reader.read();
+        deadline.pause();
         const events = done ? sse.feed(decoder.decode()).concat(sse.close()) : sse.feed(decoder.decode(value, { stream: true }));
         for (const event of events) {
           if (event === DONE) return;
           yield parse(event);
         }
+        sse.raisePending();
         if (done) return;
       }
     } catch (error) {

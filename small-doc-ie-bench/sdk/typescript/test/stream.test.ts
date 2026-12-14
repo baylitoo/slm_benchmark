@@ -86,3 +86,46 @@ describe("chat.completions stream", () => {
     expect(bodyJson(calls[0]!)).toMatchObject({ model: "lfm2.5-350m", stream: true });
   });
 });
+
+describe("stream delivery", () => {
+  it("delivers events before an error frame in the same chunk", async () => {
+    const { client } = mockClient(() =>
+      sse([
+        'data: {"type":"delta","text":"{\\"inv"}\n\n' +
+          'data: {"type":"error","error":{"message":"OCR failed"}}\n\n',
+      ]),
+    );
+    const seen: string[] = [];
+    const error = await (async () => {
+      for await (const event of client.extract.stream({ text: "x" })) seen.push(event.type);
+    })().catch((e: unknown) => e);
+    expect(seen).toEqual(["delta"]);
+    expect(error).toBeInstanceOf(StreamError);
+  });
+
+  it("does not time out while the consumer handles an event", async () => {
+    const encoder = new TextEncoder();
+    const frames = ['data: {"type":"delta","text":"a"}\n\n', 'data: {"type":"delta","text":"b"}\n\n'];
+    const { client } = mockClient((req) => {
+      let i = 0;
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          req.signal?.addEventListener("abort", () =>
+            controller.error(new DOMException("aborted", "AbortError")),
+          );
+        },
+        pull(controller) {
+          if (i < frames.length) controller.enqueue(encoder.encode(frames[i++]));
+          else controller.close();
+        },
+      });
+      return new Response(body, { headers: { "Content-Type": "text/event-stream" } });
+    });
+    const texts: string[] = [];
+    for await (const event of client.extract.stream({ text: "x" }, { timeoutMs: 30 })) {
+      if (event.type === "delta") texts.push(event.text);
+      await new Promise((resolve) => setTimeout(resolve, 80));
+    }
+    expect(texts).toEqual(["a", "b"]);
+  });
+});
