@@ -245,6 +245,10 @@ class StreamRestorer:
 # ---------------------------------------------------------------------------
 
 
+def guardrails_available() -> bool:
+    return _optional("docie_bench.platform.security.guardrails") is not None
+
+
 def run_guardrails(text: str, options: GuardrailOptions) -> dict[str, Any]:
     guardrails = _optional("docie_bench.platform.security.guardrails")
     if guardrails is None:
@@ -568,7 +572,20 @@ async def complete(
         raise _network_error(exc, upstream) from exc
     if response.status_code >= 400:
         raise _upstream_error(response, upstream)
-    payload = response.json()
+    try:
+        payload = response.json()
+    except ValueError as exc:
+        raise GatewayError(
+            f"upstream {upstream.name!r} returned a non-JSON answer",
+            status_code=502,
+            error_type="upstream_error",
+        ) from exc
+    if not isinstance(payload, dict):
+        raise GatewayError(
+            f"upstream {upstream.name!r} returned an unexpected answer",
+            status_code=502,
+            error_type="upstream_error",
+        )
     return from_anthropic(payload) if upstream.kind == "anthropic" else payload
 
 

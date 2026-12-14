@@ -19,7 +19,6 @@ export const FR_GATEWAY: Record<string, string> = {
   Provider: "Fournisseur",
   "Base URL": "URL de base",
   "Required for an OpenAI-compatible provider.": "Obligatoire pour un fournisseur compatible OpenAI.",
-  "API key": "Clé d'API",
   "Leave empty to keep the stored key. Keys are encrypted and never shown again.":
     "Laissez vide pour conserver la clé enregistrée. Les clés sont chiffrées et jamais réaffichées.",
   "Encrypted at rest and never shown again.": "Chiffrée au repos et jamais réaffichée.",
@@ -27,16 +26,14 @@ export const FR_GATEWAY: Record<string, string> = {
   "Allowed models": "Modèles autorisés",
   "Comma separated, * wildcards. Empty = any.":
     "Séparés par des virgules, jokers * acceptés. Vide = tous.",
-  Any: "Tous",
-  Stored: "Enregistrée",
-  None: "Aucune",
+  "Any model": "Tous les modèles",
+  "Key stored": "Clé enregistrée",
+  "No key": "Aucune clé",
+  "Guardrails are not available on this server.": "Les garde-fous ne sont pas disponibles sur ce serveur.",
   "API_KEY_ENCRYPTION_KEY is not set: provider keys cannot be stored until it is configured.":
     "API_KEY_ENCRYPTION_KEY n'est pas définie : impossible d'enregistrer des clés de fournisseur tant qu'elle n'est pas configurée.",
-  Playground: "Bac à sable",
   "See exactly what leaves your perimeter and what comes back.":
     "Voyez exactement ce qui sort de votre périmètre et ce qui revient.",
-  Model: "Modèle",
-  Prompt: "Prompt",
   "Block prompt injection": "Bloquer les injections de prompt",
   "Preview masked request": "Prévisualiser la requête masquée",
   "Send through gateway": "Envoyer via la passerelle",

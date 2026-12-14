@@ -45,6 +45,7 @@ describe("Gateway", () => {
       upstreams: [UPSTREAM],
       encryption_configured: true,
       default_base_urls: { openai: "https://api.openai.com/v1" },
+      guardrails_available: true,
     });
     vi.mocked(api.dryRunUpstream).mockResolvedValue({
       upstream: "claude",

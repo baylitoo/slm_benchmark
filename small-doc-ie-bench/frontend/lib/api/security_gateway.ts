@@ -37,6 +37,8 @@ export interface UpstreamList {
   /** False when API_KEY_ENCRYPTION_KEY is unset: saving a key will 503. */
   encryption_configured: boolean;
   default_base_urls: Record<string, string>;
+  /** False until the guardrails module is installed: requesting guardrails would 503. */
+  guardrails_available: boolean;
 }
 
 export interface ChatMessage {

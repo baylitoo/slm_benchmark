@@ -310,12 +310,19 @@ function Pane({ title, testId, children }: { title: string; testId: string; chil
   );
 }
 
-function Playground({ upstreams }: { upstreams: Upstream[] }) {
+function Playground({
+  upstreams,
+  guardrailsAvailable,
+}: {
+  upstreams: Upstream[];
+  guardrailsAvailable: boolean;
+}) {
   const { t } = useI18n();
   const [selected, setSelected] = useState("");
   const [model, setModel] = useState("");
   const [prompt, setPrompt] = useState(SAMPLE);
-  const [guard, setGuard] = useState(true);
+  const [guardChoice, setGuard] = useState(true);
+  const guard = guardrailsAvailable && guardChoice;
   const [busy, setBusy] = useState<"preview" | "send" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [dry, setDry] = useState<DryRun | null>(null);
@@ -377,6 +384,8 @@ function Playground({ upstreams }: { upstreams: Upstream[] }) {
             <Checkbox
               label="Block prompt injection"
               checked={guard}
+              disabled={!guardrailsAvailable}
+              hint={guardrailsAvailable ? undefined : "Guardrails are not available on this server."}
               onChange={(e) => setGuard(e.target.checked)}
             />
           </div>
@@ -501,7 +510,7 @@ export function Gateway({ active }: { active: boolean }) {
         u.allowed_models.length ? (
           <span className="text-xs">{u.allowed_models.join(", ")}</span>
         ) : (
-          <span className="text-xs text-muted-foreground">{t("Any")}</span>
+          <span className="text-xs text-muted-foreground">{t("Any model")}</span>
         ),
     },
     {
@@ -509,9 +518,9 @@ export function Gateway({ active }: { active: boolean }) {
       header: "API key",
       render: (u) =>
         u.has_api_key ? (
-          <Badge tone="ok">{u.api_key_hint ?? t("Stored")}</Badge>
+          <Badge tone="ok">{u.api_key_hint ?? t("Key stored")}</Badge>
         ) : (
-          <Badge tone="warn">{t("None")}</Badge>
+          <Badge tone="warn">{t("No key")}</Badge>
         ),
     },
     {
@@ -565,7 +574,10 @@ export function Gateway({ active }: { active: boolean }) {
           emptyDescription="Add a provider to start sending masked requests to it."
         />
       </Card>
-      {upstreams && upstreams.length > 0 && <Playground upstreams={upstreams} />}
+      {upstreams && upstreams.length > 0 && <Playground
+          upstreams={upstreams}
+          guardrailsAvailable={list.data?.guardrails_available ?? false}
+        />}
       {dialog && (
         <UpstreamDialog
           editing={dialog.editing}

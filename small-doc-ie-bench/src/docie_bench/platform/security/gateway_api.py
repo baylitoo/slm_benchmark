@@ -57,6 +57,7 @@ def list_upstreams(tenant: TenantDependency) -> dict[str, Any]:
         "upstreams": store.list_upstreams(tenant_id=_tenant(tenant)),
         "encryption_configured": encryption_configured(),
         "default_base_urls": store.DEFAULT_BASE_URLS,
+        "guardrails_available": gateway.guardrails_available(),
     }
 
 
