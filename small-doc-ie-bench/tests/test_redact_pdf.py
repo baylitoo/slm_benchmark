@@ -42,6 +42,14 @@ def test_span_maps_to_one_box_per_line() -> None:
     assert {b.type for b in boxes} == {"PHONE"}
 
 
+def test_overlapping_spans_never_shrink_coverage() -> None:
+    page = _page()
+    term = Span("CUSTOM", "term", 0, len("Call"))
+    model = Span("PERSON", "model", 0, len("Call +33"))
+    boxes = redaction.boxes_for_spans(page, [term, model])
+    assert max(b.bbox.x1 for b in boxes) == 56.0
+
+
 def test_terms_match_whole_words_case_insensitively() -> None:
     spans = redaction.term_spans("Jane  MARTIN and Janet", ["jane martin", "jane"])
     assert [(s.start, s.end) for s in spans] == [(0, 12), (0, 4)]

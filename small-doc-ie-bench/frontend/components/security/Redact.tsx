@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Download, FileLock2, ScanSearch } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { useI18n } from "@/lib/i18n";
@@ -96,6 +96,7 @@ function PageOverlay({
 export function Redact({ active: _active }: { active: boolean }) {
   const { t } = useI18n();
   const [file, setFile] = useState<File | null>(null);
+  const fileRef = useRef<File | null>(null);
   const [types, setTypes] = useState<Set<string>>(new Set(PATTERN_TYPES));
   const [useModel, setUseModel] = useState(false);
   const [guardModel, setGuardModel] = useState("gliner-multi-pii");
@@ -137,6 +138,7 @@ export function Redact({ active: _active }: { active: boolean }) {
   }
 
   function pickFile(next: File | null) {
+    fileRef.current = next;
     setFile(next);
     setPreview(null);
     setImages({});
@@ -162,11 +164,13 @@ export function Redact({ active: _active }: { active: boolean }) {
           .map((s) => s.trim())
           .filter(Boolean),
       });
+      if (fileRef.current !== file) return;
       setPreview(res);
       setExcluded(new Set());
       const pages = res.pages.map((p) => p.page).slice(0, MAX_RENDERED_PAGES);
       try {
         const rendered = await renderDocument(b64, file.name, PREVIEW_DPI, pages);
+        if (fileRef.current !== file) return;
         setImages(Object.fromEntries(pages.map((n, i) => [n, rendered.images[i]])));
       } catch {
         setImages({}); // no page images: the region table still drives the review
@@ -185,6 +189,7 @@ export function Redact({ active: _active }: { active: boolean }) {
     try {
       const b64 = await fileToBase64(file);
       const res = await applyRedaction(b64, file.name, kept);
+      if (fileRef.current !== file) return;
       setResult(res);
       setDownloadUrl(pdfObjectUrl(res.pdf_b64));
     } catch (e) {

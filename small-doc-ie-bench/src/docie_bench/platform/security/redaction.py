@@ -224,10 +224,11 @@ def boxes_for_spans(page: PageWords, spans: list[Span]) -> list[RedactionBox]:
 
 
 def _dedupe(spans: list[Span]) -> list[Span]:
-    """Drop spans overlapping an earlier-kept one (input order = priority)."""
+    """Drop spans fully inside an earlier-kept one (input order = priority);
+    partial overlaps are kept so no detected character loses its box."""
     kept: list[Span] = []
     for span in spans:
-        if any(span.start < k.end and k.start < span.end for k in kept):
+        if any(k.start <= span.start and span.end <= k.end for k in kept):
             continue
         kept.append(span)
     return sorted(kept, key=lambda s: s.start)

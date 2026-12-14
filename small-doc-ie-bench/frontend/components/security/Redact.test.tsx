@@ -72,4 +72,24 @@ describe("Redact", () => {
     expect(boxes.map((b) => b.id)).toEqual(["p1-1"]);
     expect(await screen.findByText("Download redacted PDF")).toBeTruthy();
   });
+
+  it("discards detection results for a file that is no longer selected", async () => {
+    let finish: (value: RedactPreview) => void = () => {};
+    vi.mocked(redact.previewRedaction).mockReturnValueOnce(
+      new Promise<RedactPreview>((resolve) => {
+        finish = resolve;
+      }),
+    );
+    const user = userEvent.setup();
+    render(<Redact active />);
+    const input = screen.getByLabelText("PDF file");
+    await user.upload(input, new File(["%PDF-"], "a.pdf", { type: "application/pdf" }));
+    await user.click(screen.getByRole("button", { name: /Detect personal data/ }));
+    await waitFor(() => expect(redact.previewRedaction).toHaveBeenCalled());
+
+    await user.upload(input, new File(["%PDF-"], "b.pdf", { type: "application/pdf" }));
+    finish(PREVIEW);
+    await waitFor(() => expect(screen.getByRole("button", { name: /Detect personal data/ })).not.toBeDisabled());
+    expect(screen.queryByRole("button", { name: "PHONE p1-2" })).toBeNull();
+  });
 });
