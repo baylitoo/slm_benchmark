@@ -29,6 +29,7 @@ from docie_bench.platform.security import (
     verify_api,
 )
 from docie_bench.platform.workflows import (
+    assistant_api,
     connectors_api,
     definitions_api,
     runs_api,
@@ -72,6 +73,7 @@ for _module in (
     triggers_api,
     templates_api,
     connectors_api,
+    assistant_api,
     definitions_api,
     savings_api,
 ):

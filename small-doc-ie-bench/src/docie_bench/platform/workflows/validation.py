@@ -16,7 +16,7 @@ from docie_bench.platform.workflows.step_catalog import STEPS_BY_KIND, StepParam
 
 # Names that would collide with sibling routes under /v1/workflows/.
 RESERVED_NAMES = frozenset(
-    {"connectors", "runs", "schedules", "steps", "templates", "triggers", "validate"}
+    {"assistant", "connectors", "runs", "schedules", "steps", "templates", "triggers", "validate"}
 )
 
 _STEP_REF = re.compile(r"\{\{\s*steps\.([A-Za-z0-9_-]+)")
