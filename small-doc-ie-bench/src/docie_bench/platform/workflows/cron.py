@@ -213,7 +213,12 @@ def _days_text(expr: CronExpr) -> str:
             dow_text = "every weekend day"
         else:
             dow_text = "every " + _join([_DAY_LABELS[d] for d in dows])
-        day_part = dow_text if expr.days.star else f"on the {dom_text} of the month or {dow_text}"
+        if expr.days.star:
+            day_part = dow_text
+        elif expr.days.wild or expr.weekdays.wild:  # both must match, as in _day_matches
+            day_part = f"{dow_text} that is the {dom_text} of the month"
+        else:
+            day_part = f"on the {dom_text} of the month or {dow_text}"
     if not expr.months.star:
         day_part += " in " + _join([_MONTH_LABELS[m - 1] for m in sorted(expr.months.values)])
     return day_part

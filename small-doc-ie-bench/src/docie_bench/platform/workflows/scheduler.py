@@ -1,10 +1,12 @@
 """Fires due workflow schedules: a once-a-minute Inngest cron scans
 ``workflow_schedules`` and sends ``workflows/run.requested`` for each due row.
 
-All scheduling state is the ``next_fire_at`` column. A tick claims a slot by
-compare-and-set before sending, and the event carries a per-slot id that
-Inngest deduplicates, so overlapping ticks never double-fire. A missed window
-(worker down) fires once and resumes from now; it never replays a backlog.
+All scheduling state is the ``next_fire_at`` column. A tick sends the run
+event first and only then advances the slot by compare-and-set, so a worker
+dying mid-fire leaves the slot due and the next tick resends it. The event
+carries a per-slot id that Inngest deduplicates, so a resend or an overlapping
+tick never double-fires. A missed window (worker down) fires once and resumes
+from now; it never replays a backlog.
 """
 
 from __future__ import annotations
@@ -64,8 +66,7 @@ async def fire(
     sender = client or inngest_client
     slot = schedule_store.as_utc(dt.datetime.fromisoformat(schedule["next_fire_at"]))
     assert slot is not None
-    upcoming = next_fire(schedule["cron"], schedule["timezone"], max(now, slot))
-    if not schedule_store.claim_slot(schedule["id"], slot, upcoming):
+    if not schedule_store.slot_is_current(schedule["id"], slot):
         return "skipped"
     event = run_event(
         schedule,
@@ -77,8 +78,11 @@ async def fire(
         ids = list(await sender.send(event))
     except Exception as exc:  # noqa: BLE001 - any transport failure: retry next tick
         logger.warning("schedule %s: could not send run event: %s", schedule["id"], exc)
-        schedule_store.release_slot(schedule["id"], slot, upcoming, f"Could not queue run: {exc}")
+        schedule_store.record_send_error(schedule["id"], f"Could not queue run: {exc}")
         return "failed"
+    upcoming = next_fire(schedule["cron"], schedule["timezone"], max(now, slot))
+    if not schedule_store.claim_slot(schedule["id"], slot, upcoming):
+        return "skipped"
     schedule_store.record_fired(schedule["id"], now, ids[0] if ids else None)
     return "fired"
 

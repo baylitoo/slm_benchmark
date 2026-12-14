@@ -211,17 +211,24 @@ def claim_slot(schedule_id: str, slot: dt.datetime, next_fire_at: dt.datetime) -
         return bool(getattr(result, "rowcount", 0))
 
 
-def release_slot(
-    schedule_id: str, slot: dt.datetime, claimed_next: dt.datetime, error: str
-) -> None:
-    """Undo a claim whose event could not be sent, so the next tick retries."""
+def slot_is_current(schedule_id: str, slot: dt.datetime) -> bool:
+    with session_scope() as session:
+        s = _session_or_raise(session)
+        current = s.execute(
+            select(WorkflowSchedule.id)
+            .where(WorkflowSchedule.id == schedule_id)
+            .where(WorkflowSchedule.next_fire_at == slot)
+        ).first()
+        return current is not None
+
+
+def record_send_error(schedule_id: str, error: str) -> None:
     with session_scope() as session:
         s = _session_or_raise(session)
         s.execute(
             update(WorkflowSchedule)
             .where(WorkflowSchedule.id == schedule_id)
-            .where(WorkflowSchedule.next_fire_at == claimed_next)
-            .values(next_fire_at=slot, last_error=error, updated_at=utcnow())
+            .values(last_error=error, updated_at=utcnow())
         )
 
 

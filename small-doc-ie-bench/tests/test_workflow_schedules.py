@@ -77,6 +77,8 @@ def test_invalid_expressions_are_rejected(bad: str) -> None:
         ("0 * * * *", "every hour at :00"),
         ("0 9 1 * *", "on the 1st of the month at 09:00"),
         ("30 7 * * sat,sun", "every weekend day at 07:30"),
+        ("0 8 1,15 * mon", "on the 1st and 15th of the month or every Monday at 08:00"),
+        ("0 8 */15 * mon", "every Monday that is the 1st, 16th and 31st of the month at 08:00"),
     ],
 )
 def test_describe(expr: str, text: str) -> None:
@@ -157,6 +159,26 @@ def test_stale_claim_is_skipped_and_failed_send_stays_due(db: None) -> None:
     kept = schedule_store.get_schedule("tenant-a", other["id"])
     assert kept["next_fire_at"].startswith("2026-06-01T09:00")
     assert "inngest down" in kept["last_error"]
+
+
+def test_cancelled_mid_send_leaves_slot_due_and_resend_reuses_event_id(db: None) -> None:
+    row = _make(_utc(2026, 6, 1, 8, 0))
+    now = _utc(2026, 6, 1, 8, 0, 20)
+
+    class _Cancelled(_FakeInngest):
+        async def send(self, event: Any) -> list[str]:
+            self.sent.append(event)  # delivered, but the worker dies before it returns
+            raise asyncio.CancelledError
+
+    dying: Any = _Cancelled()
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(scheduler.fire(schedule_store.due_rows(now)[0], now, dying))
+    kept = schedule_store.get_schedule("tenant-a", row["id"])
+    assert kept["next_fire_at"].startswith("2026-06-01T08:00")
+
+    fake: Any = _FakeInngest()
+    assert asyncio.run(scheduler.tick(now, fake))["fired"] == 1
+    assert fake.sent[0].id == dying.sent[0].id
 
 
 # ---------------------------------------------------------------- API
