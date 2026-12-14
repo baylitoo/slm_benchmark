@@ -316,3 +316,23 @@ describe("WorkflowGraphPreview", () => {
     expect(first.title).toBe("parse · Succeeded");
   });
 });
+
+describe("StepCard rename", () => {
+  it("renames on double-click, once, and cancels on Escape", async () => {
+    const user = userEvent.setup();
+    const onRename = vi.fn();
+    render(<StepCard step={DOC.steps[0]} info={TEST_CATALOG[0]} onRename={onRename} />);
+
+    await user.dblClick(screen.getByText("parse"));
+    const input = screen.getByLabelText("Step name");
+    await user.clear(input);
+    await user.type(input, "Read Document{Enter}");
+    expect(onRename).toHaveBeenCalledTimes(1);
+    expect(onRename).toHaveBeenCalledWith("read_document");
+    expect(screen.queryByLabelText("Step name")).toBeNull();
+
+    await user.dblClick(screen.getByText("parse"));
+    await user.type(screen.getByLabelText("Step name"), "x{Escape}");
+    expect(onRename).toHaveBeenCalledTimes(1);
+  });
+});

@@ -1,7 +1,7 @@
 "use client";
 
 import { AlertTriangle, ExternalLink } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { StepKindInfo } from "@/lib/api/workflows";
 import { cn } from "@/lib/cn";
 import { useI18n } from "@/lib/i18n";
@@ -41,8 +41,11 @@ export function StepCard({
   const summary = stepSummary(step.params, info);
   const writes = info?.writes_external ?? false;
 
+  // Enter commits and unmounts the input, which may blur it: commit once.
+  const open = useRef(false);
   function commit(value: string) {
-    if (!editing) return;
+    if (!open.current) return;
+    open.current = false;
     setEditing(false);
     const next = sanitizeStepId(value);
     if (next && next !== step.id) onRename?.(next);
@@ -86,7 +89,14 @@ export function StepCard({
         ) : (
           <span
             title={onRename ? t("Double-click to rename") : undefined}
-            onDoubleClick={onRename ? () => setEditing(true) : undefined}
+            onDoubleClick={
+              onRename
+                ? () => {
+                    open.current = true;
+                    setEditing(true);
+                  }
+                : undefined
+            }
             className="min-w-0 flex-1 truncate font-mono text-xs font-semibold text-foreground"
           >
             {step.id}

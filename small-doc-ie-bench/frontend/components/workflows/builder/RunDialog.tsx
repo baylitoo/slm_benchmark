@@ -13,6 +13,9 @@ export interface FileInputValue {
   content_b64: string;
 }
 
+/** Files travel base64-encoded inside the run request, which the API caps (26 MB by default). */
+export const MAX_FILE_BYTES = 18 * 1024 * 1024;
+
 export function readFileInput(file: File): Promise<FileInputValue> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -175,6 +178,17 @@ export function RunDialog({
                     onChange={(e) => {
                       const file = e.target.files?.[0];
                       if (!file) return set(field.name, undefined);
+                      if (file.size > MAX_FILE_BYTES) {
+                        e.target.value = "";
+                        set(field.name, undefined);
+                        return setProblem(
+                          t("“{name}” is too large: a run takes files up to {limit} MB.", {
+                            name: file.name,
+                            limit: MAX_FILE_BYTES / 1024 / 1024,
+                          }),
+                        );
+                      }
+                      setProblem(null);
                       readFileInput(file).then(
                         (loaded) => set(field.name, loaded),
                         () => setProblem(t("“{name}” could not be read.", { name: file.name })),

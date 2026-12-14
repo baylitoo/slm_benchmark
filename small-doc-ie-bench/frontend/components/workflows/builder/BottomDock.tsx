@@ -160,7 +160,7 @@ function HistoryPanel({
     return <p className="p-3 text-xs text-muted-foreground">{t("This workflow has not run yet.")}</p>;
   }
   return (
-    <ul aria-label={t("Recent runs")} className="divide-y divide-border">
+    <ul aria-label={t("Runs of this workflow")} className="divide-y divide-border">
       {runs.map((run) => (
         <li key={run.id}>
           <button

@@ -202,6 +202,8 @@ export function WorkflowCanvasEditor({
   const docRef = useRef(doc);
   docRef.current = doc;
   const coalesce = useRef<{ key: string; at: number } | null>(null);
+  // A draft found on open, offered until the user restores it, discards it or edits.
+  const [pendingDraft, setPendingDraft] = useState<StoredDraft | null>(null);
 
   const [version, setVersion] = useState(initialVersion);
   const [savedName, setSavedName] = useState(initialVersion === null ? null : initial.name);
@@ -255,6 +257,7 @@ export function WorkflowCanvasEditor({
       };
     });
     setServerProblems([]);
+    setPendingDraft(null);
   }, []);
 
   const undo = useCallback(() => {
@@ -373,7 +376,6 @@ export function WorkflowCanvasEditor({
   // --- drafts --------------------------------------------------------------------
 
   const key = draftKey(savedName);
-  const [pendingDraft, setPendingDraft] = useState<StoredDraft | null>(null);
   useEffect(() => {
     const draft = readDraft(draftKey(initialVersion === null ? null : initial.name));
     const current = JSON.stringify(toSpec(fromSpec(initial)));
@@ -629,11 +631,15 @@ export function WorkflowCanvasEditor({
       const letter = e.key.toLowerCase();
       if (mod && letter === "s") {
         e.preventDefault();
-        void save();
+        if (dirty) void save();
         return;
       }
       if (isTyping(e.target) || runDialog || templateOpen) return;
       const current = docRef.current;
+      // Keys that remove things only act from the canvas, not from a focused button or tab.
+      const onCanvas =
+        e.target === document.body ||
+        (e.target instanceof Element && e.target.closest(".react-flow") !== null);
       if (mod && letter === "z") {
         e.preventDefault();
         if (e.shiftKey) redo();
@@ -654,7 +660,7 @@ export function WorkflowCanvasEditor({
       } else if (mod && letter === "a") {
         e.preventDefault();
         setSelection(current.steps.map((s) => s.id));
-      } else if (e.key === "Delete" || e.key === "Backspace") {
+      } else if ((e.key === "Delete" || e.key === "Backspace") && onCanvas) {
         if (selectedEdge) {
           const [source, target] = selectedEdge.split(">");
           commit(disconnect(current, source, target));
@@ -667,7 +673,20 @@ export function WorkflowCanvasEditor({
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [active, commit, duplicate, redo, removeSelected, runDialog, save, selectedEdge, selection, templateOpen, undo]);
+  }, [
+    active,
+    commit,
+    dirty,
+    duplicate,
+    redo,
+    removeSelected,
+    runDialog,
+    save,
+    selectedEdge,
+    selection,
+    templateOpen,
+    undo,
+  ]);
 
   // --- render --------------------------------------------------------------------
 
@@ -752,7 +771,7 @@ export function WorkflowCanvasEditor({
           {savedName && <TriggersPopover workflow={savedName} />}
           <Button size="sm" variant="ghost" onClick={() => setTemplateOpen(true)}>
             <LayoutTemplate className="h-3.5 w-3.5" />
-            Templates
+            Use a template
           </Button>
           <Button size="sm" variant="ghost" onClick={() => importRef.current?.click()}>
             <Upload className="h-3.5 w-3.5" />

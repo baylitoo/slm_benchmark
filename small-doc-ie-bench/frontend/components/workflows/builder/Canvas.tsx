@@ -569,21 +569,68 @@ function CanvasInner({
     // Focus follows the tick only: the node list changes on every edit.
   }, [focusNode?.tick]);
 
+  const wrapper = useRef<HTMLDivElement>(null);
+  const desiredRef = useRef(desired);
+  desiredRef.current = desired;
+  /**
+   * Shows the whole graph when it fits at a readable zoom; otherwise keeps the
+   * zoom readable and anchors the view on Start, the rest being a pan away.
+   */
+  const fit = useCallback(
+    (duration = 200) => {
+      const box = wrapper.current?.getBoundingClientRect();
+      const placed = desiredRef.current;
+      if (!box || box.width === 0 || placed.length === 0) return;
+      const sizeOf = (node: AnyNode) =>
+        node.type === "start"
+          ? { w: START_W, h: START_H }
+          : node.type === "note"
+            ? { w: (node.data as NoteNodeData).note.w, h: (node.data as NoteNodeData).note.h }
+            : { w: NODE_W, h: NODE_H };
+      const left = Math.min(...placed.map((n) => n.position.x));
+      const top = Math.min(...placed.map((n) => n.position.y));
+      const right = Math.max(...placed.map((n) => n.position.x + sizeOf(n).w));
+      const bottom = Math.max(...placed.map((n) => n.position.y + sizeOf(n).h));
+      const pad = 56;
+      const zoom = Math.min(
+        1,
+        Math.max(
+          0.6,
+          Math.min(
+            (box.width - pad * 2) / Math.max(1, right - left),
+            (box.height - pad * 2) / Math.max(1, bottom - top),
+          ),
+        ),
+      );
+      const wide = (right - left) * zoom > box.width - pad * 2;
+      const tall = (bottom - top) * zoom > box.height - pad * 2;
+      void flow.setViewport(
+        {
+          x: wide ? pad - left * zoom : (box.width - (right - left) * zoom) / 2 - left * zoom,
+          y: tall ? pad + 40 - top * zoom : (box.height - (bottom - top) * zoom) / 2 - top * zoom,
+          zoom,
+        },
+        { duration },
+      );
+    },
+    [flow],
+  );
+
   const structure = doc.steps.map((s) => `${s.id}<${s.needs.join(",")}`).join("|");
   const fitted = useRef(false);
   useEffect(() => {
     if (!doc.autoLayout || manual) return;
     const handle = window.setTimeout(() => {
-      void flow.fitView({ minZoom: 0.6, maxZoom: 1, padding: 0.15, duration: fitted.current ? 200 : 0 });
+      fit(fitted.current ? 200 : 0);
       fitted.current = true;
     }, 30);
     return () => window.clearTimeout(handle);
-  }, [structure, doc.autoLayout, manual, flow]);
+  }, [structure, doc.autoLayout, manual, fit]);
 
   return (
     <ActionsContext.Provider value={actions}>
      <HoveredEdgeContext.Provider value={hoveredEdge}>
-      <div className="relative h-full min-h-0 flex-1" style={THEME} onDragOver={(e) => {
+      <div ref={wrapper} className="relative h-full min-h-0 flex-1" style={THEME} onDragOver={(e) => {
         if (e.dataTransfer.types.includes(STEP_DRAG_TYPE)) {
           e.preventDefault();
           e.dataTransfer.dropEffect = "copy";
@@ -635,8 +682,7 @@ function CanvasInner({
           deleteKeyCode={null}
           selectionKeyCode="Shift"
           multiSelectionKeyCode={["Meta", "Control", "Shift"]}
-          fitView
-          fitViewOptions={{ minZoom: 0.6, maxZoom: 1, padding: 0.15 }}
+          onInit={() => fit(0)}
           aria-label={t("Workflow canvas")}
         >
           <Background variant={BackgroundVariant.Dots} gap={GRID} size={1} />
@@ -655,7 +701,7 @@ function CanvasInner({
             label="Tidy up"
             onClick={() => {
               commit({ ...doc, positions: {} });
-              window.setTimeout(() => void flow.fitView({ minZoom: 0.6, maxZoom: 1, padding: 0.15, duration: 200 }), 30);
+              window.setTimeout(() => fit(), 30);
             }}
           >
             <LayoutGrid className="h-3.5 w-3.5" />
@@ -691,7 +737,7 @@ function CanvasInner({
           </ToolButton>
           <ToolButton
             label="Fit to view"
-            onClick={() => void flow.fitView({ minZoom: 0.6, maxZoom: 1, padding: 0.15, duration: 200 })}
+            onClick={() => fit()}
           >
             <ScanSearch className="h-3.5 w-3.5" />
           </ToolButton>

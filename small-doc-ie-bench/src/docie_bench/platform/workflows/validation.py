@@ -74,6 +74,30 @@ def resolve_needs(spec: WorkflowSpec) -> dict[str, list[str]]:
     return resolved
 
 
+def in_run_order(spec: WorkflowSpec) -> WorkflowSpec:
+    """``spec`` with its steps listed so that each comes after the steps it
+    needs. A spec already in that order is returned as is; otherwise every
+    step gets explicit ``needs`` (the implicit ones depend on the order) and
+    the steps are sorted, keeping the listed order wherever it is free. The
+    graph must be valid (no unknown step, no cycle)."""
+    needs = resolve_needs(spec)
+    position = {step.id: index for index, step in enumerate(spec.steps)}
+    if all(position[n] < position[sid] for sid, deps in needs.items() for n in deps):
+        return spec
+    placed: list[str] = []
+    while len(placed) < len(spec.steps):
+        placed.append(
+            next(
+                step.id
+                for step in spec.steps
+                if step.id not in placed and all(n in placed for n in needs[step.id])
+            )
+        )
+    by_id = {step.id: step for step in spec.steps}
+    steps = [by_id[sid].model_copy(update={"needs": needs[sid]}) for sid in placed]
+    return spec.model_copy(update={"steps": steps})
+
+
 def _on_cycle(needs: dict[str, list[str]]) -> set[str]:
     """Ids that can never start because they sit on a dependency cycle."""
     pending = {sid: {n for n in deps if n in needs} for sid, deps in needs.items()}

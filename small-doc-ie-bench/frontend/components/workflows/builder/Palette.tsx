@@ -40,20 +40,27 @@ function StepEntry({
   const { t } = useI18n();
   const Icon = kindIcon(info.kind);
   return (
-    <button
-      type="button"
+    <div
+      role="button"
+      tabIndex={0}
       draggable={draggable}
       onDragStart={(e) => {
         e.dataTransfer.setData(STEP_DRAG_TYPE, info.kind);
         e.dataTransfer.effectAllowed = "copy";
       }}
       onClick={() => onPick(info.kind)}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          onPick(info.kind);
+        }
+      }}
       title={t(info.description)}
       aria-label={t("Add step: {label}", { label: t(info.label) })}
       className={cn(
-        "flex w-full items-start gap-2 rounded border border-transparent px-2 text-left transition hover:border-border hover:bg-muted",
+        "flex w-full select-none items-start gap-2 rounded border border-transparent px-2 text-left transition hover:border-border hover:bg-muted focus-visible:border-accent focus-visible:outline-none",
         compact ? "py-1" : "py-1.5",
-        draggable && "cursor-grab active:cursor-grabbing",
+        draggable ? "cursor-grab active:cursor-grabbing" : "cursor-pointer",
       )}
     >
       <Icon className="mt-0.5 h-4 w-4 shrink-0 text-accent" />
@@ -70,7 +77,7 @@ function StepEntry({
           </span>
         )}
       </span>
-    </button>
+    </div>
   );
 }
 

@@ -21,7 +21,7 @@ export const FR_WORKFLOW_BUILDER: Record<string, string> = {
   // List
   "Create one on the canvas, or start from a template.":
     "Créez-en un sur le canevas, ou partez d'un modèle.",
-  "Last run": "Dernière exécution",
+  "Latest run": "Dernière exécution",
   "Delete this workflow?": "Supprimer ce workflow ?",
   "Its schedules and triggers will have nothing to start. Past runs are kept.":
     "Ses planifications et déclencheurs n'auront plus rien à lancer. Les exécutions passées sont conservées.",
@@ -47,7 +47,7 @@ export const FR_WORKFLOW_BUILDER: Record<string, string> = {
   "{count} problems": "{count} problèmes",
   "{count} warnings": "{count} avertissements",
   "Makes external writes": "Écrit hors de la plateforme",
-  Templates: "Modèles",
+  "Use a template": "Utiliser un modèle",
   Import: "Importer",
   Export: "Exporter",
   "Import a workflow JSON file": "Importer un fichier JSON de workflow",
@@ -240,6 +240,8 @@ export const FR_WORKFLOW_BUILDER: Record<string, string> = {
   "“{name}” is not valid JSON.": "« {name} » n'est pas du JSON valide.",
   "“{name}” is required.": "« {name} » est obligatoire.",
   "“{name}” could not be read.": "« {name} » n'a pas pu être lu.",
+  "“{name}” is too large: a run takes files up to {limit} MB.":
+    "« {name} » est trop volumineux : une exécution accepte des fichiers jusqu'à {limit} Mo.",
   "Nothing to test: every step writes outside the platform.":
     "Rien à tester : toutes les étapes écrivent hors de la plateforme.",
   "The workflow executor is not available yet on this server.":
@@ -248,13 +250,12 @@ export const FR_WORKFLOW_BUILDER: Record<string, string> = {
     "Aucune exécution pour l'instant. Tester exécute le workflow tel qu'il est sur le canevas ; Exécuter lance la version enregistrée.",
   "Total: {duration}": "Total : {duration}",
   "Dry run: external writes simulated": "Essai à blanc : écritures externes simulées",
-  "Recent runs": "Exécutions récentes",
+  "Runs of this workflow": "Exécutions de ce workflow",
   "Show this run on the canvas": "Afficher cette exécution sur le canevas",
   "This workflow has not run yet.": "Ce workflow n'a pas encore été exécuté.",
   Queued: "En file d'attente",
   Running: "En cours",
   Succeeded: "Réussie",
-  Failed: "Échouée",
   Cancelled: "Annulée",
   Skipped: "Ignorée",
   Simulated: "Simulée",

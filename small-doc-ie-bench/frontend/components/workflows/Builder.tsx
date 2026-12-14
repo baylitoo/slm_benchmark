@@ -195,7 +195,7 @@ export function Builder({ active }: { active: boolean }) {
       ? [
           {
             key: "last_run",
-            header: "Last run",
+            header: "Latest run",
             sortAccessor: (w: WorkflowDefinition) => lastRun.get(w.name)?.created_at ?? "",
             render: (w: WorkflowDefinition) => {
               const run = lastRun.get(w.name);

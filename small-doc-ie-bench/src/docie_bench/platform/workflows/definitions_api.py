@@ -13,6 +13,7 @@ from docie_bench.platform.workflows.step_catalog import STEP_CATALOG, StepKindIn
 from docie_bench.platform.workflows.validation import (
     RESERVED_NAMES,
     ValidationReport,
+    in_run_order,
     validate_workflow,
 )
 
@@ -42,7 +43,9 @@ def _parse(payload: dict[str, Any]) -> tuple[WorkflowSpec, bool]:
     if spec is None or not report.valid:
         detail = [{"loc": [issue.path], "msg": issue.message} for issue in report.errors]
         raise HTTPException(status_code=422, detail=detail)
-    return spec, bool(payload.get("enabled", True))
+    # Saved in run order, so a reader that walks the list never meets a step
+    # before one it needs.
+    return in_run_order(spec), bool(payload.get("enabled", True))
 
 
 def _store_error(exc: store.WorkflowStoreError) -> HTTPException:

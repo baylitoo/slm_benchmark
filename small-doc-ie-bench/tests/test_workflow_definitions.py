@@ -213,3 +213,23 @@ def test_catalog_declares_outputs_pickers_and_external_writes(client: TestClient
     assert {v["group"] for v in kinds.values()} == {"documents", "security", "models", "output"}
     for reserved in ("templates", "triggers", "connectors"):
         assert client.post("/v1/workflows", json=_invoice(name=reserved)).status_code == 422
+
+
+def test_a_graph_listed_out_of_order_is_saved_in_run_order(client: TestClient) -> None:
+    spec = _graph(
+        [
+            {"id": "send", "kind": "http", "needs": ["mask"], "params": {"url": "https://x.test"}},
+            {"id": "parse", "kind": "parse", "needs": []},
+            {"id": "mask", "kind": "anonymize"},
+        ]
+    )
+    saved = client.post("/v1/workflows", json=spec).json()
+    # "mask" had no needs: it followed "parse" in the list, and still does.
+    assert [(s["id"], s["needs"]) for s in saved["steps"]] == [
+        ("parse", []),
+        ("mask", ["parse"]),
+        ("send", ["mask"]),
+    ]
+    # A linear spec is stored untouched.
+    linear = client.post("/v1/workflows", json=_invoice()).json()
+    assert [s["needs"] for s in linear["steps"]] == [None, None, None]
