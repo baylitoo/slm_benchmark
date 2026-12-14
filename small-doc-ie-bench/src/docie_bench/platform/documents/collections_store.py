@@ -39,7 +39,12 @@ def _utcnow() -> dt.datetime:
 
 class SearchCollection(Base):
     __tablename__ = "search_collections"
-    __table_args__ = (UniqueConstraint("tenant_id", "name", name="uq_search_collection_name"),)
+    # sqlite_autoincrement: a deleted row's id is never handed out again, so a
+    # background indexing job can never write into a newer row.
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "name", name="uq_search_collection_name"),
+        {"sqlite_autoincrement": True},
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     tenant_id: Mapped[str] = mapped_column(String(128), index=True)
@@ -58,6 +63,7 @@ class SearchCollection(Base):
 
 class SearchDocument(Base):
     __tablename__ = "search_documents"
+    __table_args__ = {"sqlite_autoincrement": True}
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     collection_id: Mapped[int] = mapped_column(

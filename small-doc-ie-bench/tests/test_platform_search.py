@@ -193,3 +193,39 @@ def test_indexing_waits_for_a_cold_embedding_model(setup, monkeypatch) -> None:
     _upload(client, "cold", "refunds.txt", "Refunds are issued within 14 days.")
     docs = client.get("/v1/documents/collections/cold/documents").json()
     assert docs[0]["status"] == "ready"
+
+
+def test_a_deleted_document_id_is_never_reused(tmp_path: Path) -> None:
+    init_engine(f"sqlite:///{tmp_path / 'ids.db'}")
+    try:
+        opts = {"embedding_model": None, "chunk_size": 1200, "chunk_overlap": 150}
+        store.create_collection("tenant-a", "contracts", **opts)
+        first = store.add_document("tenant-a", "contracts", filename="a.txt", size_bytes=1)
+        store.delete_document("tenant-a", "contracts", first["id"])
+        store.create_collection("tenant-b", "invoices", **opts)
+        second = store.add_document("tenant-b", "invoices", filename="b.txt", size_bytes=1)
+        assert second["id"] != first["id"]
+    finally:
+        dispose_engine()
+
+
+def test_upload_is_read_in_bounded_chunks(setup, monkeypatch) -> None:
+    from starlette.datastructures import UploadFile
+
+    from docie_bench.platform.documents import search_api
+
+    client, _, _ = setup
+    sizes: list[int] = []
+    original = UploadFile.read
+
+    async def spy(self, size: int = -1) -> bytes:
+        sizes.append(size)
+        return await original(self, size)
+
+    monkeypatch.setattr(UploadFile, "read", spy)
+    monkeypatch.setattr(search_api, "_MAX_UPLOAD_BYTES", 64)
+    assert client.post("/v1/documents/collections", json={"name": "notes"}).status_code == 201
+    response = _upload(client, "notes", "big.txt", "invoice total " * 40)
+    assert response.status_code == 413
+    assert sizes
+    assert all(0 < size <= 1024 * 1024 for size in sizes)

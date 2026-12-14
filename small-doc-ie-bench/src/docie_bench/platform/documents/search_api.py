@@ -25,6 +25,7 @@ router = APIRouter(prefix="/v1/documents", tags=["Document Intelligence"])
 _DOMAIN_404 = {"X-Docie-Error": "not_found"}
 _ALLOWED_SUFFIXES = {".pdf", ".txt", ".md"}
 _MAX_UPLOAD_BYTES = 50 * 1024 * 1024
+_READ_CHUNK_BYTES = 1024 * 1024
 _NAME = r"^[a-z0-9][a-z0-9_-]{0,63}$"
 
 
@@ -216,12 +217,18 @@ async def upload_documents(
                     status_code=415,
                     detail=f"{filename}: only PDF, TXT and MD files can be indexed",
                 )
-            data = await upload.read()
-            if len(data) > _MAX_UPLOAD_BYTES:
-                raise HTTPException(status_code=413, detail=f"{filename} is larger than 50 MB")
+            # Stream to disk in bounded chunks: chunked uploads carry no Content-Length.
             with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp:
-                tmp.write(data)
-            staged.append((filename, Path(tmp.name), len(data)))
+                staged.append((filename, Path(tmp.name), 0))
+                size = 0
+                while chunk := await upload.read(_READ_CHUNK_BYTES):
+                    size += len(chunk)
+                    if size > _MAX_UPLOAD_BYTES:
+                        raise HTTPException(
+                            status_code=413, detail=f"{filename} is larger than 50 MB"
+                        )
+                    tmp.write(chunk)
+            staged[-1] = (filename, Path(tmp.name), size)
     except HTTPException:
         for _, path, _ in staged:
             path.unlink(missing_ok=True)
