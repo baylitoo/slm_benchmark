@@ -53,6 +53,7 @@ class Extract:
         *,
         schema_name: str = "invoice",
         dynamic_schema: m.DynamicSchema | dict[str, Any] | None = None,
+        schema_mode: str | None = None,
         model_profile: str | None = None,
         routing_policy: str | None = None,
         language: str | None = None,
@@ -63,7 +64,7 @@ class Extract:
             c.extract_text(
                 text,
                 schema_name=schema_name,
-                schema_mode="dynamic" if dynamic_schema is not None else None,
+                schema_mode=schema_mode or ("dynamic" if dynamic_schema is not None else None),
                 dynamic_schema=dynamic_schema,
                 model_profile=model_profile,
                 routing_policy=routing_policy,
@@ -571,6 +572,7 @@ class AsyncExtract:
         *,
         schema_name: str = "invoice",
         dynamic_schema: m.DynamicSchema | dict[str, Any] | None = None,
+        schema_mode: str | None = None,
         model_profile: str | None = None,
         routing_policy: str | None = None,
         language: str | None = None,
@@ -580,7 +582,7 @@ class AsyncExtract:
             c.extract_text(
                 text,
                 schema_name=schema_name,
-                schema_mode="dynamic" if dynamic_schema is not None else None,
+                schema_mode=schema_mode or ("dynamic" if dynamic_schema is not None else None),
                 dynamic_schema=dynamic_schema,
                 model_profile=model_profile,
                 routing_policy=routing_policy,

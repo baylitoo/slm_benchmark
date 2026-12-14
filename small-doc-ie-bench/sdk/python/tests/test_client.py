@@ -19,6 +19,7 @@ from adbi_platform import (
     RateLimitError,
     ServerError,
 )
+from adbi_platform.models import ExtractionResult
 
 
 def client(mock: Recorder, **kw: object) -> Client:
@@ -202,3 +203,47 @@ def test_extraction_is_not_retried_on_gateway_timeout(mock: Recorder) -> None:
     with pytest.raises(ServerError):
         client(mock).extract.text("Invoice INV-42")
     assert len(mock.calls("POST", "/v1/extract/text")) == 1
+
+
+def test_extract_text_accepts_explicit_dynamic_schema_mode(mock: Recorder) -> None:
+    mock.add("POST", "/v1/extract/text", httpx.Response(200, json=EXTRACTION))
+
+    client(mock).extract.text("Invoice INV-42", schema_mode="dynamic")
+
+    body = Recorder.body(mock.requests[0])
+    assert body["schema_mode"] == "dynamic"
+    assert "dynamic_schema" not in body
+
+
+def test_flatten_recurses_into_objects_that_merely_contain_amount_and_currency() -> None:
+    wrapped = {"value": "1", "confidence": 0.9}
+    result = ExtractionResult.model_validate(
+        {
+            **EXTRACTION,
+            "result": {
+                "line": {
+                    "amount": wrapped,
+                    "currency": {"value": "EUR", "confidence": 0.8},
+                    "tax": wrapped,
+                },
+                "total": EXTRACTION["result"]["total"],
+            },
+        }
+    )
+
+    assert result.flatten() == {
+        "line": {"amount": "1", "currency": "EUR", "tax": "1"},
+        "total": {"amount": "120.50", "currency": "EUR"},
+    }
+
+
+def test_embeddings_accept_base64_encoded_vectors(mock: Recorder) -> None:
+    mock.add(
+        "POST",
+        "/v1/embeddings",
+        httpx.Response(200, json={"data": [{"index": 0, "embedding": "AACAPw=="}]}),
+    )
+
+    out = client(mock).embeddings.create(model="lfm2.5-350m", input="hi", encoding_format="base64")
+
+    assert out.data[0].embedding == "AACAPw=="

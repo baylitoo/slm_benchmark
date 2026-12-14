@@ -51,12 +51,25 @@ def _unwrap(value: Any) -> Any:
     if isinstance(value, dict):
         if "value" in value and "confidence" in value:
             return value["value"]
-        if "amount" in value and "currency" in value:
+        if _is_money(value):
             return {"amount": value["amount"], "currency": value["currency"]}
         return {k: _unwrap(v) for k, v in value.items()}
     if isinstance(value, list):
         return [_unwrap(v) for v in value]
     return value
+
+
+_MONEY_KEYS = {"amount", "currency", "evidence_ids", "confidence"}
+
+
+def _is_money(value: dict[str, Any]) -> bool:
+    return (
+        "amount" in value
+        and "currency" in value
+        and value.keys() <= _MONEY_KEYS
+        and not isinstance(value["amount"], dict)
+        and not isinstance(value["currency"], dict)
+    )
 
 
 class ExtractStreamEvent(AdbiModel):
@@ -147,7 +160,8 @@ class ChatCompletionChunk(AdbiModel):
 
 class Embedding(AdbiModel):
     index: int = 0
-    embedding: list[float]
+    embedding: list[float] | str
+    """Floats, or a base64 string when requested with ``encoding_format="base64"``."""
     object: str | None = None
 
 
