@@ -244,6 +244,7 @@ export function StepCard({
   run,
   onRename,
   height,
+  recede = true,
   children,
 }: {
   step: BuilderStep;
@@ -257,6 +258,8 @@ export function StepCard({
   /** Receives what was typed; the editor derives the id from it. */
   onRename?: (next: string) => void;
   height?: number;
+  /** Fade the card itself when the run did not reach it; false when a parent fades it with its handles. */
+  recede?: boolean;
   children?: ReactNode;
 }) {
   const { t } = useI18n();
@@ -273,7 +276,10 @@ export function StepCard({
       data-dimmed={isDimmed(run) || undefined}
       title={hover || undefined}
       style={{ width: NODE_W, height: height ?? NODE_H }}
-      className={cn("wf-node relative flex flex-col text-left", isDimmed(run) && "wf-dimmed")}
+      className={cn(
+        "wf-node relative flex flex-col text-left",
+        recede && isDimmed(run) && "wf-dimmed",
+      )}
     >
       <NodeHeader
         icon={kindIcon(step.kind)}

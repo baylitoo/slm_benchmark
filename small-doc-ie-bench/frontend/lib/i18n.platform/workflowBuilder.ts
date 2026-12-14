@@ -416,4 +416,6 @@ export const FR_WORKFLOW_BUILDER: Record<string, string> = {
     "Le canevas montre le workflow proposé. Rien n'est modifié tant que vous ne l'appliquez pas.",
   Apply: "Appliquer",
   Assistant: "Assistant",
+  "Default branch": "Branche par défaut",
+  "Simulated: the test did not wait.": "Simulée : le test n'a pas attendu.",
 };

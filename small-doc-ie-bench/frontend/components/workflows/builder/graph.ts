@@ -1831,11 +1831,15 @@ export function runOverlay(
         reason: "Skipped: its branch was not taken.",
       };
     } else if (result) {
+      // A dry run reports a delay it did not wait as succeeded, marked simulated.
+      const simulated =
+        result.status === "succeeded" && isRecord(result.output) && result.output.simulated === true;
       overlay[id] = {
-        status: result.status,
+        status: simulated ? "simulated" : result.status,
         durationMs: durationMs(result.started_at, result.finished_at),
         output: result.output,
         error: result.error,
+        ...(simulated ? { reason: "Simulated: the test did not wait." } : {}),
         ...(result.status === "skipped"
           ? { reason: step.when ? "Skipped: its condition was not met." : "Skipped." }
           : {}),

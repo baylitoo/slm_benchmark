@@ -358,6 +358,26 @@ describe("a run with branches", () => {
         .map(([id]) => id),
     ).toEqual(["deal", "notify", "wait", "tips"]);
 
+    // A delay a dry run did not wait shows as simulated, and what follows it ran.
+    const dry = runOverlay(
+      doc,
+      run(
+        [
+          taken,
+          { id: "welcome", status: "succeeded", output: { text: "hi" } },
+          {
+            id: "wait",
+            status: "succeeded",
+            output: { duration: "3d", seconds: 259200, simulated: true },
+          },
+          { id: "tips", status: "succeeded", output: { text: "tips" } },
+        ],
+        "succeeded",
+      ),
+    );
+    expect(dry.wait).toMatchObject({ status: "simulated", reason: "Simulated: the test did not wait." });
+    expect(dry.tips.status).toBe("succeeded");
+
     const pro = runOverlay(doc, run([{ ...taken, output: { branch: "Pro" } }], "succeeded"));
     expect(["welcome", "wait", "tips"].map((id) => pro[id].reason)).toEqual([
       "Skipped: its branch was not taken.",

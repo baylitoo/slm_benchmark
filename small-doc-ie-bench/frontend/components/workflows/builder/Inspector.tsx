@@ -1,6 +1,7 @@
 "use client";
 
 import { Copy, ExternalLink, Play, Plus, Trash2, X } from "lucide-react";
+import { useEffect, useState, type ComponentProps } from "react";
 import type { StepKindInfo, StepParamInfo } from "@/lib/api/workflows";
 import { useI18n } from "@/lib/i18n";
 import {
@@ -159,6 +160,37 @@ function RunTab({
 }
 
 /**
+ * A name that other things follow (a branch's steps): typed freely, applied
+ * once, on blur or Enter, so a half-typed name never matches another one.
+ */
+function NameInput({
+  value,
+  onCommit,
+  ...rest
+}: { value: string; onCommit: (next: string) => void } & Omit<
+  ComponentProps<typeof TextInput>,
+  "value" | "onChange"
+>) {
+  const [draft, setDraft] = useState(value);
+  useEffect(() => setDraft(value), [value]);
+  const commit = () => {
+    if (draft.trim() !== value) onCommit(draft.trim());
+  };
+  return (
+    <TextInput
+      {...rest}
+      value={draft}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={commit}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") commit();
+        if (e.key === "Escape") setDraft(value);
+      }}
+    />
+  );
+}
+
+/**
  * A condition step's branches: a name and an expression each, tried in order.
  * Renaming a branch keeps the steps that sit on it.
  */
@@ -197,14 +229,14 @@ function BranchesField({
               className="space-y-2 rounded border border-border p-2"
             >
               <div className="flex items-center gap-2">
-                <TextInput
+                <NameInput
                   value={branch.name}
                   aria-label={t("Branch name")}
                   placeholder="Pro"
-                  onChange={(e) =>
+                  onCommit={(name) =>
                     set(
-                      replace(index, { name: e.target.value }),
-                      shared ? undefined : { [branch.name.trim()]: e.target.value.trim() },
+                      replace(index, { name }),
+                      shared || !name ? undefined : { [branch.name.trim()]: name },
                     )
                   }
                   className="h-8 min-w-0 flex-1 text-xs"
@@ -556,18 +588,28 @@ export function Inspector({
                   variables={variables}
                   focusKey={focusKey(param.name)}
                 />
+              ) : isCondition(step) && param.name === "default" ? (
+                <Field
+                  key={param.name}
+                  label={t("Default branch")}
+                  hint={param.help || undefined}
+                  htmlFor="wf-default-branch"
+                >
+                  <NameInput
+                    id="wf-default-branch"
+                    value={typeof step.params.default === "string" ? step.params.default : ""}
+                    placeholder="else"
+                    onCommit={(name) => commit(setDefaultBranch(doc, step.id, name))}
+                    className="h-9 text-xs"
+                  />
+                </Field>
               ) : (
               <ParamField
                 key={param.name}
                 param={param}
                 value={step.params[param.name]}
                 onChange={(value) =>
-                  commit(
-                    isCondition(step) && param.name === "default"
-                      ? setDefaultBranch(doc, step.id, String(value ?? ""))
-                      : setParam(doc, step.id, param.name, value),
-                    `param:${step.id}:${param.name}`,
-                  )
+                  commit(setParam(doc, step.id, param.name, value), `param:${step.id}:${param.name}`)
                 }
                 variables={variables}
                 issues={collectStrings(step.params[param.name]).flatMap((text) =>

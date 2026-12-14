@@ -676,6 +676,8 @@ export function WorkflowCanvasEditor({
   // --- import / export / templates ----------------------------------------------
 
   function replaceWith(next: BuilderDoc) {
+    // A proposal is on the canvas: decide on it first.
+    if (previewing) return;
     const current = docRef.current;
     commit({ ...next, name: savedName ?? (next.name || current.name) });
     setSelection([]);

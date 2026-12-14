@@ -142,6 +142,7 @@ describe("canvas nodes", () => {
     start = await screen.findByTestId("node-start");
     expect(within(start).getByText("Form submitted")).toBeInTheDocument();
     expect(within(start).getByText("Webhook +1")).toBeInTheDocument();
+    expect(start.querySelector(".wf-tile")).toHaveAttribute("data-tone", "orange");
   });
 
   it("recedes the branch a run did not take and spins the step that runs", async () => {
@@ -166,7 +167,9 @@ describe("canvas nodes", () => {
     expect(screen.getByTestId("step-which_plan")).not.toHaveAttribute("data-dimmed");
     // Not taken, and not reached yet: both recede.
     expect(screen.getByTestId("step-create_deal")).toHaveAttribute("data-dimmed", "true");
-    expect(screen.getByTestId("step-create_deal")).toHaveClass("wf-dimmed");
+    // The whole node recedes, handles included.
+    expect(screen.getByTestId("step-create_deal").parentElement).toHaveClass("wf-dimmed");
+    expect(screen.getByTestId("step-welcome").parentElement).not.toHaveClass("wf-dimmed");
     expect(screen.getByTestId("step-wait")).toHaveAttribute("data-dimmed", "true");
     expect(within(screen.getByTestId("step-create_deal")).getByText("Skipped")).toBeInTheDocument();
   });
@@ -221,6 +224,9 @@ describe("inspector: condition and branches", () => {
     const name = within(first).getByLabelText("Branch name");
     await user.clear(name);
     await user.type(name, "Paid");
+    // Nothing moves while the name is being typed.
+    expect(onDoc).not.toHaveBeenCalled();
+    await user.tab();
     expect(whens(onDoc.mock.calls.at(-1)![0]).create_deal).toBe(
       "{{steps.which_plan.output.branch}} == Paid",
     );
@@ -242,13 +248,14 @@ describe("inspector: condition and branches", () => {
     ]);
     expect(screen.getByText("Branch “branch” of “which_plan” needs an expression.")).toBeInTheDocument();
 
-    // Renaming the default branch moves its steps too.
-    const fallback = screen.getByLabelText(/^default/);
+    // Renaming the default branch moves its steps too, and only its own: the
+    // name passes through "Paid" on the way without taking that branch's steps.
+    const fallback = screen.getByLabelText("Default branch");
     await user.clear(fallback);
-    await user.type(fallback, "Other");
-    expect(whens(onDoc.mock.calls.at(-1)![0]).welcome).toBe(
-      "{{steps.which_plan.output.branch}} == Other",
-    );
+    await user.type(fallback, "Paid later{Enter}");
+    const renamed = whens(onDoc.mock.calls.at(-1)![0]);
+    expect(renamed.welcome).toBe('{{steps.which_plan.output.branch}} == "Paid later"');
+    expect(renamed.create_deal).toBe("{{steps.which_plan.output.branch}} == Paid");
   });
 
   it("shows a step's branch as a choice, not as free text", async () => {

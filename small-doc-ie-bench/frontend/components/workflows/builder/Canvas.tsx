@@ -66,7 +66,7 @@ import {
   type XY,
 } from "./graph";
 import type { Commit } from "./Inspector";
-import { MANUAL_TRIGGER, TRIGGER_TONE, triggerKind, type TriggerInfo } from "./kinds";
+import { MANUAL_TRIGGER, StartIcon, TRIGGER_TONE, triggerKind, type TriggerInfo } from "./kinds";
 import { QuickAdd, STEP_DRAG_TYPE } from "./Palette";
 import { NODE_H, NODE_W, NodeHeader, ProblemMark, StepCard } from "./StepCard";
 
@@ -166,9 +166,10 @@ function StepNode({ id, data, selected }: NodeProps<Node<StepNodeData>>) {
   const condition = isCondition(data.step);
   const expressions = new Map(branchesOf(data.step).map((b) => [b.name.trim(), b.when]));
   return (
-    <div className="group/node relative">
+    <div className={cn("group/node relative", isDimmed(data.run) && "wf-dimmed")}>
       <Handle type="target" position={Position.Left} className="wf-handle" />
       <StepCard
+        recede={false}
         step={data.step}
         info={data.info}
         title={data.title}
@@ -238,7 +239,7 @@ function StartNode({ data, selected }: NodeProps<Node<StartNodeData>>) {
         className="wf-node relative flex flex-col text-left"
       >
         <NodeHeader
-          icon={kind.icon}
+          icon={StartIcon}
           tone={TRIGGER_TONE}
           name={title}
           kind={

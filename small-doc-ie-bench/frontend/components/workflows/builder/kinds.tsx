@@ -1,14 +1,10 @@
 import {
   Bot,
-  CalendarClock,
   Clock,
-  Cloud,
   FileSearch,
   Fingerprint,
-  FolderOpen,
   GitBranch,
   Layers,
-  Mail,
   MessageSquare,
   ScanText,
   Scissors,
@@ -57,17 +53,18 @@ export interface TriggerInfo {
 
 export const MANUAL_TRIGGER: TriggerInfo = { kind: "manual" };
 
-const TRIGGER_KINDS: Record<string, { label: string; icon: Icon }> = {
-  manual: { label: "Manual", icon: Zap },
-  schedule: { label: "Schedule", icon: CalendarClock },
-  webhook: { label: "Webhook", icon: Webhook },
-  email_imap: { label: "Email", icon: Mail },
-  s3_watch: { label: "Bucket", icon: Cloud },
-  folder_watch: { label: "Folder", icon: FolderOpen },
+const TRIGGER_KINDS: Record<string, string> = {
+  manual: "Manual",
+  schedule: "Schedule",
+  webhook: "Webhook",
+  email_imap: "Email",
+  s3_watch: "Bucket",
+  folder_watch: "Folder",
 };
 
-export function triggerKind(kind: string): { label: string; icon: Icon } {
-  return TRIGGER_KINDS[kind] ?? { label: kind, icon: Zap };
+/** The trigger node's kind line. Its tile is always the lightning bolt. */
+export function triggerKind(kind: string): { label: string } {
+  return { label: TRIGGER_KINDS[kind] ?? kind };
 }
 
 export function kindIcon(kind: string): Icon {
