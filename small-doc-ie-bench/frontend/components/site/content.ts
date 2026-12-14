@@ -188,7 +188,7 @@ reply = client.chat.completions.create(
   -F model_profile=nuextract3 \\
   -F file=@invoice-0425.pdf`,
       response: `{
-  "request_id": "req_91c2",
+  "request_id": "0b9f6c1e-7a52-4d3e-9c41-2f8e5d6a7b10",
   "schema_name": "invoice",
   "model_profile": "nuextract3",
   "result": {
@@ -198,7 +198,8 @@ reply = client.chat.completions.create(
     "total_amount": 1284.60,
     "currency": "EUR"
   },
-  "validation": {"valid": true, "errors": []},
+  "document_hash": "sha256:5d1c0e7a...",
+  "validation": {"valid": true, "errors": [], "warnings": []},
   "latency_ms": 1840
 }`,
     },
@@ -239,14 +240,23 @@ reply = client.chat.completions.create(
   -H "X-API-Key: $ADBI_API_KEY" \\
   -H "Content-Type: application/json" \\
   -d '{
-    "model": "gliner-multi-pii",
-    "text": "Contact Marie Lefevre at marie.lefevre@example.fr"
+    "text": "Contact Marie Lefevre at marie.lefevre@example.fr",
+    "analyzers": ["regex", "model"],
+    "model": "gliner-multi-pii"
   }'`,
       response: `{
-  "entities": [
-    {"type": "person", "start": 8, "end": 21},
-    {"type": "email", "start": 25, "end": 49}
-  ]
+  "results": [{
+    "index": 0,
+    "spans": [
+      {"type": "PERSON", "start": 8, "end": 21, "text": "Marie Lefevre", "score": 0.97, "analyzer": "model"},
+      {"type": "EMAIL", "start": 25, "end": 49, "text": "marie.lefevre@example.fr", "score": 1.0, "analyzer": "regex"}
+    ],
+    "counts": {"EMAIL": 1, "PERSON": 1}
+  }],
+  "counts": {"EMAIL": 1, "PERSON": 1},
+  "analyzers": ["regex", "model"],
+  "model": "gliner-multi-pii",
+  "latency_ms": 41.8
 }`,
     },
     integrations: [
@@ -256,7 +266,7 @@ reply = client.chat.completions.create(
     faq: [
       { q: "Does detection run on my servers?", a: "Yes. Detection and anonymization models run on your own serving fleet." },
       { q: "Which languages are covered?", a: "Multilingual models handle French and English out of the box." },
-      { q: "Can I get the original values back?", a: "Yes. Anonymization returns a mapping that /deanonymize uses to restore them." },
+      { q: "Can I get the original values back?", a: "Yes. With reversible mode on, anonymization returns a vault token that /deanonymize uses to restore them until it expires." },
       { q: "Is this a compliance certification?", a: "No. It is tooling that makes your own GDPR documentation simpler, not a certificate." },
     ],
   },
@@ -273,7 +283,7 @@ reply = client.chat.completions.create(
       ],
     },
     capabilities: [
-      { icon: GitBranch, title: "Step pipelines", body: "Parse, chunk, embed, extract, PII, guardrails, chat, agents and webhooks as steps." },
+      { icon: GitBranch, title: "Step pipelines", body: "Parse, chunk, embed, extract, PII, guardrails, chat, agents, webhooks and connector delivery as steps." },
       { icon: CalendarClock, title: "Schedules", body: "Cron schedules that trigger a workflow with a fixed input." },
       { icon: Activity, title: "Run history", body: "Status, output and errors for every step of every run." },
       { icon: Layers, title: "Durable execution", body: "Steps run on a durable job engine with retries, so a crash does not lose a run." },
@@ -285,25 +295,19 @@ reply = client.chat.completions.create(
       request: `curl https://ai.example.com/v1/workflows/invoice-intake/runs \\
   -H "X-API-Key: $ADBI_API_KEY" \\
   -H "Content-Type: application/json" \\
-  -d '{"input": {"document_url": "s3://inbox/invoice-0425.pdf"}}'`,
+  -d '{"input": {"file": "https://files.example.com/invoice-0425.pdf"}}'`,
       response: `{
-  "id": "run_5d18",
-  "workflow": "invoice-intake",
-  "status": "succeeded",
-  "trigger": "api",
-  "steps": [
-    {"id": "parse", "status": "succeeded"},
-    {"id": "extract", "status": "succeeded"},
-    {"id": "notify_erp", "status": "succeeded"}
-  ]
+  "run_id": "wfr_8c1e4f0a2b7d4e6f9a3c5d1b7e2f4a60",
+  "status": "queued",
+  "mode": "inngest"
 }`,
     },
     integrations: [
-      { icon: Plug, title: "REST endpoints", body: "/v1/workflows for definitions, /runs for executions, /schedules for cron triggers." },
+      { icon: Plug, title: "REST endpoints", body: "/v1/workflows for definitions, /{name}/runs to start a run, /runs to follow it, /schedules and /triggers to start it automatically." },
       ...SHARED_INTEGRATIONS.slice(1),
     ],
     faq: [
-      { q: "Which steps are available?", a: "Parse, chunk, embed, extract, PII detection, anonymization, guardrails, chat, agents and outbound HTTP." },
+      { q: "Which steps are available?", a: "Parse, chunk, embed, extract, PII detection, anonymization, guardrails, chat, agents, outbound HTTP and delivery through a saved connector." },
       { q: "Can a step use the output of a previous one?", a: "Yes. Reference it as {{steps.<id>.output}} in any string parameter." },
       { q: "What happens if a step fails?", a: "The run records the error on that step; durable execution retries transient failures." },
       { q: "Do I need a separate scheduler?", a: "No. Schedules are part of the product and trigger runs directly." },

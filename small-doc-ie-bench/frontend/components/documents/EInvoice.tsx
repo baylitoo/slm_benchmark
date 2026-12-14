@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { FileCode2, FileDown, FileUp, Sparkles } from "lucide-react";
 import { PageHeader } from "../patterns/PageHeader";
+import { SamplePicker } from "../patterns/SamplePicker";
 import { Alert, Badge, Button, Card, Field, Select } from "../ui";
 import { Findings } from "./einvoice/Findings";
 import { InvoiceSummary, LinesTable, VatTable } from "./einvoice/InvoiceView";
@@ -45,6 +46,8 @@ function download(blob: Blob, filename: string) {
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
+
+const isInvoiceSample = (sample: { document_type: string }) => sample.document_type === "invoice";
 
 export function EInvoice({ active }: { active: boolean }) {
   const { t } = useI18n();
@@ -136,24 +139,27 @@ export function EInvoice({ active }: { active: boolean }) {
         title="E-invoicing"
         subtitle="Read, validate and produce Factur-X, UBL and CII invoices for the French e-invoicing reform."
         actions={
-          loaded?.invoice ? (
-            <>
-              <Button
-                variant="secondary"
-                size="sm"
-                loading={busy === "pdf"}
-                onClick={() => exportAs("pdf")}
-                title="PDF with factur-x.xml attached (Factur-X structure, not a validated PDF/A-3)"
-              >
-                <FileDown className="h-4 w-4" />
-                {t("Factur-X PDF")}
-              </Button>
-              <Button size="sm" loading={busy === "xml"} onClick={() => exportAs("xml")}>
-                <FileCode2 className="h-4 w-4" />
-                {t("Export CII XML")}
-              </Button>
-            </>
-          ) : undefined
+          <>
+            <SamplePicker use="extract" filter={isInvoiceSample} onSelect={open} />
+            {loaded?.invoice ? (
+              <>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  loading={busy === "pdf"}
+                  onClick={() => exportAs("pdf")}
+                  title="PDF with factur-x.xml attached (Factur-X structure, not a validated PDF/A-3)"
+                >
+                  <FileDown className="h-4 w-4" />
+                  {t("Factur-X PDF")}
+                </Button>
+                <Button size="sm" loading={busy === "xml"} onClick={() => exportAs("xml")}>
+                  <FileCode2 className="h-4 w-4" />
+                  {t("Export CII XML")}
+                </Button>
+              </>
+            ) : null}
+          </>
         }
       />
 

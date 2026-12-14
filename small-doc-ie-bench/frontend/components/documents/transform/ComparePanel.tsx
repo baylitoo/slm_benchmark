@@ -24,6 +24,8 @@ import {
   type SourceInput,
 } from "@/lib/api/documents_transform";
 import { useI18n } from "@/lib/i18n";
+import { fetchSampleFile, getSample, type Sample } from "@/lib/samples";
+import { SamplePicker } from "@/components/patterns/SamplePicker";
 import { ModelSelect, RunMeta, SourceField, Warnings, errorText, hasSource } from "./shared";
 
 const CATEGORY_TONE: Record<SemanticChange["category"], BadgeTone> = {
@@ -154,6 +156,9 @@ function ChangeList({ changes, onFocus }: { changes: SemanticChange[]; onFocus: 
   );
 }
 
+const isFirstOfPair = (sample: Sample) => !!sample.pair && sample.id < sample.pair;
+const pairTitle = () => "Service contract, version 1 and its amendment";
+
 export function ComparePanel({ options }: { options: ModelPickerOption[] }) {
   const { t } = useI18n();
   const [original, setOriginal] = useState<SourceInput>({ text: "" });
@@ -179,6 +184,15 @@ export function ComparePanel({ options }: { options: ModelPickerOption[] }) {
     }
   }
 
+  async function loadPair(file: File, sample?: Sample) {
+    const other = sample?.pair ? getSample(sample.pair) : undefined;
+    if (!other) return;
+    setOriginal({ text: "", file });
+    setRevised({ text: "", file: await fetchSampleFile(other) });
+    setResult(null);
+    setError(null);
+  }
+
   function focusHunk(id: string) {
     setHideEqual(false);
     setFocus(id);
@@ -188,7 +202,17 @@ export function ComparePanel({ options }: { options: ModelPickerOption[] }) {
   const err = error ? errorText(error, t) : null;
   return (
     <div className="space-y-5">
-      <Card title="Versions">
+      <Card
+        title="Versions"
+        actions={
+          <SamplePicker
+            use="compare"
+            filter={isFirstOfPair}
+            titleOf={pairTitle}
+            onSelect={loadPair}
+          />
+        }
+      >
         <div className="space-y-4">
           <div className="grid gap-4 lg:grid-cols-2">
             <SourceField id="compare-original" label="Original" value={original} onChange={setOriginal} rows={8} />

@@ -28,6 +28,9 @@ import { PageHeader } from "../patterns/PageHeader";
 import { Toolbar } from "../patterns/Toolbar";
 import { ResultLine } from "../patterns/ResultLine";
 import { Table, type Column } from "../patterns/Table";
+import { fromSpec, runOverlay, type NodeRunStatus } from "./builder/graph";
+import { WorkflowGraphPreview, type PreviewStep } from "./builder/WorkflowGraphPreview";
+import { useWorkflowSteps } from "./WorkflowTargetPreview";
 
 const STATUS_TONES: Record<WorkflowStepStatus, BadgeTone> = {
   queued: "neutral",
@@ -66,6 +69,46 @@ function StatusBadge({ status }: { status: WorkflowStepStatus }) {
 function isSimulated(step: WorkflowStepResult): boolean {
   const output = step.output as { simulated?: unknown } | null | undefined;
   return step.status === "skipped" && output?.simulated === true;
+}
+
+/**
+ * Whether the saved definition can stand for what a run executed: it has not
+ * been edited since the run started and holds every step the run reported.
+ * The run record keeps no copy of its spec, so anything else is a guess.
+ */
+export function definitionMatchesRun(
+  run: Pick<WorkflowRun, "created_at" | "steps">,
+  steps: PreviewStep[],
+  updatedAt: string | null,
+): boolean {
+  if (updatedAt) {
+    const edited = Date.parse(updatedAt);
+    const started = Date.parse(run.created_at);
+    if (!Number.isFinite(edited) || !Number.isFinite(started) || edited > started) return false;
+  }
+  const ids = new Set(steps.map((step) => step.id));
+  return run.steps.every((step) => ids.has(step.id));
+}
+
+/**
+ * Status of every step to draw for a run. With the saved definition, steps the
+ * executor never reported are derived (queued, running, skipped); without it
+ * the graph is the reported steps in order.
+ */
+export function runPreview(
+  run: WorkflowRun,
+  definition: PreviewStep[] | null,
+): { steps: PreviewStep[]; statuses: Record<string, NodeRunStatus> } {
+  const steps = definition ?? run.steps.map((step) => ({ id: step.id, kind: "" }));
+  const statuses: Record<string, NodeRunStatus> = {};
+  if (definition) {
+    const overlay = runOverlay(fromSpec({ steps: definition as never }), run);
+    for (const [id, state] of Object.entries(overlay)) statuses[id] = state.status;
+  }
+  for (const step of run.steps) {
+    statuses[step.id] = isSimulated(step) ? "simulated" : step.status;
+  }
+  return { steps, statuses };
 }
 
 export function Runs({ active }: { active: boolean }) {
@@ -252,6 +295,16 @@ function RunSheet({
 
   const run = detail.data && detail.data.id === runId ? detail.data : fallback;
   const runStatus = run?.status ?? null;
+  const definition = useWorkflowSteps(run?.workflow ?? null);
+  const executed =
+    run && definition?.status === "ready" &&
+    definitionMatchesRun(run, definition.steps, definition.updatedAt)
+      ? definition.steps
+      : null;
+  const preview = useMemo(
+    () => (run && definition && definition.status !== "loading" ? runPreview(run, executed) : null),
+    [run, definition, executed],
+  );
   useEffect(() => {
     if (runStatus) setKnown(runStatus);
   }, [runStatus]);
@@ -318,6 +371,24 @@ function RunSheet({
           </dl>
 
           <JsonBlock label="Input" value={run.input} />
+
+          {preview && preview.steps.length > 0 && (
+            <section>
+              <h3 className="mb-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
+                {t("Graph")}
+              </h3>
+              <div className="scroll-thin overflow-x-auto rounded border border-border bg-muted/30 p-3">
+                <WorkflowGraphPreview steps={preview.steps} statuses={preview.statuses} />
+              </div>
+              {!executed && (
+                <p className="mt-1.5 text-xs text-muted-foreground">
+                  {t(
+                    "Drawn from the steps this run reported: the saved workflow is missing or was edited after this run.",
+                  )}
+                </p>
+              )}
+            </section>
+          )}
 
           <section>
             <h3 className="mb-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">

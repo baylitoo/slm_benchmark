@@ -3,6 +3,8 @@
 import { useMemo, useState } from "react";
 import { FileCheck2, Plus, ShieldCheck, Trash2 } from "lucide-react";
 import { PageHeader } from "../patterns/PageHeader";
+import { SamplePicker } from "../patterns/SamplePicker";
+import { groundTruthUrl, type Sample } from "@/lib/samples";
 import { StatTile } from "../patterns/StatTile";
 import { Table, type Column } from "../patterns/Table";
 import {
@@ -56,6 +58,33 @@ const CLAIM_CLASS: Record<ClaimVerdict, string> = {
   contradicted: "bg-rose-500/10 decoration-rose-500 hover:bg-rose-500/20",
   unsupported: "bg-amber-500/10 decoration-amber-500 hover:bg-amber-500/20",
 };
+
+const VERIFY_TYPES = new Set(["invoice", "contract", "email"]);
+const isVerifySample = (sample: Sample) =>
+  VERIFY_TYPES.has(sample.document_type) &&
+  (sample.kind === "text" || sample.uses.includes("extract"));
+
+/** A sample's text and its ground-truth fields, the two halves of a verification. */
+export async function loadSampleTruth(
+  sample?: Sample,
+): Promise<{ id: string; text: string; fields: Record<string, unknown> } | null> {
+  if (!sample) return null;
+  const response = await fetch(groundTruthUrl(sample));
+  if (!response.ok) throw new Error(`Sample ${sample.id} unavailable (${response.status})`);
+  const truth = (await response.json()) as { text?: string; fields?: Record<string, unknown> };
+  return { id: sample.id, text: truth.text ?? "", fields: truth.fields ?? {} };
+}
+
+/** One sentence per scalar field, so each becomes a claim to check. */
+export function answerFromFields(fields: Record<string, unknown>): string {
+  return Object.entries(fields)
+    .filter(([, value]) => ["string", "number"].includes(typeof value))
+    .map(([key, value]) => {
+      const name = key.replace(/_/g, " ");
+      return `${name.charAt(0).toUpperCase()}${name.slice(1)}: ${String(value)}.`;
+    })
+    .join(" ");
+}
 
 function errorText(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
@@ -142,6 +171,16 @@ function AnswerVerify() {
     }
   }
 
+  async function loadSample(_file: File, sample?: Sample) {
+    const truth = await loadSampleTruth(sample);
+    if (!truth) return;
+    setAnswer(answerFromFields(truth.fields));
+    setSources([{ id: truth.id, text: truth.text }]);
+    setResult(null);
+    setSelected(null);
+    setError(null);
+  }
+
   function updateSource(index: number, patch: Partial<VerifySource>) {
     setSources((prev) => prev.map((s, i) => (i === index ? { ...s, ...patch } : s)));
   }
@@ -154,6 +193,7 @@ function AnswerVerify() {
         title="Answer and sources"
         subtitle="Paste the model answer and the passages it should rely on."
         bodyClassName="space-y-4"
+        actions={<SamplePicker filter={isVerifySample} onSelect={loadSample} />}
       >
         <Field label="Answer" htmlFor="verify-answer">
           <TextArea
@@ -406,6 +446,15 @@ function ExtractionVerify() {
     }
   }
 
+  async function loadSample(_file: File, sample?: Sample) {
+    const truth = await loadSampleTruth(sample);
+    if (!truth) return;
+    setResultJson(JSON.stringify(truth.fields, null, 2));
+    setSourceText(truth.text);
+    setResult(null);
+    setError(null);
+  }
+
   const columns: Column<FieldGrounding>[] = [
     {
       key: "path",
@@ -447,6 +496,7 @@ function ExtractionVerify() {
         title="Extraction and source"
         subtitle="Check that every extracted value appears in the document text."
         bodyClassName="space-y-4"
+        actions={<SamplePicker filter={isVerifySample} onSelect={loadSample} />}
       >
         <div className="grid gap-4 lg:grid-cols-2">
           <Field label="Extraction result (JSON)" htmlFor="verify-extraction">

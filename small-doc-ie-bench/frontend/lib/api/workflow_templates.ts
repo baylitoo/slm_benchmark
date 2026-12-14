@@ -30,6 +30,8 @@ export interface TemplateStep {
   id: string;
   kind: string;
   params: Record<string, unknown>;
+  needs?: string[] | null;
+  when?: string | null;
 }
 
 export interface WorkflowTemplate {

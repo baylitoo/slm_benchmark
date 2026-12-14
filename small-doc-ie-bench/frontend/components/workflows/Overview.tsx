@@ -50,7 +50,7 @@ const CONFIG: ProductOverviewConfig = {
     description: "Start a run of a saved workflow.",
     args: [
       `-H "Content-Type: application/json"`,
-      `-d '{"input": {"document_url": "https://example.com/invoice.pdf"}}'`,
+      `-d '{"input": {"file": "https://example.com/invoice.pdf"}}'`,
     ],
   },
 };

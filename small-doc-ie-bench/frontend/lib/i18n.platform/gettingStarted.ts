@@ -63,8 +63,8 @@ export const FR_GETTING_STARTED: Record<string, string> = {
     "Repérez les données personnelles avant qu'elles n'atteignent un modèle, un journal ou un partenaire.",
   "Open PII detection": "Ouvrir la détection",
   "Save a workflow": "Enregistrer un workflow",
-  "A saved workflow chains parse, extract and redact steps into one call.":
-    "Un workflow enregistré enchaîne analyse, extraction et caviardage en un seul appel.",
+  "A saved workflow chains parse, extract and anonymize steps into one call.":
+    "Un workflow enregistré enchaîne analyse, extraction et anonymisation en un seul appel.",
   "Open Builder": "Ouvrir l'éditeur",
   "Run a workflow": "Exécuter un workflow",
   "Every run is recorded with per-step status, so you can audit what happened.":

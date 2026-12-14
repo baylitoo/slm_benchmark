@@ -2,11 +2,18 @@
 
 import { useId, useMemo, useState } from "react";
 import { cn } from "@/lib/cn";
-import { computeRoi, DEFAULT_INPUTS, REFERENCE_PRICES, type RoiInputs } from "./roi";
+import {
+  computeRoi,
+  DEFAULT_INPUTS,
+  REFERENCE_PRICES,
+  REFERENCE_PRICES_LABEL,
+  referencePriceEur,
+  type RoiInputs,
+} from "./roi";
 
 type FieldSpec = { key: keyof RoiInputs; label: string; hint?: string; step?: number };
 
-const GROUPS: { title: string; note?: string; fields: FieldSpec[] }[] = [
+const GROUPS: { title: string; note?: string; reference?: boolean; fields: FieldSpec[] }[] = [
   {
     title: "Your volume",
     fields: [
@@ -18,7 +25,8 @@ const GROUPS: { title: string; note?: string; fields: FieldSpec[] }[] = [
   },
   {
     title: "Frontier API price (EUR per 1M tokens)",
-    note: REFERENCE_PRICES.label,
+    note: REFERENCE_PRICES_LABEL,
+    reference: true,
     fields: [
       { key: "inputPricePerMillion", label: "Input tokens", step: 0.1 },
       { key: "outputPricePerMillion", label: "Output tokens", step: 0.1 },
@@ -87,6 +95,20 @@ export function RoiCalculator() {
     () => Object.fromEntries(Object.entries(DEFAULT_INPUTS).map(([k, v]) => [k, String(v)])) as Record<keyof RoiInputs, string>,
   );
 
+  const [reference, setReference] = useState<string>(REFERENCE_PRICES.defaultId);
+  const referenceId = useId();
+
+  function pickReference(id: string) {
+    setReference(id);
+    const price = referencePriceEur(id);
+    if (!price) return;
+    setValues((prev) => ({
+      ...prev,
+      inputPricePerMillion: String(price.input),
+      outputPricePerMillion: String(price.output),
+    }));
+  }
+
   const result = useMemo(() => {
     const parsed = Object.fromEntries(Object.entries(values).map(([k, v]) => [k, v === "" ? 0 : Number(v)]));
     return computeRoi(parsed as unknown as RoiInputs);
@@ -101,6 +123,25 @@ export function RoiCalculator() {
           <fieldset key={group.title}>
             <legend className="text-sm font-semibold text-foreground">{group.title}</legend>
             {group.note && <p className="mt-1 text-xs text-muted-foreground">{group.note}</p>}
+            {group.reference && (
+              <div className="mt-3">
+                <label htmlFor={referenceId} className="text-sm font-medium text-foreground">
+                  Reference model
+                </label>
+                <select
+                  id={referenceId}
+                  value={reference}
+                  onChange={(e) => pickReference(e.target.value)}
+                  className="mt-1.5 h-10 w-full rounded-lg border border-input bg-background px-3 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  {REFERENCE_PRICES.models.filter((m) => m.outputUsd > 0).map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.provider} {m.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
             <div className="mt-3 grid gap-4 sm:grid-cols-2">
               {group.fields.map((spec) => (
                 <NumberField
@@ -115,9 +156,10 @@ export function RoiCalculator() {
         ))}
         <button
           type="button"
-          onClick={() =>
-            setValues(Object.fromEntries(Object.entries(DEFAULT_INPUTS).map(([k, v]) => [k, String(v)])) as Record<keyof RoiInputs, string>)
-          }
+          onClick={() => {
+            setReference(REFERENCE_PRICES.defaultId);
+            setValues(Object.fromEntries(Object.entries(DEFAULT_INPUTS).map(([k, v]) => [k, String(v)])) as Record<keyof RoiInputs, string>);
+          }}
           className="text-sm font-medium text-accent hover:underline"
         >
           Reset to defaults
