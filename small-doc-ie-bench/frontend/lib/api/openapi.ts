@@ -103,10 +103,39 @@ export async function fetchOpenApi(): Promise<OpenApiDoc> {
   return doc;
 }
 
-export function productOf(tags: string[] | undefined): Product {
+// Pre-platform tags and routes that belong to a product line.
+const LEGACY_TAGS: Record<string, Product> = {
+  chat: "Inference",
+  agents: "Inference",
+  serving: "Inference",
+};
+
+const PATH_PREFIXES: [string, Product][] = [
+  ["/v1/chat", "Inference"],
+  ["/v1/embeddings", "Inference"],
+  ["/v1/rerank", "Inference"],
+  ["/v1/models", "Inference"],
+  ["/v1/systemone", "Inference"],
+  ["/v1/agents", "Inference"],
+  ["/v1/serving", "Inference"],
+  ["/v1/extract", "Document Intelligence"],
+  ["/v1/schemas", "Document Intelligence"],
+  ["/v1/reviews", "Document Intelligence"],
+  ["/v1/studio/extract", "Document Intelligence"],
+  ["/v1/studio/schemas", "Document Intelligence"],
+];
+
+function hasPrefix(path: string, prefix: string): boolean {
+  return path === prefix || path.startsWith(`${prefix}/`);
+}
+
+/** Product tag first, then a known legacy tag, then the path prefix; anything else is Core. */
+export function productOf(tags: string[] | undefined, path = ""): Product {
   for (const tag of tags ?? []) {
     if ((PRODUCTS as readonly string[]).includes(tag) && tag !== "Core") return tag as Product;
   }
+  for (const tag of tags ?? []) if (LEGACY_TAGS[tag]) return LEGACY_TAGS[tag];
+  for (const [prefix, product] of PATH_PREFIXES) if (hasPrefix(path, prefix)) return product;
   return "Core";
 }
 
@@ -138,7 +167,7 @@ export function listOperations(doc: OpenApiDoc): ApiOperation[] {
         summary: op.summary || op.operationId || path,
         description: op.description,
         tag: op.tags?.[0] ?? "",
-        product: productOf(op.tags),
+        product: productOf(op.tags, path),
         deprecated: Boolean(op.deprecated),
         parameters: all.filter((p) => !(p.in === "header" && AUTH_HEADERS.has(p.name.toLowerCase()))),
         acceptsBearer: all.some((p) => p.in === "header" && p.name.toLowerCase() === "authorization"),

@@ -77,6 +77,8 @@ const DOC = {
     "/v1/platform/products": { get: { tags: ["Platform"], summary: "Products", responses: {} } },
     "/v1/inference/savings": { get: { tags: ["Inference"], summary: "Savings", responses: {} } },
     "/healthz": { get: { summary: "Healthz", responses: {} } },
+    "/v1/extract/text": { post: { summary: "Extract Text", responses: {} } },
+    "/v1/experiments": { get: { summary: "Query Experiments", responses: {} } },
     "/v1/nodes": {
       get: {
         tags: ["serving"],
@@ -148,7 +150,7 @@ function snippetInput(o: ApiOperation, extra: Partial<SnippetInput> = {}): Snipp
 const emptyInputs: TryInputs = { pathParams: {}, query: {}, bodyText: "", form: {}, files: {} };
 
 describe("grouping", () => {
-  it("groups by product tag in a fixed order, sending other tags and untagged routes to Core", () => {
+  it("groups by product tag, then legacy tag, then path prefix, in a fixed order; the rest is Core", () => {
     const groups = groupByProduct(ops);
     expect(groups.map((g) => g.product)).toEqual([
       "Inference",
@@ -158,9 +160,11 @@ describe("grouping", () => {
       "Platform",
       "Core",
     ]);
+    const inference = groups.find((g) => g.product === "Inference")!;
+    expect(inference.sections.map((s) => s.tag)).toEqual(["", "chat", "serving"]);
+    expect(op("POST /v1/extract/text").product).toBe("Document Intelligence");
     const core = groups.find((g) => g.product === "Core")!;
-    expect(core.sections.map((s) => s.tag)).toEqual(["", "chat", "serving"]);
-    expect(core.count).toBe(3);
+    expect(core.sections.flatMap((s) => s.operations.map((o) => o.path))).toEqual(["/healthz", "/v1/experiments"]);
   });
 
   it("strips credential headers from parameters and notes Bearer support", () => {
