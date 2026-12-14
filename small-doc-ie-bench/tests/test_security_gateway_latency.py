@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import ipaddress
 import json
+import threading
 from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
 from typing import Any
@@ -252,6 +253,71 @@ def test_stream_sends_pre_provider_overhead_in_headers_and_final_timings_last(
     assert timing["upstream"] == pytest.approx(600.0)
     assert timing["overhead"] == pytest.approx(12.0)
     assert timing["total"] == pytest.approx(612.0)
+    assert timing["downstream"] == pytest.approx(0.0, abs=1e-6)
+
+
+def test_stream_upstream_is_only_provider_waits_not_gateway_work_or_a_slow_reader(
+    clock: Clock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Provider: 300 ms to first byte + 3 reads of 100 ms. Gateway: 5 ms to
+    serialize each frame, 1 ms per restore. Reader: 50 ms to take each frame."""
+    feed = gateway.StreamRestorer.feed
+    sse = gateway._sse
+
+    def slow_feed(self: gateway.StreamRestorer, delta: str) -> str:
+        clock.advance(0.001)
+        return feed(self, delta)
+
+    def slow_sse(payload: dict[str, Any]) -> bytes:
+        clock.advance(0.005)
+        return sse(payload)
+
+    monkeypatch.setattr(gateway.StreamRestorer, "feed", slow_feed)
+    monkeypatch.setattr(gateway, "_sse", slow_sse)
+    base = {"id": "c1", "object": "chat.completion.chunk"}
+    events = [
+        f"data: {json.dumps({**base, 'choices': [{'index': 0, 'delta': {'content': text}}]})}\n\n"
+        for text in ("Hi [EMA", "IL_1]")
+    ]
+    events.append("data: [DONE]\n\n")
+
+    def provider(request: httpx.Request) -> httpx.Response:
+        clock.advance(0.3)
+        return httpx.Response(200, stream=_TimedStream([e.encode() for e in events], clock))
+
+    upstream = gateway.Upstream("frontier", "openai", "https://llm.example.com/v1", "sk-test")
+    outbound = gateway.build_outbound(upstream, {"model": "gpt-4.1-mini", "stream": True})
+
+    async def consume() -> tuple[gateway.Timing, list[bytes]]:
+        timing = gateway.Timing()
+        client = httpx.AsyncClient(transport=httpx.MockTransport(provider))
+        response = await gateway.open_stream(upstream, outbound, client=client, timing=timing)
+        frames: list[bytes] = []
+        async for frame in gateway.restored_stream(
+            upstream,
+            response,
+            client=client,
+            model="gpt-4.1-mini",
+            placeholders={"[EMAIL_1]": EMAIL},
+            extension={},
+            timing=timing,
+        ):
+            frames.append(frame)
+            clock.advance(0.05)
+        return timing, frames
+
+    timing, frames = asyncio.run(consume())
+
+    assert frames[-1] == b"data: [DONE]\n\n"
+    reported = json.loads(frames[-2][6:])["adbi_gateway"]["timing_ms"]
+    assert reported["upstream_ttfb"] == pytest.approx(300.0)
+    assert reported["upstream"] == pytest.approx(600.0)
+    assert reported["downstream"] == pytest.approx(100.0)
+    assert reported["restore"] == pytest.approx(2.0)
+    assert reported["other"] == pytest.approx(10.0)
+    assert reported["overhead"] == pytest.approx(12.0)
+    assert reported["total"] == pytest.approx(712.0)
+    assert timing.overhead() == pytest.approx(0.012)
 
 
 # --- benchmark ---------------------------------------------------------------
@@ -559,3 +625,61 @@ def test_a_failed_run_is_reported_until_a_newer_result_exists(client: TestClient
     overview = client.get("/v1/security/gateway/benchmark/latest", headers=ACME).json()
     assert overview["latest"] is None
     assert (overview["failed"]["id"], overview["failed"]["error"]) == (run["id"], "RuntimeError")
+
+
+def _other_process_lock(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Each API process has its own in-process lock: one does not exclude the other."""
+    monkeypatch.setattr(store, "_memory_lock", threading.RLock())
+
+
+def test_a_start_racing_another_process_loses_at_the_database(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _other_process_lock(monkeypatch)
+    rows = store._rows
+    raced: list[dict[str, Any] | None] = []
+
+    def rows_then_the_other_process_inserts(session: Any) -> list[Any]:
+        found = rows(session)
+        if not raced:
+            raced.append(None)
+            raced[0] = store.create_run({"budget_seconds": 120}, requested_by="globex")
+        return found
+
+    monkeypatch.setattr(store, "_rows", rows_then_the_other_process_inserts)
+    loser = store.create_run({"budget_seconds": 120}, requested_by="acme")
+    monkeypatch.setattr(store, "_rows", rows)
+
+    assert raced[0] is not None
+    assert loser is None
+    overview = store.overview()
+    assert overview["current"]["id"] == raced[0]["id"]
+    busy = client.post("/v1/security/gateway/benchmark", headers=ACME, json={})
+    assert busy.status_code == 409
+
+
+def test_two_concurrent_starts_on_one_database_leave_one_run(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class NoLock:
+        def __enter__(self) -> None: ...
+
+        def __exit__(self, *_: object) -> None: ...
+
+    monkeypatch.setattr(store, "_memory_lock", NoLock())
+    store.overview()  # table exists before the race
+    barrier = threading.Barrier(2)
+    results: list[dict[str, Any] | None] = []
+
+    def start() -> None:
+        barrier.wait()
+        results.append(store.create_run({"budget_seconds": 120}, requested_by="acme"))
+
+    threads = [threading.Thread(target=start) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(30)
+
+    assert len(results) == 2
+    assert len([r for r in results if r is not None]) == 1

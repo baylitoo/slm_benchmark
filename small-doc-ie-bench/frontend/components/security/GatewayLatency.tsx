@@ -482,6 +482,9 @@ export function GatewayLatency({ active, upstreams }: { active: boolean; upstrea
         subtitle="Time the gateway's guardrails, detection and masking, and restore add to a request on this server, measured on synthetic conversations without calling any provider. Tokens are estimated as characters / 4."
         actions={runButton}
       >
+        <p className="mb-3 text-xs text-muted-foreground" data-testid="gw-latency-help">
+          {t("On a live request, upstream is only the time spent waiting on the provider, downstream is the time a streaming client takes to read, and the gateway overhead is everything else (total - upstream - downstream).")}
+        </p>
         {error && (
           <Alert tone="err" className="mb-3">
             {error}

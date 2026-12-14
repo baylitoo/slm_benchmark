@@ -56,6 +56,8 @@ export const FR_GATEWAY: Record<string, string> = {
   "Time the gateway's guardrails, detection and masking, and restore add to a request on this server, measured on synthetic conversations without calling any provider. Tokens are estimated as characters / 4.":
     "Temps que les garde-fous, la détection et le masquage, puis la restauration de la passerelle ajoutent à une requête sur ce serveur, mesuré sur des conversations synthétiques sans appeler aucun fournisseur. Les tokens sont estimés à caractères / 4.",
   "policy and routing": "politique et routage",
+  "On a live request, upstream is only the time spent waiting on the provider, downstream is the time a streaming client takes to read, and the gateway overhead is everything else (total - upstream - downstream).":
+    "Sur une requête réelle, upstream est uniquement le temps d'attente du fournisseur, downstream le temps que met un client en streaming à lire, et le surcoût de la passerelle tout le reste (total - upstream - downstream).",
   "The chart shows the first {n} configurations; the table lists all of them.":
     "Le graphique montre les {n} premières configurations ; le tableau les liste toutes.",
   "The last benchmark run failed ({error}).": "Le dernier benchmark a échoué ({error}).",

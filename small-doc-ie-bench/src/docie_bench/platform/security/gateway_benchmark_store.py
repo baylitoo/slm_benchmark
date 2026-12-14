@@ -13,10 +13,11 @@ import uuid
 import weakref
 from typing import Any
 
-from sqlalchemy import JSON, DateTime, String, Table, Text, select
+from sqlalchemy import JSON, DateTime, Index, String, Table, Text, select
 from sqlalchemy import inspect as sa_inspect
 from sqlalchemy import text as sa_text
 from sqlalchemy.engine import Engine
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from docie_bench.storage.db import Base, session_scope
@@ -33,6 +34,17 @@ _LOCK_KEY = 0x0D0C1E6B1
 
 class GatewayBenchmarkRun(Base):
     __tablename__ = "security_gateway_benchmarks"
+    # At most one running row, enforced by the database: API processes sharing
+    # it cannot both start a run.
+    __table_args__ = (
+        Index(
+            "uq_gateway_benchmark_running",
+            "status",
+            unique=True,
+            postgresql_where=sa_text("status = 'running'"),
+            sqlite_where=sa_text("status = 'running'"),
+        ),
+    )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
     status: Mapped[str] = mapped_column(String(16), index=True)
@@ -125,7 +137,11 @@ def _rows(session: Session | None) -> list[GatewayBenchmarkRun]:
 
 
 def create_run(params: dict[str, Any], *, requested_by: str | None) -> dict[str, Any] | None:
-    """Insert a running row; ``None`` when another run is still going."""
+    """Insert a running row; ``None`` when another run is still going.
+
+    Two processes can both see no running row; the unique index on
+    ``status = 'running'`` then lets exactly one insert through.
+    """
     row = GatewayBenchmarkRun(
         id=str(uuid.uuid4()),
         status=RUNNING,
@@ -135,18 +151,25 @@ def create_run(params: dict[str, Any], *, requested_by: str | None) -> dict[str,
         created_at=utcnow(),
         updated_at=utcnow(),
     )
-    with _memory_lock, session_scope() as session:
-        for other in _rows(session):
-            if other.status != RUNNING:
-                continue
-            if not _is_stale(other):
-                return None
-            _expire(other)
-        if session is None:
-            _memory[row.id] = row
-        else:
-            session.add(row)
-        return _view(row)
+    with _memory_lock:
+        with session_scope() as session:
+            for other in _rows(session):
+                if other.status != RUNNING:
+                    continue
+                if not _is_stale(other):
+                    return None
+                _expire(other)
+            if session is None:
+                _memory[row.id] = row
+                return _view(row)
+        try:
+            with session_scope() as session:
+                assert session is not None
+                _ready(session).add(row)
+                session.flush()
+                return _view(row)
+        except IntegrityError:
+            return None
 
 
 def _get(session: Session | None, run_id: str) -> GatewayBenchmarkRun | None:

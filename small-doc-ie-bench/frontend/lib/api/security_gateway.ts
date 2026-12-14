@@ -61,7 +61,11 @@ export interface GatewayChatBody {
   adbi?: GatewayOptions;
 }
 
-/** Durations in milliseconds; overhead = total - upstream (what the gateway added). */
+/**
+ * Durations in milliseconds. upstream: waits on the provider only. downstream:
+ * time a streaming caller took to read frames. overhead: what the gateway
+ * added = total - upstream - downstream.
+ */
 export interface GatewayTiming {
   mask: number;
   guardrails: number;
@@ -73,6 +77,8 @@ export interface GatewayTiming {
   upstream: number;
   /** Time to the provider's first byte. */
   upstream_ttfb?: number;
+  /** Streams only. */
+  downstream?: number;
   total: number;
   input_chars: number;
   /** characters / 4 */
