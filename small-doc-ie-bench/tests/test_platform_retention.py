@@ -396,3 +396,39 @@ def test_purge_preview_counts_rows_freed_by_earlier_classes(client: TestClient) 
     purged = client.post("/v1/security/retention/purge", headers=OPERATOR, json=body).json()
     assert purged["total_purged"] == 2
     assert preview["total_eligible"] == purged["total_purged"]
+
+
+def test_execute_claims_the_request_atomically(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from sqlalchemy.orm.attributes import set_committed_value
+
+    from docie_bench.platform.security import erasure, retention_store
+
+    with session_scope() as session:
+        assert session is not None
+        session.add(_result("hit", "acme", 2, {"email": "jane.doe@example.com"}))
+    request = client.post(
+        "/v1/security/erasure",
+        headers=OPERATOR,
+        json={"tenant_id": "acme", "identifiers": [{"kind": "email", "value": EMAIL}]},
+    ).json()
+    # Another execution claimed it after this one read the row.
+    with session_scope() as session:
+        assert session is not None
+        session.get(retention_store.ErasureRequest, request["id"]).status = "executing"
+    original = erasure._get
+
+    def stale_get(session: Any, request_id: str, tenant: str) -> Any:
+        row = original(session, request_id, tenant)
+        set_committed_value(row, "status", "review")
+        return row
+
+    monkeypatch.setattr(erasure, "_get", stale_get)
+    executed = client.post(
+        f"/v1/security/erasure/{request['id']}/execute?tenant_id=acme", headers=OPERATOR
+    )
+    assert executed.status_code == 409
+    with session_scope() as session:
+        assert session is not None
+        assert session.get(ExtractionRunResult, "hit") is not None

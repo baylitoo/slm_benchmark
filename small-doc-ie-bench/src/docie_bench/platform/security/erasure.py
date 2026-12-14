@@ -20,7 +20,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from docie_bench.platform.security import retention as engine
@@ -280,10 +280,17 @@ def execute_request(request_id: str, *, tenant: str, actor: str | None) -> dict[
     with session_scope() as maybe:
         session = store.ready(maybe)
         row = _get(session, request_id, tenant)
-        if row.status != "review":
+        # Claimed with a conditional update so two concurrent executions
+        # never both run: only one moves the row out of "review".
+        model = store.ErasureRequest
+        claim = session.execute(
+            update(model)
+            .where(model.id == request_id, model.tenant_id == tenant, model.status == "review")
+            .values(status="executing")
+            .execution_options(synchronize_session=False)
+        )
+        if getattr(claim, "rowcount", 0) != 1:
             raise ErasureConflictError("erasure request was already executed")
-        # Claimed first so a double click never runs two erasures.
-        row.status = "executing"
         findings = dict(row.findings_json or {})
         holds = {name for name, rule in store.rules_for(session, tenant).items() if rule.legal_hold}
     try:
