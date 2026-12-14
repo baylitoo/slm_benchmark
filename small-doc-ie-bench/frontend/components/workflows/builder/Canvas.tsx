@@ -90,6 +90,8 @@ interface CanvasActions {
 }
 
 const ActionsContext = createContext<CanvasActions | null>(null);
+/** Id of the edge under the pointer: its insert button shows only then. */
+const HoveredEdgeContext = createContext<string | null>(null);
 
 type StepNodeData = {
   step: BuilderStep;
@@ -119,7 +121,7 @@ function AddAfterButton({ nodeId }: { nodeId: string }) {
         const box = e.currentTarget.getBoundingClientRect();
         actions?.quickAdd({ at: { x: box.right + 8, y: box.top - 8 }, after: nodeId });
       }}
-      className="nodrag nopan absolute -right-9 top-1/2 grid h-5 w-5 -translate-y-1/2 place-items-center rounded border border-border bg-card text-muted-foreground transition hover:border-accent hover:text-accent"
+      className="nodrag nopan absolute -right-8 top-1/2 grid h-5 w-5 -translate-y-1/2 place-items-center rounded border border-border bg-card text-muted-foreground transition hover:border-accent hover:text-accent"
     >
       <Plus className="h-3 w-3" />
     </button>
@@ -205,9 +207,10 @@ function NoteNode({ id, data, selected }: NodeProps<Node<NoteNodeData>>) {
   );
 }
 
-type FlowEdgeData = { route?: EdgeRoute; when?: string };
+type FlowEdgeData = { route?: EdgeRoute; when?: string; conditional?: boolean };
 
 function FlowEdge({
+  id,
   source,
   target,
   sourceX,
@@ -221,6 +224,7 @@ function FlowEdge({
   markerEnd,
 }: EdgeProps<Edge<FlowEdgeData>>) {
   const actions = useContext(ActionsContext);
+  const hovered = useContext(HoveredEdgeContext) === id;
   const { t } = useI18n();
   const [bezier, midX, midY] = getBezierPath({
     sourceX,
@@ -248,7 +252,7 @@ function FlowEdge({
         style={{
           stroke: selected ? "rgb(var(--accent))" : "rgb(var(--muted-foreground) / 0.6)",
           strokeWidth: selected ? 2 : 1.5,
-          strokeDasharray: when ? "6 4" : undefined,
+          strokeDasharray: data?.conditional ? "6 4" : undefined,
         }}
       />
       <EdgeLabelRenderer>
@@ -264,9 +268,12 @@ function FlowEdge({
             actions?.quickAdd({ at: { x: box.right + 6, y: box.top }, onEdge: { source, target } });
           }}
           style={{ transform: `translate(-50%, -50%) translate(${plus.x}px, ${plus.y}px)` }}
-          className="nodrag nopan pointer-events-auto absolute grid h-4 w-4 place-items-center rounded border border-border bg-card text-muted-foreground opacity-70 transition hover:border-accent hover:text-accent hover:opacity-100"
+          className={cn(
+            "nodrag nopan pointer-events-auto absolute grid h-5 w-5 place-items-center rounded border border-border bg-card text-muted-foreground transition hover:border-accent hover:text-accent hover:opacity-100 focus-visible:opacity-100",
+            hovered || selected ? "opacity-100" : "opacity-0",
+          )}
         >
-          <Plus className="h-2.5 w-2.5" />
+          <Plus className="h-3 w-3" />
         </button>
         {when && (
           <button
@@ -382,6 +389,7 @@ function CanvasInner({
   const { t } = useI18n();
   const flow = useReactFlow();
   const [quickAdd, setQuickAdd] = useState<QuickAddTarget | null>(null);
+  const [hoveredEdge, setHoveredEdge] = useState<string | null>(null);
   const docRef = useRef(doc);
   docRef.current = doc;
 
@@ -454,7 +462,11 @@ function CanvasInner({
           height: 16,
           color: "rgb(var(--muted-foreground) / 0.8)",
         },
-        data: { route: manual ? undefined : layout.routes[edge.id], when },
+        data: {
+          route: manual ? undefined : layout.routes[edge.id],
+          when,
+          conditional: !!target?.when.trim(),
+        },
       };
     });
   }, [doc.steps, layout, manual, selectedEdge]);
@@ -553,7 +565,7 @@ function CanvasInner({
   useEffect(() => {
     if (!focusNode) return;
     const node = flow.getNode(focusNode.id);
-    if (node) void flow.fitView({ nodes: [{ id: node.id }], maxZoom: 1, duration: 200 });
+    if (node) void flow.fitView({ nodes: [{ id: node.id }], minZoom: 0.6, maxZoom: 1, duration: 200 });
     // Focus follows the tick only: the node list changes on every edit.
   }, [focusNode?.tick]);
 
@@ -562,7 +574,7 @@ function CanvasInner({
   useEffect(() => {
     if (!doc.autoLayout || manual) return;
     const handle = window.setTimeout(() => {
-      void flow.fitView({ maxZoom: 1, padding: 0.15, duration: fitted.current ? 200 : 0 });
+      void flow.fitView({ minZoom: 0.6, maxZoom: 1, padding: 0.15, duration: fitted.current ? 200 : 0 });
       fitted.current = true;
     }, 30);
     return () => window.clearTimeout(handle);
@@ -570,6 +582,7 @@ function CanvasInner({
 
   return (
     <ActionsContext.Provider value={actions}>
+     <HoveredEdgeContext.Provider value={hoveredEdge}>
       <div className="relative h-full min-h-0 flex-1" style={THEME} onDragOver={(e) => {
         if (e.dataTransfer.types.includes(STEP_DRAG_TYPE)) {
           e.preventDefault();
@@ -613,6 +626,8 @@ function CanvasInner({
             commit({ ...current, positions, notes });
           }}
           onPaneClick={() => onSelect([], null)}
+          onEdgeMouseEnter={(_, edge) => setHoveredEdge(edge.id)}
+          onEdgeMouseLeave={() => setHoveredEdge(null)}
           snapToGrid
           snapGrid={[GRID, GRID]}
           minZoom={0.2}
@@ -621,7 +636,7 @@ function CanvasInner({
           selectionKeyCode="Shift"
           multiSelectionKeyCode={["Meta", "Control", "Shift"]}
           fitView
-          fitViewOptions={{ maxZoom: 1, padding: 0.15 }}
+          fitViewOptions={{ minZoom: 0.6, maxZoom: 1, padding: 0.15 }}
           aria-label={t("Workflow canvas")}
         >
           <Background variant={BackgroundVariant.Dots} gap={GRID} size={1} />
@@ -640,7 +655,7 @@ function CanvasInner({
             label="Tidy up"
             onClick={() => {
               commit({ ...doc, positions: {} });
-              window.setTimeout(() => void flow.fitView({ maxZoom: 1, padding: 0.15, duration: 200 }), 30);
+              window.setTimeout(() => void flow.fitView({ minZoom: 0.6, maxZoom: 1, padding: 0.15, duration: 200 }), 30);
             }}
           >
             <LayoutGrid className="h-3.5 w-3.5" />
@@ -676,7 +691,7 @@ function CanvasInner({
           </ToolButton>
           <ToolButton
             label="Fit to view"
-            onClick={() => void flow.fitView({ maxZoom: 1, padding: 0.15, duration: 200 })}
+            onClick={() => void flow.fitView({ minZoom: 0.6, maxZoom: 1, padding: 0.15, duration: 200 })}
           >
             <ScanSearch className="h-3.5 w-3.5" />
           </ToolButton>
@@ -702,6 +717,7 @@ function CanvasInner({
           />
         )}
       </div>
+     </HoveredEdgeContext.Provider>
     </ActionsContext.Provider>
   );
 }

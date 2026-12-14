@@ -36,14 +36,17 @@ export function StepCard({
   const { t } = useI18n();
   const Icon = kindIcon(step.kind);
   const [name, setName] = useState(step.id);
+  const [editing, setEditing] = useState(false);
   useEffect(() => setName(step.id), [step.id]);
   const summary = stepSummary(step.params, info);
   const writes = info?.writes_external ?? false;
 
-  function commit() {
-    const next = sanitizeStepId(name);
+  function commit(value: string) {
+    if (!editing) return;
+    setEditing(false);
+    const next = sanitizeStepId(value);
     if (next && next !== step.id) onRename?.(next);
-    else setName(step.id);
+    setName(step.id);
   }
 
   return (
@@ -65,23 +68,27 @@ export function StepCard({
         <span className="grid h-5 w-5 shrink-0 place-items-center text-accent">
           <Icon className="h-4 w-4" />
         </span>
-        {onRename ? (
+        {editing ? (
           <input
+            autoFocus
             value={name}
             aria-label={t("Step name")}
             onChange={(e) => setName(e.target.value)}
-            onBlur={commit}
+            onFocus={(e) => e.currentTarget.select()}
+            onBlur={() => commit(name)}
             onKeyDown={(e) => {
-              if (e.key === "Enter") e.currentTarget.blur();
-              if (e.key === "Escape") {
-                setName(step.id);
-                e.currentTarget.blur();
-              }
+              e.stopPropagation();
+              if (e.key === "Enter") commit(name);
+              if (e.key === "Escape") commit(step.id);
             }}
-            className="nodrag min-w-0 flex-1 truncate bg-transparent font-mono text-xs font-semibold text-foreground focus:outline-none"
+            className="nodrag min-w-0 flex-1 rounded-sm border border-accent bg-card px-1 font-mono text-xs font-semibold text-foreground focus:outline-none"
           />
         ) : (
-          <span className="min-w-0 flex-1 truncate font-mono text-xs font-semibold text-foreground">
+          <span
+            title={onRename ? t("Double-click to rename") : undefined}
+            onDoubleClick={onRename ? () => setEditing(true) : undefined}
+            className="min-w-0 flex-1 truncate font-mono text-xs font-semibold text-foreground"
+          >
             {step.id}
           </span>
         )}

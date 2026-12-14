@@ -122,6 +122,7 @@ export const FR_WORKFLOW_BUILDER: Record<string, string> = {
   "Delete note": "Supprimer la note",
   "Write a note…": "Écrire une note…",
   "Step name": "Nom de l'étape",
+  "Double-click to rename": "Double-cliquez pour renommer",
   "Not configured yet": "Pas encore configurée",
   "Writes outside the platform": "Écrit hors de la plateforme",
   "Workflow graph: {steps}": "Graphe du workflow : {steps}",

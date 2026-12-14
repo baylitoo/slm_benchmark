@@ -212,6 +212,13 @@ export function WorkflowCanvasEditor({
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState<{ tone: "info" | "err"; text: string } | null>(null);
 
+  // A confirmation fades by itself; an error stays until the next action.
+  useEffect(() => {
+    if (notice?.tone !== "info") return;
+    const handle = window.setTimeout(() => setNotice(null), 4000);
+    return () => window.clearTimeout(handle);
+  }, [notice]);
+
   const [selection, setSelection] = useState<string[]>([]);
   const [selectedEdge, setSelectedEdge] = useState<string | null>(null);
   const [tab, setTab] = useState<InspectorTab>("settings");
