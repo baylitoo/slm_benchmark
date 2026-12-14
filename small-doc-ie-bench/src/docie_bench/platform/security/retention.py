@@ -167,13 +167,25 @@ def _referenced_relkeys(session: Session, candidates: set[str]) -> set[str]:
     return referenced
 
 
-def drop_blobs(session: Session, relkeys: set[str]) -> int:
-    """Delete blobs no surviving row references (content-addressed, shared)."""
-    relkeys = {k for k in relkeys if k}
+def drop_blobs(session: Session, relkeys: set[str]) -> None:
+    """Queue blobs for deletion once this session's row deletes commit."""
+    pending_blobs(session).update(k for k in relkeys if k)
+
+
+def pending_blobs(session: Session) -> set[str]:
+    pending: set[str] = session.info.setdefault("retention_blobs", set())
+    return pending
+
+
+def reap_blobs(relkeys: set[str]) -> int:
+    """After commit: delete the queued blobs no surviving row references
+    (content-addressed, so shared across runs and tenants)."""
     if not relkeys:
         return 0
-    session.flush()
-    orphans = relkeys - _referenced_relkeys(session, relkeys)
+    with session_scope() as session:
+        if session is None:
+            return 0
+        orphans = relkeys - _referenced_relkeys(session, relkeys)
     if not orphans:
         return 0
     from docie_bench.studio.store import default_blob_store
@@ -229,6 +241,9 @@ class SqlDataClass:
     def extra_scalars(self, row: Any) -> Iterator[tuple[str, Any]]:
         return iter(())
 
+    def purge_scope(self, spec: TableSpec, statement: Any) -> Any:
+        return statement
+
     # -- plumbing ----------------------------------------------------------
 
     def available(self, session: Session) -> bool:
@@ -259,7 +274,7 @@ class SqlDataClass:
                 tenant,
             )
             if older_than is not None:
-                statement = statement.where(spec.time < older_than)
+                statement = self.purge_scope(spec, statement.where(spec.time < older_than))
             n, first = session.execute(statement).one()
             total += int(n or 0)
             first = store.aware(first) if isinstance(first, dt.datetime) else None
@@ -275,7 +290,8 @@ class SqlDataClass:
             if not spec.purge:
                 continue
             statement = self._scoped(select(spec.pk).select_from(spec.model), spec, tenant)
-            pks = list(session.scalars(statement.where(spec.time < older_than)))
+            statement = self.purge_scope(spec, statement.where(spec.time < older_than))
+            pks = list(session.scalars(statement))
             purged += len(pks)
             if pks and not dry_run:
                 self._delete(session, spec, pks)
@@ -363,11 +379,45 @@ class BatchesClass(SqlDataClass):
         drop_blobs(session, relkeys)
 
 
-class AgentRunsClass(SqlDataClass):
+def _delete_review_tasks(session: Session, source_ids: Sequence[str]) -> None:
+    for chunk in _chunks(list(source_ids)):
+        for task in session.scalars(
+            select(ReviewTask).where(ReviewTask.source_request_id.in_(chunk))
+        ):
+            session.delete(task)
+    session.flush()
+
+
+class ReviewSourceClass(SqlDataClass):
+    """Rows a review task is attributed through (extraction audit rows, agent
+    runs). A purge keeps the ones a task still references, so the task never
+    loses its tenant -- the review_tasks rule governs them. An erasure takes
+    the linked task with the row."""
+
+    def _link(self, spec: TableSpec) -> Any:
+        if spec.model is ExtractionAudit:
+            return ExtractionAudit.request_id
+        if spec.model is AgentRunRecord:
+            return AgentRunRecord.id
+        return None
+
+    def purge_scope(self, spec: TableSpec, statement: Any) -> Any:
+        link = self._link(spec)
+        if link is None:
+            return statement
+        return statement.where(link.not_in(select(ReviewTask.source_request_id)))
+
     def before_delete(self, session: Session, spec: TableSpec, pks: Sequence[Any]) -> None:
-        session.execute(
-            delete(EvaluationResultRecord).where(EvaluationResultRecord.run_id.in_(pks))
-        )
+        link = self._link(spec)
+        if link is None:
+            return
+        sources = list(session.scalars(select(link).where(spec.pk.in_(pks))))
+        _delete_review_tasks(session, sources)
+        if spec.model is AgentRunRecord:
+            session.execute(
+                delete(EvaluationResultRecord).where(EvaluationResultRecord.run_id.in_(pks))
+            )
+
 
 
 class ArtifactsClass(SqlDataClass):
@@ -435,7 +485,7 @@ def _base_classes() -> list[DataClass]:
             specs=(_review_spec(),),
             tables=("review_task", "extraction_audit", "agent_runs"),
         ),
-        SqlDataClass(
+        ReviewSourceClass(
             name="extraction_results",
             description="Extraction outputs and the extraction audit log.",
             specs=(
@@ -484,7 +534,7 @@ def _base_classes() -> list[DataClass]:
                 ),
             ),
         ),
-        AgentRunsClass(
+        ReviewSourceClass(
             name="agent_runs",
             description="Captured agent conversations and their evaluator verdicts.",
             specs=(
@@ -606,85 +656,103 @@ class VaultClass:
 
 def _optional_classes() -> list[DataClass]:
     classes: list[DataClass] = []
-    workflow = _optional("docie_bench.platform.workflows.run_store", "WorkflowRunRow")
-    if workflow:
-        (model,) = workflow
-        classes.append(
-            SqlDataClass(
-                name="workflow_runs",
-                description="Workflow run history with step inputs and outputs.",
-                specs=(
-                    TableSpec(
-                        key="wfrun",
-                        model=model,
-                        pk=model.id,
-                        tenant=model.tenant_id,
-                        time=model.created_at,
-                        fields=("input_json", "steps_json"),
-                    ),
-                ),
-            )
-        )
-    search = _optional(
+    for build in (_workflow_class, _search_class, _audit_class, _vault_class):
+        try:
+            built = build()
+        except Exception:  # noqa: BLE001 - a changed optional store never breaks the rest
+            logger.warning("retention: optional data class %s skipped", build.__name__)
+            continue
+        if built is not None:
+            classes.append(built)
+    return classes
+
+
+def _workflow_class() -> DataClass | None:
+    found = _optional("docie_bench.platform.workflows.run_store", "WorkflowRunRow")
+    if not found:
+        return None
+    (model,) = found
+    return SqlDataClass(
+        name="workflow_runs",
+        description="Workflow run history with step inputs and outputs.",
+        specs=(
+            TableSpec(
+                key="wfrun",
+                model=model,
+                pk=model.id,
+                tenant=model.tenant_id,
+                time=model.created_at,
+                fields=("input_json", "steps_json"),
+            ),
+        ),
+    )
+
+
+def _search_class() -> DataClass | None:
+    found = _optional(
         "docie_bench.platform.documents.collections_store",
         "SearchCollection",
         "SearchDocument",
         "SearchChunk",
     )
-    if search:
-        collection, document, chunk = search
-        search_class = SearchClass(
-            name="search_collections",
-            description="Documents and chunks indexed into search collections.",
-            specs=(
-                TableSpec(
-                    key="doc",
-                    model=document,
-                    pk=document.id,
-                    tenant=collection.tenant_id,
-                    time=document.created_at,
-                    fields=("filename",),
-                    joins=((collection, collection.id == document.collection_id, False),),
-                ),
-                TableSpec(
-                    key="chunk",
-                    model=chunk,
-                    pk=chunk.id,
-                    tenant=collection.tenant_id,
-                    time=collection.created_at,
-                    fields=("text", "metadata_json"),
-                    joins=((collection, collection.id == chunk.collection_id, False),),
-                    purge=False,
-                ),
+    if not found:
+        return None
+    collection, document, chunk = found
+    search_class = SearchClass(
+        name="search_collections",
+        description="Documents and chunks indexed into search collections.",
+        specs=(
+            TableSpec(
+                key="doc",
+                model=document,
+                pk=document.id,
+                tenant=collection.tenant_id,
+                time=document.created_at,
+                fields=("filename",),
+                joins=((collection, collection.id == document.collection_id, False),),
             ),
-            tables=(collection.__tablename__, document.__tablename__, chunk.__tablename__),
-        )
-        search_class._models = (chunk, document)
-        classes.append(search_class)
-    audit = _optional("docie_bench.platform.security.audit_store", "SecurityAuditEvent")
-    if audit:
-        (model,) = audit
-        classes.append(
-            SqlDataClass(
-                name="audit_events",
-                description="AI Security decision log (counts only, no content).",
-                erase_action="none",
-                specs=(
-                    TableSpec(
-                        key="audit_event",
-                        model=model,
-                        pk=model.id,
-                        tenant=model.tenant_id,
-                        time=model.created_at,
-                        erase="none",
-                    ),
-                ),
-            )
-        )
-    vault = _optional("docie_bench.platform.security.vault", "AnonymizationVaultEntry")
-    if vault:
-        classes.append(VaultClass(vault[0]))
-    return classes
+            TableSpec(
+                key="chunk",
+                model=chunk,
+                pk=chunk.id,
+                tenant=collection.tenant_id,
+                time=collection.created_at,
+                fields=("text", "metadata_json"),
+                joins=((collection, collection.id == chunk.collection_id, False),),
+                purge=False,
+            ),
+        ),
+        tables=(collection.__tablename__, document.__tablename__, chunk.__tablename__),
+    )
+    search_class._models = (chunk, document)
+    return search_class
+
+
+def _audit_class() -> DataClass | None:
+    found = _optional("docie_bench.platform.security.audit_store", "SecurityAuditEvent")
+    if not found:
+        return None
+    (model,) = found
+    return SqlDataClass(
+        name="audit_events",
+        description="AI Security decision log (counts only, no content).",
+        erase_action="none",
+        specs=(
+            TableSpec(
+                key="audit_event",
+                model=model,
+                pk=model.id,
+                tenant=model.tenant_id,
+                time=model.created_at,
+                erase="none",
+            ),
+        ),
+    )
+
+
+def _vault_class() -> DataClass | None:
+    found = _optional("docie_bench.platform.security.vault", "AnonymizationVaultEntry")
+    return VaultClass(found[0]) if found else None
 
 
 def registry() -> list[DataClass]:
@@ -745,13 +813,14 @@ def run_purge(
     current = now or store.utcnow()
     wanted = set(classes) if classes else None
     results: list[dict[str, Any]] = []
-    with session_scope() as maybe:
-        session = store.ready(maybe)
-        rules = store.rules_for(session, tenant)
-        for data_class in registry():
-            if wanted is not None and data_class.name not in wanted:
-                continue
-            rule = rules.get(data_class.name)
+    for data_class in registry():
+        if wanted is not None and data_class.name not in wanted:
+            continue
+        # One transaction per class: a failure in one never rolls back
+        # another's committed purge, and blobs are unlinked only after commit.
+        with session_scope() as maybe:
+            session = store.ready(maybe)
+            rule = store.rules_for(session, tenant).get(data_class.name)
             entry: dict[str, Any] = {
                 "name": data_class.name,
                 "keep_days": rule.keep_days if rule else None,
@@ -777,7 +846,9 @@ def run_purge(
                 if not dry_run:
                     rule.last_purged_at = current
                     rule.last_purged_count = entry["purged"]
-            results.append(entry)
+            blobs = set(pending_blobs(session))
+        reap_blobs(blobs)
+        results.append(entry)
     summary = {
         "tenant_id": tenant,
         "dry_run": dry_run,
@@ -851,6 +922,8 @@ __all__ = [
     "TableSpec",
     "by_name",
     "drop_blobs",
+    "pending_blobs",
+    "reap_blobs",
     "overview",
     "record_audit",
     "redact_fields",

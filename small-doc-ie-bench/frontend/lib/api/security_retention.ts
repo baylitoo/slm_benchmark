@@ -113,51 +113,71 @@ export interface ErasureRequest {
   certificate: ErasureCertificate | null;
 }
 
-export function getRetentionRules(): Promise<RetentionRules> {
-  return request("/v1/security/retention/rules");
+/** `tenantId` is honoured only for an operator key; others always get their own tenant. */
+function tenantQuery(tenantId?: string): string {
+  return tenantId ? `?tenant_id=${encodeURIComponent(tenantId)}` : "";
 }
 
-export function saveRetentionRules(rules: RuleUpdate[]): Promise<RetentionRules> {
+function withTenant(tenantId?: string): { tenant_id?: string } {
+  return tenantId ? { tenant_id: tenantId } : {};
+}
+
+export function getRetentionRules(tenantId?: string): Promise<RetentionRules> {
+  return request(`/v1/security/retention/rules${tenantQuery(tenantId)}`);
+}
+
+export function saveRetentionRules(
+  rules: RuleUpdate[],
+  tenantId?: string,
+): Promise<RetentionRules> {
   return request("/v1/security/retention/rules", {
     method: "PUT",
-    body: JSON.stringify({ rules }),
+    body: JSON.stringify({ rules, ...withTenant(tenantId) }),
   });
 }
 
-export function previewPurge(dataClasses?: string[]): Promise<PurgeResult> {
+export function previewPurge(tenantId?: string, dataClasses?: string[]): Promise<PurgeResult> {
   return request("/v1/security/retention/preview", {
     method: "POST",
-    body: JSON.stringify({ data_classes: dataClasses ?? null }),
+    body: JSON.stringify({ data_classes: dataClasses ?? null, ...withTenant(tenantId) }),
   });
 }
 
-export function runPurge(dataClasses?: string[]): Promise<PurgeResult> {
+export function runPurge(tenantId?: string, dataClasses?: string[]): Promise<PurgeResult> {
   return request("/v1/security/retention/purge", {
     method: "POST",
-    body: JSON.stringify({ data_classes: dataClasses ?? null }),
+    body: JSON.stringify({ data_classes: dataClasses ?? null, ...withTenant(tenantId) }),
   });
 }
 
-export async function listErasureRequests(): Promise<ErasureRequest[]> {
-  const body = await request<{ requests: ErasureRequest[] }>("/v1/security/erasure");
+export async function listErasureRequests(tenantId?: string): Promise<ErasureRequest[]> {
+  const body = await request<{ requests: ErasureRequest[] }>(
+    `/v1/security/erasure${tenantQuery(tenantId)}`,
+  );
   return body.requests;
 }
 
-export function createErasureRequest(identifiers: Identifier[]): Promise<ErasureRequest> {
+export function createErasureRequest(
+  identifiers: Identifier[],
+  tenantId?: string,
+): Promise<ErasureRequest> {
   return request("/v1/security/erasure", {
     method: "POST",
-    body: JSON.stringify({ identifiers }),
+    body: JSON.stringify({ identifiers, ...withTenant(tenantId) }),
   });
 }
 
-export function executeErasureRequest(id: string): Promise<ErasureRequest> {
-  return request(`/v1/security/erasure/${encodeURIComponent(id)}/execute`, { method: "POST" });
+export function executeErasureRequest(id: string, tenantId?: string): Promise<ErasureRequest> {
+  return request(
+    `/v1/security/erasure/${encodeURIComponent(id)}/execute${tenantQuery(tenantId)}`,
+    { method: "POST" },
+  );
 }
 
 /** The signed-off certificate as a downloadable JSON file. */
-export async function downloadErasureCertificate(id: string): Promise<void> {
+export async function downloadErasureCertificate(id: string, tenantId?: string): Promise<void> {
   const res = await fetch(
-    `${API_BASE}/v1/security/erasure/${encodeURIComponent(id)}/certificate`,
+    `${API_BASE}/v1/security/erasure/${encodeURIComponent(id)}/certificate${tenantQuery(tenantId)}`,
     { headers: { ...authHeader() } },
   );
   if (!res.ok) throw new Error(`Certificate download failed (HTTP ${res.status})`);

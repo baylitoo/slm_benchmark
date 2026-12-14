@@ -88,16 +88,14 @@ def normalize(kind: IdentifierKind, value: str) -> str:
     return normalized
 
 
-def _phone_equal(a: str, b: str) -> bool:
-    if len(a) >= _PHONE_TAIL and len(b) >= _PHONE_TAIL:
-        return a[-_PHONE_TAIL:] == b[-_PHONE_TAIL:]
-    return a == b
+def _phone_tail(digits: str) -> str:
+    return digits[-_PHONE_TAIL:]
 
 
 @dataclass(frozen=True)
 class SubjectMatcher:
     """Normalized matching: emails case-insensitively, phones on their
-    trailing digits (so ``06 12...`` matches ``+33 6 12...``), names
+    last nine digits (so ``06 12...`` matches ``+33 6 12...``), names
     accent- and case-insensitively in either token order, ids as tokens."""
 
     identifiers: tuple[tuple[IdentifierKind, str], ...]
@@ -107,12 +105,16 @@ class SubjectMatcher:
         folded: str | None = None
         for kind, value in self.identifiers:
             if kind == "email":
-                if value in lowered and any(m == value for m in _EMAIL.findall(lowered)):
+                if value in lowered and re.search(
+                    rf"(?<![\w.%+-]){re.escape(value)}(?![\w%+-]|\.\w)", lowered
+                ):
                     return True
             elif kind == "phone":
-                for candidate in _PHONE.findall(text):
-                    if _phone_equal(_digits(candidate), value):
-                        return True
+                # Containment, not equality: a run of digits can swallow a
+                # neighbour (a postcode); over-matching is reviewed, a miss is not.
+                tail = _phone_tail(value)
+                if any(tail in _digits(c) for c in _PHONE.findall(text)):
+                    return True
             elif kind == "name":
                 folded = folded if folded is not None else f" {_fold(text)} "
                 tokens = value.split()
@@ -235,6 +237,36 @@ def _seal(certificate: dict[str, Any]) -> dict[str, Any]:
     return {**certificate, "sha256": hashlib.sha256(canonical.encode()).hexdigest()}
 
 
+def _erase_all(
+    tenant: str, findings: dict[str, Any], holds: set[str]
+) -> tuple[list[dict[str, Any]], list[str]]:
+    """Erase class by class, one transaction each; blobs go after commit."""
+    classes = engine.by_name()
+    lines: list[dict[str, Any]] = []
+    retained: list[str] = []
+    for name, finding in findings.items():
+        found = int(finding.get("count", 0))
+        data_class = classes.get(name)
+        erased = 0
+        if found and name in holds:
+            retained.append(name)
+        elif found and data_class is not None:
+            refs = [
+                engine.Finding(ref=str(r["ref"]), fields=list(r.get("fields", [])))
+                for r in finding.get("refs", [])
+            ]
+            with session_scope() as maybe:
+                session = store.ready(maybe)
+                if data_class.available(session):
+                    erased = data_class.erase_subject(session, tenant, refs)
+                blobs = set(engine.pending_blobs(session))
+            engine.reap_blobs(blobs)
+        lines.append(
+            {"name": name, "action": finding.get("action"), "found": found, "erased": erased}
+        )
+    return lines, retained
+
+
 def execute_request(request_id: str, *, tenant: str, actor: str | None) -> dict[str, Any]:
     """Erase every reviewed finding and issue the certificate.
 
@@ -247,27 +279,20 @@ def execute_request(request_id: str, *, tenant: str, actor: str | None) -> dict[
         row = _get(session, request_id, tenant)
         if row.status != "review":
             raise ErasureConflictError("erasure request was already executed")
-        rules = store.rules_for(session, tenant)
-        classes = engine.by_name()
-        lines: list[dict[str, Any]] = []
-        retained: list[str] = []
-        for name, finding in (row.findings_json or {}).items():
-            found = int(finding.get("count", 0))
-            rule = rules.get(name)
-            data_class = classes.get(name)
-            erased = 0
-            if found and rule is not None and rule.legal_hold:
-                retained.append(name)
-            elif found and data_class is not None and data_class.available(session):
-                refs = [
-                    engine.Finding(ref=str(r["ref"]), fields=list(r.get("fields", [])))
-                    for r in finding.get("refs", [])
-                ]
-                erased = data_class.erase_subject(session, tenant, refs)
-            lines.append(
-                {"name": name, "action": finding.get("action"), "found": found, "erased": erased}
-            )
-        not_searchable = [c.name for c in classes.values() if not engine.searchable(c)]
+        # Claimed first so a double click never runs two erasures.
+        row.status = "executing"
+        findings = dict(row.findings_json or {})
+        holds = {name for name, rule in store.rules_for(session, tenant).items() if rule.legal_hold}
+    try:
+        lines, retained = _erase_all(tenant, findings, holds)
+    except Exception:
+        with session_scope() as maybe:
+            _get(store.ready(maybe), request_id, tenant).status = "review"
+        raise
+    not_searchable = [c.name for c in engine.registry() if not engine.searchable(c)]
+    with session_scope() as maybe:
+        session = store.ready(maybe)
+        row = _get(session, request_id, tenant)
         certificate = _seal(
             {
                 "certificate_id": f"cert_{row.id.removeprefix('er_')}",
@@ -289,8 +314,7 @@ def execute_request(request_id: str, *, tenant: str, actor: str | None) -> dict[
         row.certificate_json = certificate
         # The references pointed at erased rows; keep only the counts.
         row.findings_json = {
-            name: {k: v for k, v in f.items() if k != "refs"}
-            for name, f in (row.findings_json or {}).items()
+            name: {k: v for k, v in f.items() if k != "refs"} for name, f in findings.items()
         }
         session.flush()
         view = store.erasure_view(row)

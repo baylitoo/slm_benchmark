@@ -110,14 +110,34 @@ function ActionError({ error, className }: { error: unknown; className?: string 
 }
 
 export function Retention({ active }: { active: boolean }) {
+  const { t } = useI18n();
   const [tab, setTab] = useState<"rules" | "erasure">("rules");
+  // Operators may act for any tenant; for other callers the server ignores it.
+  const [tenantInput, setTenantInput] = useState("");
+  const [tenant, setTenant] = useState<string | undefined>(undefined);
   return (
     <div>
       <PageHeader
         title="Data retention"
         subtitle="Retention rules, automatic purge and right-to-erasure requests."
         actions={
-          <Segmented
+          <>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                setTenant(tenantInput.trim() || undefined);
+              }}
+            >
+              <TextInput
+                aria-label="Tenant"
+                className="h-8 w-44 text-xs"
+                placeholder={t("Tenant (operators)")}
+                value={tenantInput}
+                onChange={(e) => setTenantInput(e.target.value)}
+                onBlur={() => setTenant(tenantInput.trim() || undefined)}
+              />
+            </form>
+            <Segmented
             value={tab}
             onChange={setTab}
             options={[
@@ -125,16 +145,21 @@ export function Retention({ active }: { active: boolean }) {
               { value: "erasure", label: "Erasure requests", icon: Eraser },
             ]}
           />
+          </>
         }
       />
-      {tab === "rules" ? <RulesPanel active={active} /> : <ErasurePanel active={active} />}
+      {tab === "rules" ? (
+        <RulesPanel active={active} tenant={tenant} />
+      ) : (
+        <ErasurePanel active={active} tenant={tenant} />
+      )}
     </div>
   );
 }
 
 // ---------------------------------------------------------------- rules
 
-function RulesPanel({ active }: { active: boolean }) {
+function RulesPanel({ active, tenant }: { active: boolean; tenant?: string }) {
   const { t } = useI18n();
   const [rules, setRules] = useState<RetentionRules | null>(null);
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
@@ -149,7 +174,7 @@ function RulesPanel({ active }: { active: boolean }) {
 
   const load = useCallback(() => {
     setLoading(true);
-    getRetentionRules()
+    getRetentionRules(tenant)
       .then((r) => {
         setRules(r);
         setDrafts(draftsFrom(r));
@@ -157,7 +182,7 @@ function RulesPanel({ active }: { active: boolean }) {
       })
       .catch((e: unknown) => setError(e))
       .finally(() => setLoading(false));
-  }, []);
+  }, [tenant]);
 
   useEffect(() => {
     if (active) load();
@@ -188,6 +213,7 @@ function RulesPanel({ active }: { active: boolean }) {
           keep_days: drafts[c.name].keep === "forever" ? null : Number(drafts[c.name].keep),
           legal_hold: drafts[c.name].legal_hold,
         })),
+        tenant,
       );
       setRules(next);
       setDrafts(draftsFrom(next));
@@ -203,7 +229,7 @@ function RulesPanel({ active }: { active: boolean }) {
     setActionError(null);
     setPurged(null);
     try {
-      setPreview(await previewPurge());
+      setPreview(await previewPurge(tenant));
     } catch (e) {
       setActionError(e);
     } finally {
@@ -214,7 +240,7 @@ function RulesPanel({ active }: { active: boolean }) {
   async function purge() {
     setPurging(true);
     try {
-      setPurged(await runPurge());
+      setPurged(await runPurge(tenant));
       load();
     } catch (e) {
       setActionError(e);
@@ -333,7 +359,7 @@ function RulesPanel({ active }: { active: boolean }) {
         <ResultLine
           shown={classes?.length ?? 0}
           total={classes?.length ?? 0}
-          noun="data classes"
+          noun={rules ? `data classes · ${rules.tenant_id}` : "data classes"}
           onFetch={load}
           fetching={loading}
         />
@@ -421,7 +447,7 @@ function RulesPanel({ active }: { active: boolean }) {
 
 const STATUS_TONE: Record<string, BadgeTone> = { review: "warn", completed: "ok" };
 
-function ErasurePanel({ active }: { active: boolean }) {
+function ErasurePanel({ active, tenant }: { active: boolean; tenant?: string }) {
   const { t } = useI18n();
   const [requests, setRequests] = useState<ErasureRequest[] | null>(null);
   const [loading, setLoading] = useState(false);
@@ -430,14 +456,14 @@ function ErasurePanel({ active }: { active: boolean }) {
 
   const load = useCallback(() => {
     setLoading(true);
-    listErasureRequests()
+    listErasureRequests(tenant)
       .then((r) => {
         setRequests(r);
         setError(null);
       })
       .catch((e: unknown) => setError(e))
       .finally(() => setLoading(false));
-  }, []);
+  }, [tenant]);
 
   useEffect(() => {
     if (active) load();
@@ -512,6 +538,7 @@ function ErasurePanel({ active }: { active: boolean }) {
       {wizard != null && (
         <ErasureWizard
           initial={wizard === "new" ? null : wizard}
+          tenant={tenant}
           onClose={() => {
             setWizard(null);
             load();
@@ -526,9 +553,11 @@ type Step = "identifiers" | "findings" | "certificate";
 
 export function ErasureWizard({
   initial,
+  tenant,
   onClose,
 }: {
   initial: ErasureRequest | null;
+  tenant?: string;
   onClose: () => void;
 }) {
   const { t } = useI18n();
@@ -554,6 +583,7 @@ export function ErasureWizard({
     try {
       const created = await createErasureRequest(
         identifiers.filter((i) => i.value.trim()).map((i) => ({ ...i, value: i.value.trim() })),
+        tenant,
       );
       // The values are not kept once the search ran.
       setIdentifiers([{ kind: "email", value: "" }]);
@@ -570,7 +600,7 @@ export function ErasureWizard({
     setBusy(true);
     setError(null);
     try {
-      setRequest(await executeErasureRequest(request.id));
+      setRequest(await executeErasureRequest(request.id, tenant));
     } catch (e) {
       setError(e);
     } finally {
@@ -616,7 +646,7 @@ export function ErasureWizard({
         <Button
           variant="secondary"
           size="sm"
-          onClick={() => request && downloadErasureCertificate(request.id).catch(setError)}
+          onClick={() => request && downloadErasureCertificate(request.id, tenant).catch(setError)}
         >
           <Download className="h-3.5 w-3.5" />
           {t("Download certificate")}

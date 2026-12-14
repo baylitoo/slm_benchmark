@@ -95,6 +95,8 @@ export const FR_RETENTION: Record<string, string> = {
     "Je comprends que l'effacement est irréversible. Les classes sous conservation légale sont conservées.",
   Redact: "Masquer",
   Delete: "Supprimer",
+  Tenant: "Locataire",
+  "Tenant (operators)": "Locataire (opérateurs)",
   Certificate: "Certificat",
   Issued: "Émis le",
   Operator: "Opérateur",

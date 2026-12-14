@@ -15,8 +15,15 @@ from sqlalchemy import select, text
 from docie_bench.platform.security.erasure import SubjectMatcher, normalize
 from docie_bench.security import get_quota_manager
 from docie_bench.settings import get_settings
-from docie_bench.storage.db import dispose_engine, init_engine, session_scope
+from docie_bench.storage.db import (
+    ExtractionAudit,
+    ReviewTask,
+    dispose_engine,
+    init_engine,
+    session_scope,
+)
 from docie_bench.studio.models import AgentRunRecord, BatchItem, BatchRun, ExtractionRunResult
+from docie_bench.studio.store import default_blob_store
 from docie_bench.studio_session import mint
 
 OPERATOR = {"X-API-Key": "operator-secret"}
@@ -125,6 +132,8 @@ def test_purge_respects_keep_days_and_legal_hold(client: TestClient) -> None:
 def test_erasure_finds_and_removes_across_classes(
     client: TestClient, caplog: pytest.LogCaptureFixture
 ) -> None:
+    blobs = default_blob_store()
+    scan = blobs.put(name="a.pdf", content=b"%PDF-1.4 jane", media_type="application/pdf")
     with session_scope() as session:
         assert session is not None
         session.add_all(
@@ -150,6 +159,7 @@ def test_erasure_finds_and_removes_across_classes(
                     run_event_id="batch-1",
                     position=0,
                     filename="a.pdf",
+                    input_relkey=scan.relkey,
                     status="completed",
                     result_json={"phone": "0612345678", "total": "10.00"},
                 ),
@@ -192,7 +202,10 @@ def test_erasure_finds_and_removes_across_classes(
         assert session.get(AgentRunRecord, "run-hit") is None
         items = session.scalars(select(BatchItem).order_by(BatchItem.position)).all()
         assert items[0].result_json == {"phone": "[ERASED]", "total": "10.00"}
+        assert items[0].input_relkey is None
         assert items[1].result_json == {"phone": "0699999999"}
+
+    assert not blobs.exists(scan.relkey)  # the input document goes with the redaction
 
     cert = client.get(
         f"/v1/security/erasure/{request['id']}/certificate?tenant_id=acme", headers=OPERATOR
@@ -218,6 +231,57 @@ def test_erasure_finds_and_removes_across_classes(
     assert not any(s in caplog.text for s in secrets)
 
 
+def test_purging_extraction_results_never_orphans_a_review_task(client: TestClient) -> None:
+    def audit(request_id: str) -> ExtractionAudit:
+        return ExtractionAudit(
+            request_id=request_id,
+            tenant_id="acme",
+            schema_name="invoice",
+            model_profile="nuextract3",
+            valid=1,
+            latency_ms=10,
+            result_json={"email": "jane.doe@example.com"},
+            warnings_json=[],
+            created_at=_days_ago(100),
+        )
+
+    with session_scope() as session:
+        assert session is not None
+        session.add_all([audit("req-reviewed"), audit("req-plain")])
+        session.add(
+            ReviewTask(
+                source_request_id="req-reviewed",
+                schema_name="invoice",
+                model_profile="nuextract3",
+                priority=1.0,
+                priority_reasons_json=[],
+                original_prediction_json={"email": "jane.doe@example.com"},
+                latest_prediction_json={},
+                created_at=_days_ago(100),
+            )
+        )
+    client.put(
+        "/v1/security/retention/rules",
+        headers=OPERATOR,
+        json={
+            "tenant_id": "acme",
+            "rules": [{"data_class": "extraction_results", "keep_days": 30}],
+        },
+    )
+    purged = client.post(
+        "/v1/security/retention/purge", headers=OPERATOR, json={"tenant_id": "acme"}
+    ).json()
+    assert purged["total_purged"] == 1  # req-plain only; req-reviewed still backs a task
+
+    found = client.post(
+        "/v1/security/erasure",
+        headers=OPERATOR,
+        json={"tenant_id": "acme", "identifiers": [{"kind": "email", "value": EMAIL}]},
+    ).json()
+    assert found["findings"]["review_tasks"]["count"] == 1
+    assert found["findings"]["extraction_results"]["count"] == 1
+
+
 def test_writes_require_an_operator_key(client: TestClient) -> None:
     user = {"X-API-Key": mint("alice@cynov.com")}
     denied = client.put(
@@ -239,8 +303,15 @@ def test_matcher_normalizes_phones_emails_and_names() -> None:
         )
     )
     assert matcher.matches("tel: 06.12.34.56.78")
+    assert matcher.matches("06 12 34 56 78 - 75001 Paris")
     assert matcher.matches("Client: DUPONT Helene")
     assert matcher.matches("ref cust-0042, paid")
     assert not matcher.matches("ref CUST-00421")
     assert not matcher.matches("Hélène Dupontel")
     assert matcher.match_paths({"a": [1, {"b": "cust-0042"}]}, "result") == ["result/a/1/b"]
+
+    email = SubjectMatcher((("email", normalize("email", "Jane.Doe@Example.com")),))
+    assert email.matches("write to jane.doe@example.com.")
+    assert email.matches("to=Jane.Doe@example.com;cc")
+    assert not email.matches("xjane.doe@example.com")
+    assert not email.matches("jane.doe@example.com.au")
