@@ -1,8 +1,4 @@
----
-orphan: true
----
-
-# ADBI AI Platform
+# Platform API: delegate to in-house models
 
 The ADBI AI Platform is a model provider you run yourself. It serves small
 language, vision and encoder models on your own servers. Agents and
@@ -53,15 +49,3 @@ All products share one inference core, one API key and one base URL.
   current branch, or **Status: in progress (#n)** if it is planned and tracked
   by that issue. Request and response shapes for in-progress endpoints follow
   the issue and can change before release.
-
-```{toctree}
-:hidden:
-:maxdepth: 1
-
-quickstart
-api-auth
-inference
-documents
-security
-workflows
-```
