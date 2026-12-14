@@ -59,8 +59,23 @@ describe("Tables", () => {
     expect(screen.getByRole("columnheader", { name: "Item" })).toBeInTheDocument();
     expect(screen.getByText(/Pages 1, 2/)).toBeInTheDocument();
     expect(screen.getByText("Confidence 92%")).toBeInTheDocument();
+  });
+
+  it("keeps the vision strategy selectable for a custom model when the default is not deployed", async () => {
+    const user = userEvent.setup();
+    renderView();
+    const file = new File(["%PDF-1.4"], "scan.pdf", { type: "application/pdf" });
+    await user.upload(screen.getByLabelText("Document"), file);
+    const option = await screen.findByRole("option", { name: /Vision model \(default model unavailable\)/ });
+    expect(option).not.toBeDisabled();
+    await user.selectOptions(screen.getByLabelText("Strategy"), "vlm");
+    await user.type(screen.getByLabelText("Vision model"), "nuextract3");
+    await user.click(screen.getByRole("button", { name: /Extract tables/ }));
     await waitFor(() =>
-      expect(screen.getByRole("option", { name: /Vision model \(unavailable\)/ })).toBeDisabled(),
+      expect(api.extractTables).toHaveBeenCalledWith(
+        file,
+        expect.objectContaining({ strategy: "vlm", model: "nuextract3" }),
+      ),
     );
   });
 

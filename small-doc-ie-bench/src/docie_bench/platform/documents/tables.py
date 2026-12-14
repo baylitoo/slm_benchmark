@@ -310,27 +310,51 @@ class _HTMLTables(HTMLParser):
         self._row: list[str] | None = None
         self._cell: list[str] | None = None
         self._span = 1
+        self._rowspan = 1
+        # column -> rows still covered by a rowspan cell from an earlier row
+        self._reserved: dict[int, int] = {}
+
+    def _take_reserved(self, col: int) -> None:
+        if self._row is None:
+            return
+        self._row.extend([""] * (col - len(self._row)) + [""])
+        self._reserved[col] -= 1
+        if not self._reserved[col]:
+            del self._reserved[col]
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         if tag == "table":
             self._depth += 1
             if self._depth == 1:
                 self.tables.append([])
+                self._reserved = {}
         elif self._depth == 1 and tag == "tr":
             self._row = []
         elif self._depth == 1 and tag in ("td", "th") and self._row is not None:
             self._cell = []
-            span = dict(attrs).get("colspan") or "1"
+            values = dict(attrs)
+            span = values.get("colspan") or "1"
             self._span = int(span) if span.isdigit() else 1
+            rowspan = values.get("rowspan") or "1"
+            self._rowspan = int(rowspan) if rowspan.isdigit() else 1
+            while len(self._row) in self._reserved:
+                self._take_reserved(len(self._row))
         elif tag == "br" and self._cell is not None:
             self._cell.append(" ")
 
     def handle_endtag(self, tag: str) -> None:
         if tag in ("td", "th") and self._cell is not None and self._row is not None:
             text = " ".join("".join(self._cell).split())
+            start = len(self._row)
             self._row.extend([text] + [""] * (max(self._span, 1) - 1))
+            if self._rowspan > 1:
+                for col in range(start, len(self._row)):
+                    self._reserved[col] = self._rowspan - 1
             self._cell = None
         elif tag == "tr" and self._row is not None:
+            for col in sorted(self._reserved):
+                if col >= len(self._row):
+                    self._take_reserved(col)
             if self._row and self.tables:
                 self.tables[-1].append(self._row)
             self._row = None

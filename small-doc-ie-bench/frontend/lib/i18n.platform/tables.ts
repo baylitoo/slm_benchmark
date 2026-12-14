@@ -10,6 +10,7 @@ export const FR_TABLES: Record<string, string> = {
   "OCR layout": "Mise en page OCR",
   "Vision model": "Modèle de vision",
   unavailable: "indisponible",
+  "default model unavailable": "modèle par défaut indisponible",
   Pages: "Pages",
   Page: "Page",
   "e.g. 1,3-5 — empty for all": "ex. 1,3-5 — vide pour toutes",

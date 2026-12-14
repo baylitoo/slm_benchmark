@@ -131,9 +131,11 @@ export function Tables({ active: _active }: { active: boolean }) {
               {(Object.keys(STRATEGY_LABELS) as TableStrategy[]).map((name) => {
                 const s = strategies.data?.find((x) => x.name === name);
                 const unavailable = s ? !s.available : false;
+                // vlm availability reflects only the default model; a custom one can still be typed.
+                const note = name === "vlm" ? "default model unavailable" : "unavailable";
                 return (
-                  <option key={name} value={name} disabled={unavailable}>
-                    {unavailable ? `${t(STRATEGY_LABELS[name])} (${t("unavailable")})` : STRATEGY_LABELS[name]}
+                  <option key={name} value={name} disabled={unavailable && name !== "vlm"}>
+                    {unavailable ? `${t(STRATEGY_LABELS[name])} (${t(note)})` : STRATEGY_LABELS[name]}
                   </option>
                 );
               })}

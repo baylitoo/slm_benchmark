@@ -132,6 +132,17 @@ def test_markdown_and_html_tables_parse() -> None:
     assert rows == [["1", "2", "3"]]
 
 
+def test_html_rowspan_keeps_later_cells_in_their_columns() -> None:
+    html = (
+        "<table><tr><th>Item</th><th>Qty</th><th>Total</th></tr>"
+        "<tr><td rowspan='2'>Widget</td><td>1</td><td>10</td></tr>"
+        "<tr><td>2</td><td>20</td></tr></table>"
+    )
+    [(header, rows)] = parse_html_tables(html)
+    assert header == ["Item", "Qty", "Total"]
+    assert rows == [["Widget", "1", "10"], ["", "2", "20"]]
+
+
 @pytest.mark.parametrize(
     ("raw", "expected"),
     [
