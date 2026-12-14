@@ -11,34 +11,45 @@
  */
 @layer base {
   :root {
-    /* LIGHT — the primary target. White surfaces, gray hairlines, one ADBI rose. */
-    --background: 250 250 251; /* near-white app bg */
-    --foreground: 24 27 34; /* near-black ink */
-    --card: 255 255 255; /* surfaces */
+    /* LIGHT. Cool paper surfaces, violet-gray hairlines, one deep purple. */
+    --background: 246 245 249; /* #f6f5f9 app canvas */
+    --foreground: 27 23 46; /* #1b172e ink */
+    --card: 255 255 255;
     --elevated: 255 255 255;
-    --border: 233 235 239; /* hairline gray */
-    --input: 233 235 239;
-    --ring: 216 27 114; /* #d81b72 ADBI rose */
-    --muted: 247 248 250; /* zebra / header fill */
-    --muted-foreground: 113 118 128; /* gray micro-labels */
-    --accent: 216 27 114; /* #d81b72 — the ONE accent (adbi.fr light accent) */
+    --border: 225 222 234; /* #e1deea */
+    --input: 208 204 221; /* #d0ccdd, a step darker so fields read as fields */
+    --ring: 98 54 173;
+    --muted: 240 238 245; /* #f0eef5 table heads, zebra */
+    --muted-foreground: 104 99 125; /* #68637d */
+    --accent: 98 54 173; /* #6236ad ADBI purple, pulled away from pink */
     --accent-foreground: 255 255 255;
+    /* The navigation rail keeps one dark surface in both themes. */
+    --sidebar: 28 21 51; /* #1c1533 */
+    --sidebar-foreground: 222 217 238;
+    --sidebar-muted: 148 140 176;
+    --sidebar-border: 49 40 82;
+    --sidebar-active: 57 44 102;
 
     color-scheme: light;
   }
 
   .dark {
-    --background: 8 11 18; /* near-black navy */
-    --foreground: 226 232 240; /* slate-200 */
-    --card: 16 20 29;
-    --elevated: 22 27 38;
-    --border: 30 37 51;
-    --input: 30 37 51;
-    --ring: 255 95 162; /* #ff5fa2 ADBI rose, dark */
-    --muted: 22 27 38;
-    --muted-foreground: 148 163 184; /* slate-400 */
-    --accent: 255 95 162; /* #ff5fa2 (adbi.fr dark accent) */
-    --accent-foreground: 27 20 70; /* #1b1446 ADBI night: 6.0:1 on accent */
+    --background: 16 13 27; /* #100d1b */
+    --foreground: 230 227 240;
+    --card: 24 20 40; /* #181428 */
+    --elevated: 31 26 51;
+    --border: 46 40 72;
+    --input: 62 54 94;
+    --ring: 167 132 240;
+    --muted: 31 26 51;
+    --muted-foreground: 160 153 186;
+    --accent: 167 132 240; /* #a784f0 */
+    --accent-foreground: 22 15 43;
+    --sidebar: 11 9 20;
+    --sidebar-foreground: 222 217 238;
+    --sidebar-muted: 139 131 168;
+    --sidebar-border: 36 30 60;
+    --sidebar-active: 44 35 80;
 
     color-scheme: dark;
   }
@@ -54,12 +65,7 @@
 
   body {
     @apply bg-background text-foreground font-sans antialiased;
-    /* Inter's defaults leave headings loose at UI sizes and let digits shift
-       width between renders, which a console full of ports, token counts and
-       RAM figures notices. `cv11` is Inter's single-storey a/g, which reads
-       closer to the geometric sans this UI is aiming at. */
-    font-feature-settings: "cv11", "ss01";
-    letter-spacing: -0.006em;
+    font-size: 14px;
   }
 
   /* Any figure that changes while you watch it gets fixed-width digits, so a
@@ -72,7 +78,7 @@
   h1,
   h2,
   h3 {
-    letter-spacing: -0.018em;
+    letter-spacing: -0.01em;
   }
 
   /* Visible, consistent keyboard focus across interactive elements. */

@@ -40,26 +40,26 @@ export function Card({
   return (
     <section
       className={cn(
-        "rounded-lg border border-border bg-card shadow-card",
+        "rounded-lg border border-border bg-card",
         className,
       )}
     >
       {(title || actions) && (
-        <header className="flex items-start justify-between gap-4 px-6 pb-4 pt-5">
+        <header className="mb-4 flex items-start justify-between gap-4 border-b border-border px-5 py-3">
           <div className="flex min-w-0 items-start gap-3">
             {icon && (
-              <span className="mt-0.5 grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-accent/10 text-accent">
+              <span className="mt-0.5 grid h-7 w-7 shrink-0 place-items-center rounded border border-border bg-muted text-accent">
                 {icon}
               </span>
             )}
             <div className="min-w-0">
               {title && (
-                <h2 className="truncate text-[15px] font-semibold leading-6 text-foreground">
+                <h2 className="truncate text-sm font-semibold leading-6 text-foreground">
                   {tx(title)}
                 </h2>
               )}
               {subtitle && (
-                <p className="mt-1 text-xs leading-5 text-muted-foreground">
+                <p className="text-xs leading-5 text-muted-foreground">
                   {tx(subtitle)}
                 </p>
               )}
@@ -68,7 +68,7 @@ export function Card({
           {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
         </header>
       )}
-      <div className={cn("px-6 pb-6", !title && !actions && "pt-6", bodyClassName)}>
+      <div className={cn("px-5 pb-5", !title && !actions && "pt-5", bodyClassName)}>
         {children}
       </div>
     </section>
@@ -83,21 +83,21 @@ type ButtonVariant = "primary" | "secondary" | "ghost" | "danger";
 type ButtonSize = "sm" | "md";
 
 const BTN_BASE =
-  "inline-flex select-none items-center justify-center gap-2 whitespace-nowrap rounded-md font-medium transition focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50";
+  "inline-flex select-none items-center justify-center gap-1.5 whitespace-nowrap rounded font-medium transition-colors focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50";
 
 const BTN_VARIANTS: Record<ButtonVariant, string> = {
   primary:
-    "bg-accent text-accent-foreground shadow-sm hover:bg-accent/90 active:bg-accent",
+    "bg-accent text-accent-foreground hover:bg-accent/90 active:bg-accent",
   secondary:
-    "border border-border bg-card text-foreground hover:bg-muted",
+    "border border-input bg-card text-foreground hover:bg-muted",
   ghost: "text-muted-foreground hover:bg-muted hover:text-foreground",
   danger:
-    "bg-rose-500 text-white shadow-sm hover:bg-rose-500/90 dark:bg-rose-600 dark:hover:bg-rose-600/90",
+    "bg-red-700 text-white hover:bg-red-700/90 dark:bg-red-600 dark:hover:bg-red-600/90",
 };
 
 const BTN_SIZES: Record<ButtonSize, string> = {
-  sm: "h-8 px-3 text-xs",
-  md: "h-10 px-4 text-sm",
+  sm: "h-7 px-2.5 text-xs",
+  md: "h-9 px-3.5 text-[13px]",
 };
 
 export const Button = forwardRef<
@@ -151,7 +151,7 @@ export function IconButton({
       aria-label={t(label)}
       title={t(label)}
       className={cn(
-        "grid h-9 w-9 place-items-center rounded-md border border-border bg-card text-muted-foreground transition hover:bg-muted hover:text-foreground disabled:opacity-50",
+        "grid h-8 w-8 place-items-center rounded border border-transparent text-muted-foreground transition-colors hover:border-border hover:bg-muted hover:text-foreground disabled:opacity-50",
         className,
       )}
       {...props}
@@ -185,10 +185,10 @@ export function Field({
     <div className={cn("block", className)}>
       <label
         htmlFor={htmlFor}
-        className="mb-1.5 flex items-center gap-1 text-xs font-medium text-foreground"
+        className="mb-1 flex items-center gap-1 text-xs font-medium text-muted-foreground"
       >
         {t(label)}
-        {required && <span className="text-rose-500">*</span>}
+        {required && <span className="text-red-600">*</span>}
       </label>
       {children}
       {hint && <p className="mt-1 text-xs text-muted-foreground">{t(hint)}</p>}
@@ -197,7 +197,7 @@ export function Field({
 }
 
 const INPUT_BASE =
-  "w-full rounded-md border border-input bg-card px-3 text-sm text-foreground placeholder:text-muted-foreground/70 transition focus:border-accent focus-visible:ring-2 focus-visible:ring-ring/40 focus-visible:ring-offset-0 disabled:opacity-50";
+  "w-full rounded border border-input bg-card px-2.5 text-[13px] text-foreground placeholder:text-muted-foreground/70 transition-colors hover:border-muted-foreground/60 focus:border-accent focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-offset-0 disabled:opacity-50";
 
 export const TextInput = forwardRef<
   HTMLInputElement,
@@ -207,7 +207,7 @@ export const TextInput = forwardRef<
   return (
     <input
       ref={ref}
-      className={cn(INPUT_BASE, "h-10", className)}
+      className={cn(INPUT_BASE, "h-9", className)}
       placeholder={typeof placeholder === "string" ? t(placeholder) : placeholder}
       title={typeof title === "string" ? t(title) : title}
       aria-label={typeof ariaLabel === "string" ? t(ariaLabel) : ariaLabel}
@@ -242,10 +242,10 @@ export const Select = forwardRef<
   return (
     <select
       ref={ref}
-      className={cn(INPUT_BASE, "h-10 cursor-pointer appearance-none pr-8", className)}
+      className={cn(INPUT_BASE, "h-9 cursor-pointer appearance-none pr-8", className)}
       style={{
         backgroundImage:
-          "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%2394a3b8' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E\")",
+          "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%2368637d' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E\")",
         backgroundRepeat: "no-repeat",
         backgroundPosition: "right 0.6rem center",
       }}
@@ -266,9 +266,9 @@ export type BadgeTone = "neutral" | "ok" | "warn" | "err" | "info";
 
 const BADGE_TONES: Record<BadgeTone, string> = {
   neutral: "bg-muted text-muted-foreground border-border",
-  ok: "bg-emerald-500/10 text-emerald-600 border-emerald-500/20 dark:text-emerald-400",
-  warn: "bg-amber-500/10 text-amber-600 border-amber-500/20 dark:text-amber-400",
-  err: "bg-rose-500/10 text-rose-600 border-rose-500/20 dark:text-rose-400",
+  ok: "bg-emerald-600/10 text-emerald-700 border-emerald-600/25 dark:text-emerald-400",
+  warn: "bg-amber-500/10 text-amber-700 border-amber-600/30 dark:text-amber-400",
+  err: "bg-red-600/10 text-red-700 border-red-600/25 dark:text-red-400",
   info: "bg-accent/10 text-accent border-accent/20",
 };
 
@@ -285,7 +285,7 @@ export function Badge({
   return (
     <span
       className={cn(
-        "inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs font-medium",
+        "inline-flex items-center gap-1 rounded-sm border px-1.5 py-px text-[11px] font-medium leading-5",
         BADGE_TONES[tone],
         className,
       )}
@@ -297,9 +297,9 @@ export function Badge({
 
 const DOT_TONES: Record<BadgeTone, string> = {
   neutral: "bg-muted-foreground",
-  ok: "bg-emerald-500",
+  ok: "bg-emerald-600",
   warn: "bg-amber-500",
-  err: "bg-rose-500",
+  err: "bg-red-600",
   info: "bg-accent",
 };
 
@@ -356,8 +356,8 @@ export function EmptyState({
 }) {
   const { t } = useI18n();
   return (
-    <div className="flex flex-col items-center justify-center rounded-md border border-dashed border-border bg-muted/20 px-6 py-12 text-center">
-      <span className="mb-3 grid h-11 w-11 place-items-center rounded-full border border-border bg-card text-muted-foreground">
+    <div className="flex flex-col items-center justify-center rounded border border-dashed border-input bg-muted/30 px-6 py-10 text-center">
+      <span className="mb-3 grid h-9 w-9 place-items-center rounded border border-border bg-card text-muted-foreground">
         {icon ?? <Inbox className="h-5 w-5" />}
       </span>
       <p className="text-sm font-medium text-foreground">{t(title)}</p>
@@ -395,9 +395,9 @@ export function ComingSoon({ error }: { error?: unknown }) {
 export type AlertTone = "err" | "warn" | "info";
 
 const ALERT_TONES: Record<AlertTone, string> = {
-  err: "border-rose-500/30 bg-rose-500/10 text-rose-600 dark:text-rose-400",
-  warn: "border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-400",
-  info: "border-accent/20 bg-accent/10 text-accent",
+  err: "border-red-600/30 border-l-red-600 bg-red-600/5 text-red-700 dark:text-red-400",
+  warn: "border-amber-500/30 border-l-amber-500 bg-amber-500/5 text-amber-800 dark:text-amber-400",
+  info: "border-accent/25 border-l-accent bg-accent/5 text-foreground",
 };
 
 const ALERT_ICONS: Record<AlertTone, typeof AlertCircle> = {
@@ -421,7 +421,7 @@ export function Alert({
     <p
       role={tone === "err" ? "alert" : undefined}
       className={cn(
-        "flex items-start gap-2 rounded-lg border px-3 py-2 text-sm",
+        "flex items-start gap-2 rounded border border-l-[3px] px-3 py-2 text-[13px]",
         ALERT_TONES[tone],
         className,
       )}
@@ -455,7 +455,7 @@ export function Segmented<T extends string>({
   return (
     <div
       className={cn(
-        "inline-flex rounded-md border border-border bg-card p-0.5 text-xs",
+        "inline-flex rounded border border-input bg-muted p-0.5 text-xs",
         className,
       )}
     >
@@ -471,7 +471,7 @@ export function Segmented<T extends string>({
             className={cn(
               "inline-flex items-center gap-1.5 rounded px-2.5 py-1 transition",
               active
-                ? "bg-muted text-foreground"
+                ? "bg-card font-medium text-foreground shadow-card"
                 : "text-muted-foreground hover:text-foreground",
             )}
           >

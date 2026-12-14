@@ -4,7 +4,7 @@ import { cn } from "@/lib/cn";
 import { PRODUCTS, type ProductId } from "@/lib/products";
 import { useI18n } from "@/lib/i18n";
 
-/** Top-bar product tabs: one per product line, opening that product's home. */
+/** Top-bar product tabs: text tabs with an underline on the current product. */
 export function ProductSwitcher({
   product,
   onSelect,
@@ -14,9 +14,8 @@ export function ProductSwitcher({
 }) {
   const { t } = useI18n();
   return (
-    <nav aria-label={t("Switch product")} className="hidden items-center gap-1 md:flex">
+    <nav aria-label={t("Switch product")} className="hidden h-full items-stretch gap-5 md:flex">
       {PRODUCTS.map((p) => {
-        const Icon = p.icon;
         const active = p.id === product;
         return (
           <button
@@ -26,14 +25,14 @@ export function ProductSwitcher({
             aria-current={active ? "page" : undefined}
             title={t(p.tagline)}
             className={cn(
-              "flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-sm font-medium transition",
+              "relative flex items-center whitespace-nowrap text-[13px] transition-colors",
               active
-                ? "bg-accent/10 text-accent"
-                : "text-muted-foreground hover:bg-muted hover:text-foreground",
+                ? "font-semibold text-foreground"
+                : "text-muted-foreground hover:text-foreground",
             )}
           >
-            <Icon className="h-4 w-4" />
-            <span className="hidden xl:inline">{t(p.name)}</span>
+            {t(p.name)}
+            {active && <span aria-hidden className="absolute inset-x-0 bottom-0 h-0.5 bg-accent" />}
           </button>
         );
       })}

@@ -87,7 +87,7 @@ export function Table<T>({
     return (
       <div className="space-y-2">
         {Array.from({ length: 4 }).map((_, i) => (
-          <Skeleton key={i} className="h-11 w-full" />
+          <Skeleton key={i} className="h-9 w-full" />
         ))}
       </div>
     );
@@ -100,9 +100,9 @@ export function Table<T>({
   }
 
   return (
-    <div className="scroll-thin overflow-x-auto rounded-lg border border-border">
-      <table className="w-full text-left text-sm">
-        <thead className="border-b border-border bg-muted/40 text-xs font-medium text-muted-foreground">
+    <div className="scroll-thin overflow-x-auto rounded-lg border border-border bg-card">
+      <table className="w-full text-left text-[13px]">
+        <thead className="border-b border-border bg-muted text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
           <tr>
             {columns.map((col) => {
               const isSorted = sortKey === col.key;
@@ -110,7 +110,7 @@ export function Table<T>({
                 <th
                   key={col.key}
                   className={cn(
-                    "whitespace-nowrap px-4 py-2.5 font-medium",
+                    "whitespace-nowrap px-3 py-2 font-semibold",
                     col.className,
                   )}
                 >
@@ -150,8 +150,8 @@ export function Table<T>({
                   className={cn(
                     // Lighter than the header rule, and the first row skips
                     // its own top border so the two do not stack into 2px.
-                    "border-t border-border/60 transition-colors first:border-t-0",
-                    "hover:bg-muted/40",
+                    "border-t border-border transition-colors first:border-t-0",
+                    "hover:bg-accent/5",
                     onRowClick && "cursor-pointer",
                   )}
                 >
@@ -159,7 +159,7 @@ export function Table<T>({
                     <td
                       key={col.key}
                       className={cn(
-                        "px-4 py-3 align-middle text-foreground/90",
+                        "px-3 py-2 align-middle text-foreground",
                         col.className,
                       )}
                     >
@@ -169,7 +169,7 @@ export function Table<T>({
                 </tr>
                 {expanded && renderExpanded && (
                   <tr className="border-t border-border bg-muted/20">
-                    <td colSpan={columns.length} className="px-4 py-3">
+                    <td colSpan={columns.length} className="px-3 py-3">
                       {renderExpanded(row)}
                     </td>
                   </tr>

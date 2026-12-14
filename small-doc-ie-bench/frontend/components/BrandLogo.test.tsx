@@ -9,8 +9,8 @@ describe("BrandLogo", () => {
     expect(screen.getByRole("img", { name: "ADBI" })).toBeInTheDocument();
     const img = container.querySelector("img")!;
     expect(img.getAttribute("src")).toBe("/brand/adbi-logo.png");
-    expect(img.getAttribute("height")).toBe("20");
-    expect(img.getAttribute("width")).toBe("40");
+    expect(img.style.height).toBe("18px");
+    expect(img.style.width).toBe("auto");
   });
 
   it("names the platform when the product label is shown", () => {
@@ -22,7 +22,7 @@ describe("BrandLogo", () => {
   it("uses the square mark for the mark variant", () => {
     const { container } = render(<BrandLogo variant="mark" size="md" />);
     const img = container.querySelector("img")!;
-    expect(img.getAttribute("src")).toBe("/brand/adbi-mark.svg");
-    expect(img.getAttribute("width")).toBe("28");
+    expect(img.getAttribute("src")).toBe("/brand/adbi-mark.png");
+    expect(img.style.height).toBe("24px");
   });
 });
