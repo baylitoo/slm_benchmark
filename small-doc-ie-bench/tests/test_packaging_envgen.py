@@ -138,3 +138,17 @@ def test_node_without_central_secrets_is_refused(tmp_path: Path) -> None:
 
     assert code == 3
     assert not target.exists()
+
+
+def test_missing_answers_file_is_refused(tmp_path: Path) -> None:
+    example = tmp_path / ".env.example"
+    example.write_text(ENV_EXAMPLE, encoding="utf-8")
+    target = tmp_path / ".env"
+
+    code = envgen.main(
+        ["--role", "central", "--example", str(example), "--env", str(target),
+         "--answers", str(tmp_path / "answrs.env")]
+    )
+
+    assert code == 2
+    assert not target.exists()

@@ -276,7 +276,11 @@ def main(argv: list[str] | None = None) -> int:
     if example is None:
         print(f"envgen: {args.example} not found", file=sys.stderr)
         return 2
-    overrides = parse_env(_read(args.answers) or "") if args.answers else {}
+    answers = _read(args.answers)
+    if args.answers and answers is None:
+        print(f"envgen: {args.answers} not found", file=sys.stderr)
+        return 2
+    overrides = parse_env(answers or "")
     overrides.update(_parse_sets(args.set))
     central = _read(args.from_central)
     if args.from_central and central is None:
