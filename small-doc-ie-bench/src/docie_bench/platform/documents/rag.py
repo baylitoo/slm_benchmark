@@ -2,17 +2,21 @@
 
 from __future__ import annotations
 
+import asyncio
 import re
+import threading
+from collections import OrderedDict
 from dataclasses import dataclass, field
 from typing import Any
 
 import numpy as np
 
 from docie_bench.platform.documents import collections_store as store
-from docie_bench.platform.documents.retrieval import Hit, hybrid_search
+from docie_bench.platform.documents.retrieval import CorpusIndex, Hit, hybrid_search
 from docie_bench.platform.documents.search_pipeline import SearchServices, ServingError
 
 RERANK_POOL = 30
+_CACHE_SIZE = 16
 CONTEXT_CHAR_BUDGET = 6000
 _CITATION = re.compile(r"\[(\d+)\]")
 _THINK = re.compile(r"<think>.*?</think>", re.DOTALL)
@@ -23,6 +27,29 @@ SYSTEM_PROMPT = (
     "If the sources do not contain the answer, say that the documents do not answer "
     "the question. Do not use outside knowledge. Answer in the language of the question."
 )
+
+
+_cache: OrderedDict[tuple[str, str], tuple[tuple[Any, ...], CorpusIndex]] = OrderedDict()
+_cache_lock = threading.Lock()
+
+
+def _corpus(tenant_id: str, name: str) -> tuple[dict[str, Any], CorpusIndex]:
+    """Indexes are rebuilt only when the collection's ready chunks change."""
+    collection, version = store.collection_state(tenant_id, name)
+    key = (tenant_id, name)
+    with _cache_lock:
+        cached = _cache.get(key)
+        if cached is not None and cached[0] == version:
+            _cache.move_to_end(key)
+            return collection, cached[1]
+    _, chunks = store.load_chunks(tenant_id, name)
+    corpus = CorpusIndex(chunks)
+    with _cache_lock:
+        _cache[key] = (version, corpus)
+        _cache.move_to_end(key)
+        while len(_cache) > _CACHE_SIZE:
+            _cache.popitem(last=False)
+    return collection, corpus
 
 
 @dataclass
@@ -41,20 +68,22 @@ async def search_collection(
     top_k: int,
     rerank_model: str | None = None,
 ) -> SearchOutcome:
-    collection, chunks = store.load_chunks(tenant_id, name)
+    collection, corpus = await asyncio.to_thread(_corpus, tenant_id, name)
     warnings: list[str] = []
-    if not chunks:
+    if not corpus.chunks:
         return SearchOutcome(collection, [], warnings)
     query_vector: np.ndarray | None = None
     model = collection.get("embedding_model")
-    if model and any(c.vector is not None for c in chunks):
+    if model and corpus.has_vectors:
         try:
             vector = (await services.embedder.embed(model, [query]))[0]
             query_vector = np.asarray(vector, dtype=np.float32)
         except ServingError as exc:
             warnings.append(f"Vector search skipped ({exc}); showing keyword matches only.")
     pool = max(top_k, RERANK_POOL) if rerank_model else top_k
-    hits = hybrid_search(chunks, query, query_vector=query_vector, top_k=pool)
+    hits = await asyncio.to_thread(
+        hybrid_search, corpus, query, query_vector=query_vector, top_k=pool
+    )
     if rerank_model and hits:
         try:
             scores = await services.reranker.rerank(
@@ -145,6 +174,8 @@ async def ask_collection(
     messages, sources = build_messages(question, outcome.hits)
     raw = await services.chat.complete(chat_model, messages)
     answer = strip_invalid_markers(_THINK.sub("", raw).strip(), len(sources))
+    if not answer:
+        raise ServingError(f"{chat_model} returned an empty answer", 502)
     cited = set(cited_numbers(answer, len(sources)))
     source_views = [
         {"n": i, **hit_view(hit), "cited": i in cited} for i, hit in enumerate(sources, start=1)

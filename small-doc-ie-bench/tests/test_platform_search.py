@@ -170,3 +170,26 @@ def test_ask_cites_sources_and_refuses_on_empty_retrieval(setup) -> None:
     assert [c["n"] for c in answer["citations"]] == [1]
     assert answer["citations"][0]["filename"] == "billing.txt"
     assert "[1] (billing.txt, page 1)" in chat.messages[0][1]["content"]
+
+
+def test_indexing_waits_for_a_cold_embedding_model(setup, monkeypatch) -> None:
+    from docie_bench.platform.documents import search_pipeline
+
+    client, embedder, _ = setup
+    monkeypatch.setattr(search_pipeline, "LOAD_RETRY_SECONDS", 0)
+    original = embedder.embed
+    loading = {"left": 1}
+
+    async def cold_then_warm(model: str, texts: list[str]) -> list[list[float]]:
+        if loading["left"]:
+            loading["left"] -= 1
+            raise search_pipeline.ServingError("nomic-embed-text is starting", 202)
+        return await original(model, texts)
+
+    monkeypatch.setattr(embedder, "embed", cold_then_warm)
+    client.post(
+        "/v1/documents/collections", json={"name": "cold", "embedding_model": "nomic-embed-text"}
+    )
+    _upload(client, "cold", "refunds.txt", "Refunds are issued within 14 days.")
+    docs = client.get("/v1/documents/collections/cold/documents").json()
+    assert docs[0]["status"] == "ready"

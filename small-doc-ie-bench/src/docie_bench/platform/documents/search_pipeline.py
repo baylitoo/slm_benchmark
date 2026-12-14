@@ -23,6 +23,9 @@ from docie_bench.platform.documents import collections_store as store
 logger = logging.getLogger(__name__)
 
 EMBED_BATCH = 32
+# A cold embedding deployment answers 202 while it loads; indexing waits for it.
+LOAD_RETRY_SECONDS = 10.0
+LOAD_RETRY_ATTEMPTS = 30
 
 
 @dataclass(frozen=True)
@@ -129,19 +132,37 @@ def _error_message(response: JSONResponse, model: str) -> str:
     return f"{model}: HTTP {response.status_code}"
 
 
+@dataclass(frozen=True)
+class Caller:
+    """Who the usage ledger attributes serving calls to."""
+
+    tenant_id: str = "anonymous"
+    api_key_id: str | None = None
+
+
 async def _post(
-    model: str, path: str, payload: dict[str, Any], surface: str, tenant_id: str
+    model: str,
+    path: str,
+    payload: dict[str, Any],
+    surface: str,
+    caller: Caller,
+    *,
+    chat: bool = False,
 ) -> dict[str, Any]:
     from docie_bench.agents.api import _client
     from docie_bench.chat_api import _post_upstream, _record_usage_outcome
     from docie_bench.serving import recency
 
     profile = await _resolve(model)
+    if chat and profile.kind != "passthrough":
+        raise ServingError(f"{model!r} is a {profile.kind!r} profile, not a chat model", 400)
     body = {**payload, "model": profile.model}
     headers = {"Authorization": f"Bearer {profile.api_key}", "Content-Type": "application/json"}
     started = time.perf_counter()
     result = await _post_upstream(_client(), f"{profile.base_url}{path}", headers, body, profile)
-    _record_usage_outcome(profile.name, surface, tenant_id, started, result)
+    _record_usage_outcome(
+        profile.name, surface, caller.tenant_id, started, result, caller.api_key_id
+    )
     if isinstance(result, JSONResponse):
         raise ServingError(_error_message(result, model), result.status_code)
     recency.stamp_served_profile(profile.name)
@@ -149,14 +170,14 @@ async def _post(
 
 
 class ServingEmbedder:
-    def __init__(self, tenant_id: str = "anonymous") -> None:
-        self.tenant_id = tenant_id
+    def __init__(self, caller: Caller | None = None) -> None:
+        self.caller = caller or Caller()
 
     async def embed(self, model: str, texts: list[str]) -> list[list[float]]:
         vectors: list[list[float]] = []
         for i in range(0, len(texts), EMBED_BATCH):
             batch = texts[i : i + EMBED_BATCH]
-            result = await _post(model, "/embeddings", {"input": batch}, "embed", self.tenant_id)
+            result = await _post(model, "/embeddings", {"input": batch}, "embed", self.caller)
             data = sorted(result.get("data") or [], key=lambda item: item.get("index", 0))
             if len(data) != len(batch):
                 raise ServingError(f"{model} returned {len(data)} vectors for {len(batch)} inputs")
@@ -165,12 +186,12 @@ class ServingEmbedder:
 
 
 class ServingReranker:
-    def __init__(self, tenant_id: str = "anonymous") -> None:
-        self.tenant_id = tenant_id
+    def __init__(self, caller: Caller | None = None) -> None:
+        self.caller = caller or Caller()
 
     async def rerank(self, model: str, query: str, documents: list[str]) -> list[float]:
         result = await _post(
-            model, "/rerank", {"query": query, "documents": documents}, "rerank", self.tenant_id
+            model, "/rerank", {"query": query, "documents": documents}, "rerank", self.caller
         )
         scores = [0.0] * len(documents)
         for item in result.get("results") or []:
@@ -181,10 +202,13 @@ class ServingReranker:
 
 
 class ServingChat:
-    def __init__(self, tenant_id: str = "anonymous") -> None:
-        self.tenant_id = tenant_id
+    def __init__(self, caller: Caller | None = None) -> None:
+        self.caller = caller or Caller()
 
     async def complete(self, model: str, messages: list[dict[str, str]]) -> str:
+        from docie_bench.llm.mojibake import fix_completion_content
+        from docie_bench.settings import get_settings
+
         result = await _post(
             model,
             "/chat/completions",
@@ -195,8 +219,11 @@ class ServingChat:
                 "chat_template_kwargs": {"enable_thinking": False},
             },
             "chat",
-            self.tenant_id,
+            self.caller,
+            chat=True,
         )
+        if get_settings().fix_mojibake:
+            result = fix_completion_content(result)
         choices = result.get("choices") or []
         if not choices:
             raise ServingError(f"{model} returned no choices")
@@ -212,14 +239,27 @@ class SearchServices:
     chat: ChatModel
 
 
-def default_services(tenant_id: str = "anonymous") -> SearchServices:
+def default_services(caller: Caller | None = None) -> SearchServices:
     return SearchServices(
         parser=PdfTextParser(),
         chunker=FixedSizeChunker(),
-        embedder=ServingEmbedder(tenant_id),
-        reranker=ServingReranker(tenant_id),
-        chat=ServingChat(tenant_id),
+        embedder=ServingEmbedder(caller),
+        reranker=ServingReranker(caller),
+        chat=ServingChat(caller),
     )
+
+
+async def _embed_waiting_for_load(
+    embedder: Embedder, model: str, texts: list[str]
+) -> list[list[float]]:
+    for attempt in range(LOAD_RETRY_ATTEMPTS):
+        try:
+            return await embedder.embed(model, texts)
+        except ServingError as exc:
+            if exc.status_code != 202 or attempt == LOAD_RETRY_ATTEMPTS - 1:
+                raise
+            await asyncio.sleep(LOAD_RETRY_SECONDS)
+    raise ServingError(f"{model} did not finish loading")
 
 
 async def index_document(
@@ -239,8 +279,11 @@ async def index_document(
             raise ValueError("no text could be extracted from this document")
         vectors: list[list[float]] | list[None] = [None] * len(chunks)
         if embedding_model:
-            vectors = await services.embedder.embed(embedding_model, [c.text for c in chunks])
-        store.store_chunks(
+            vectors = await _embed_waiting_for_load(
+                services.embedder, embedding_model, [c.text for c in chunks]
+            )
+        await asyncio.to_thread(
+            store.store_chunks,
             document_id,
             len(pages),
             [

@@ -341,6 +341,21 @@ def store_chunks(document_id: int, pages: int, chunks: list[NewChunk]) -> None:
         doc.chunk_count = len(chunks)
 
 
+def collection_state(tenant_id: str, name: str) -> tuple[dict[str, Any], tuple[Any, ...]]:
+    """The collection view plus a cheap version that changes whenever its ready chunks do."""
+    with session_scope() as raw:
+        session = _session(raw)
+        collection = _collection(session, tenant_id, name)
+        ready, latest = session.execute(
+            select(func.count(SearchDocument.id), func.max(SearchDocument.updated_at)).where(
+                SearchDocument.collection_id == collection.id,
+                SearchDocument.status == "ready",
+            )
+        ).one()
+        view = _collection_view(session, collection)
+        return view, (collection.id, int(ready), str(latest), view["chunk_count"])
+
+
 def load_chunks(tenant_id: str, name: str) -> tuple[dict[str, Any], list[ChunkRecord]]:
     """The collection view plus every chunk of its ready documents."""
     with session_scope() as raw:

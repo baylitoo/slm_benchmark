@@ -64,4 +64,8 @@ export const FR_SEARCH: Record<string, string> = {
   "Ask a question...": "Posez une question...",
   Question: "Question",
   Ask: "Demander",
+  Description: "Description",
+  Document: "Document",
+  documents: "documents",
+  Pages: "Pages",
 };

@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field, model_validator
 from docie_bench.platform.documents import collections_store as store
 from docie_bench.platform.documents.rag import ask_collection, hit_view, search_collection
 from docie_bench.platform.documents.search_pipeline import (
+    Caller,
     SearchServices,
     ServingError,
     default_services,
@@ -28,7 +29,7 @@ _NAME = r"^[a-z0-9][a-z0-9_-]{0,63}$"
 
 
 def get_search_services(tenant: TenantDependency) -> SearchServices:
-    return default_services(tenant.tenant_id)
+    return default_services(Caller(tenant.tenant_id, tenant.api_key_id))
 
 
 ServicesDependency = Annotated[SearchServices, Depends(get_search_services)]
@@ -141,6 +142,8 @@ def _serving_error(exc: ServingError) -> HTTPException:
         return HTTPException(status_code=503, detail=f"{exc} The model is loading; retry shortly.")
     if exc.status_code == 404:
         return HTTPException(status_code=404, detail=str(exc), headers=_DOMAIN_404)
+    if exc.status_code == 400:
+        return HTTPException(status_code=400, detail=str(exc))
     return HTTPException(status_code=502, detail=str(exc))
 
 
@@ -224,8 +227,13 @@ async def upload_documents(
             path.unlink(missing_ok=True)
         raise
     created: list[dict[str, Any]] = []
-    for filename, path, size in staged:
-        doc = store.add_document(tenant.tenant_id, name, filename=filename, size_bytes=size)
+    for position, (filename, path, size) in enumerate(staged):
+        try:
+            doc = store.add_document(tenant.tenant_id, name, filename=filename, size_bytes=size)
+        except store.CollectionStoreError as exc:
+            for _, leftover, _ in staged[position:]:
+                leftover.unlink(missing_ok=True)
+            raise _store_error(exc) from exc
         created.append(doc)
         background.add_task(
             index_document,

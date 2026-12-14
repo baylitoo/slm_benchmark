@@ -109,23 +109,32 @@ class Hit:
     signals: list[str] = field(default_factory=list)
 
 
+class CorpusIndex:
+    """A collection's chunks with their BM25 and vector indexes, built once."""
+
+    def __init__(self, chunks: Sequence[ChunkRecord], index: VectorIndex | None = None) -> None:
+        self.chunks = list(chunks)
+        self.bm25 = BM25([c.text for c in self.chunks])
+        self.has_vectors = any(c.vector is not None for c in self.chunks)
+        self.vectors: VectorIndex = index or NumpyVectorIndex([c.vector for c in self.chunks])
+
+
 def hybrid_search(
-    chunks: Sequence[ChunkRecord],
+    corpus: CorpusIndex,
     query: str,
     *,
     query_vector: np.ndarray | None,
     top_k: int,
     candidates: int = 50,
-    index: VectorIndex | None = None,
 ) -> list[Hit]:
     """BM25 and (when a query vector exists) cosine candidates, RRF-fused."""
+    chunks = corpus.chunks
     if not chunks or not query.strip():
         return []
-    lexical = [i for i, _ in BM25([c.text for c in chunks]).rank(query)[:candidates]]
+    lexical = [i for i, _ in corpus.bm25.rank(query)[:candidates]]
     semantic: list[int] = []
     if query_vector is not None:
-        vector_index = index or NumpyVectorIndex([c.vector for c in chunks])
-        semantic = [i for i, _ in vector_index.search(query_vector, candidates)]
+        semantic = [i for i, _ in corpus.vectors.search(query_vector, candidates)]
     lex_rank = {item: rank for rank, item in enumerate(lexical, start=1)}
     vec_rank = {item: rank for rank, item in enumerate(semantic, start=1)}
     hits: list[Hit] = []
