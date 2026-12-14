@@ -395,6 +395,9 @@ class ReviewSourceClass(SqlDataClass):
     loses its tenant -- the review_tasks rule governs them. An erasure takes
     the linked task with the row."""
 
+    # Preview only: sources of tasks an earlier class in the same run purges.
+    freed_sources: tuple[str, ...] = ()
+
     def _link(self, spec: TableSpec) -> Any:
         if spec.model is ExtractionAudit:
             return ExtractionAudit.request_id
@@ -406,7 +409,12 @@ class ReviewSourceClass(SqlDataClass):
         link = self._link(spec)
         if link is None:
             return statement
-        return statement.where(link.not_in(select(ReviewTask.source_request_id)))
+        referenced = select(ReviewTask.source_request_id)
+        if self.freed_sources:
+            referenced = referenced.where(
+                ReviewTask.source_request_id.not_in(self.freed_sources)
+            )
+        return statement.where(link.not_in(referenced))
 
     def erase_subject(self, session: Session, tenant: str, findings: Sequence[Finding]) -> int:
         """With review tasks under legal hold, a row a task is raised for is
@@ -458,6 +466,18 @@ class ReviewTasksClass(SqlDataClass):
     """Review tasks carry no tenant; they are attributed through the
     extraction audit row or agent run they were raised for. Tasks neither
     can attribute are never touched by a tenant's purge or erasure."""
+
+    purged_sources: tuple[str, ...] = ()
+
+    def purge(
+        self, session: Session, tenant: str, older_than: dt.datetime, dry_run: bool
+    ) -> int:
+        spec = self.specs[0]
+        statement = self._scoped(
+            select(ReviewTask.source_request_id).select_from(ReviewTask), spec, tenant
+        )
+        self.purged_sources = tuple(session.scalars(statement.where(spec.time < older_than)))
+        return super().purge(session, tenant, older_than, dry_run)
 
     def extra_scalars(self, row: Any) -> Iterator[tuple[str, Any]]:
         for correction in row.corrections:
@@ -835,6 +855,9 @@ def run_purge(
     current = now or store.utcnow()
     wanted = set(classes) if classes else None
     results: list[dict[str, Any]] = []
+    # A preview deletes nothing, so it tells later classes which review
+    # tasks the run would have removed (and which rows that frees).
+    freed: list[str] = []
     for data_class in registry():
         if wanted is not None and data_class.name not in wanted:
             continue
@@ -861,7 +884,11 @@ def run_purge(
             else:
                 cutoff = current - dt.timedelta(days=rule.keep_days)
                 entry["cutoff"] = isoformat(cutoff)
+                if isinstance(data_class, ReviewSourceClass):
+                    data_class.freed_sources = tuple(freed) if dry_run else ()
                 eligible = data_class.purge(session, tenant, cutoff, True)
+                if dry_run and isinstance(data_class, ReviewTasksClass):
+                    freed.extend(data_class.purged_sources)
                 entry["eligible"] = eligible
                 if not dry_run and eligible:
                     entry["purged"] = data_class.purge(session, tenant, cutoff, False)

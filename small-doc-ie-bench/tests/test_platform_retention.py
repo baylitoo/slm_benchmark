@@ -373,3 +373,26 @@ def test_erasure_keeps_a_held_review_task_and_its_source(client: TestClient) -> 
         assert session.scalar(select(ExtractionAudit.id)) is not None
     retained = executed.json()["certificate"]["retained_under_legal_hold"]
     assert set(retained) == {"review_tasks", "extraction_results"}
+
+
+def test_purge_preview_counts_rows_freed_by_earlier_classes(client: TestClient) -> None:
+    with session_scope() as session:
+        assert session is not None
+        session.add(_audit("req-old", 100, {"invoice": "F-1"}))
+        session.add(_task("req-old", 100, {"invoice": "F-1"}))
+    client.put(
+        "/v1/security/retention/rules",
+        headers=OPERATOR,
+        json={
+            "tenant_id": "acme",
+            "rules": [
+                {"data_class": "review_tasks", "keep_days": 30},
+                {"data_class": "extraction_results", "keep_days": 30},
+            ],
+        },
+    )
+    body = {"tenant_id": "acme"}
+    preview = client.post("/v1/security/retention/preview", headers=OPERATOR, json=body).json()
+    purged = client.post("/v1/security/retention/purge", headers=OPERATOR, json=body).json()
+    assert purged["total_purged"] == 2
+    assert preview["total_eligible"] == purged["total_purged"]
