@@ -483,7 +483,7 @@ function PolicyEditor({
           />
         </Field>
         {showTenant && !policy && (
-          <Field label="Tenant" htmlFor="policy-tenant" hint="Leave empty for your own tenant.">
+          <Field label="Tenant" htmlFor="policy-tenant" hint="Leave empty to use the tenant of the picked keys, or your own.">
             <TextInput
               id="policy-tenant"
               value={tenantId}

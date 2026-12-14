@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field
 
 from docie_bench.agents.pii import PII_TYPES
 from docie_bench.platform.security import policy_store as store
+from docie_bench.platform.security.policy_enforcement import policy_tenant
 from docie_bench.platform.security.policy_engine import (
     PII_OPERATORS,
     Decision,
@@ -65,12 +66,17 @@ def _scope(tenant: TenantContext) -> str | None:
     return None if _is_admin(tenant) else tenant.tenant_id
 
 
-def _owner(tenant: TenantContext, requested: str | None) -> str:
-    if _is_admin(tenant):
-        if requested and requested.strip():
-            return requested.strip()
-        return tenant.tenant_id if tenant.authenticated else "default"
-    return tenant.tenant_id
+def _owner(tenant: TenantContext, requested: str | None, key_ids: list[str] | None = None) -> str:
+    """Who owns a policy. Unscoped callers may name a tenant; with none named,
+    the tenant of the keys it targets (when they agree), else their own."""
+    if not _is_admin(tenant):
+        return tenant.tenant_id
+    if requested and requested.strip():
+        return requested.strip()
+    owners = store.key_tenants(key_ids or [])
+    if len(owners) == 1:
+        return owners.pop()
+    return policy_tenant(tenant)
 
 
 def _reject_foreign_keys(spec: PolicySpec, tenant_id: str) -> None:
@@ -157,7 +163,7 @@ async def simulate_draft_route(body: DraftSimulateRequest, tenant: TenantDepende
 @router.post("/policies", status_code=201)
 def create_policy_route(body: PolicyCreateRequest, tenant: TenantDependency) -> dict[str, Any]:
     _require_manage(tenant)
-    owner = _owner(tenant, body.tenant_id)
+    owner = _owner(tenant, body.tenant_id, body.applies_to.key_ids)
     spec = PolicySpec.model_validate(body.model_dump(exclude={"tenant_id"}))
     _reject_foreign_keys(spec, owner)
     try:

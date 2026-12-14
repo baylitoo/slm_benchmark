@@ -13,7 +13,11 @@ from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
 
 from docie_bench.llm.model_profiles import ModelProfile
-from docie_bench.platform.security.policy_enforcement import PolicyEnforcer, enforce_policy
+from docie_bench.platform.security.policy_enforcement import (
+    PolicyEnforcer,
+    enforce_policy,
+    policy_tenant,
+)
 from docie_bench.platform.security.policy_engine import (
     PolicySpec,
     StoredPolicy,
@@ -139,6 +143,29 @@ async def test_guard_moderation_feeds_checks_and_a_dead_guard_blocks() -> None:
     assert (dead.action, dead.findings[0].source) == ("block", "guard")
 
 
+async def test_enforcer_reports_a_dead_guard_as_503_without_its_detail() -> None:
+    from fastapi import HTTPException
+
+    policy = _policy(guard_model="gliner-multi-pii", pii={"mode": "detect"})
+
+    def missing(_: str) -> ModelProfile:
+        raise LookupError("http://10.0.0.7:8080 refused")
+
+    enforcer = PolicyEnforcer(policy, "default", surface="chat", resolve=missing)
+    with pytest.raises(HTTPException) as caught:
+        await enforcer.check("hello")
+    assert caught.value.status_code == 503
+    assert "10.0.0.7" not in str(caught.value.detail)
+
+
+def test_auth_off_callers_share_the_default_tenant() -> None:
+    from docie_bench.security import TenantContext
+
+    anonymous = TenantContext(tenant_id="anon:127.0.0.1", authenticated=False)
+    assert policy_tenant(anonymous) == "default"
+    assert policy_tenant(TenantContext(tenant_id="ops", authenticated=True)) == "ops"
+
+
 # --- API --------------------------------------------------------------------
 
 
@@ -218,8 +245,16 @@ def test_client_keys_cannot_manage_and_other_tenants_read_as_404(client: TestCli
         json={"name": "steal", "applies_to": {"key_ids": [bob_key["id"]]}},
     )
     assert foreign.status_code == 422
-    operator = client.get(f"/v1/security/policies/{policy_id}", headers={"X-API-Key": OPERATOR_KEY})
-    assert operator.status_code == 200
+    operator = {"X-API-Key": OPERATOR_KEY}
+    assert client.get(f"/v1/security/policies/{policy_id}", headers=operator).status_code == 200
+    # An operator binding Bob's key without naming a tenant files it under Bob.
+    bound = client.post(
+        "/v1/security/policies",
+        headers=operator,
+        json={"name": "bob-strict", "applies_to": {"key_ids": [bob_key["id"]]}},
+    )
+    assert bound.status_code == 201, bound.text
+    assert bound.json()["tenant_id"] == BOB
 
 
 def test_enforce_policy_dependency_blocks_with_403(client: TestClient) -> None:

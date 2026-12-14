@@ -212,6 +212,20 @@ def key_info(key_id: str) -> tuple[str, str] | None:
         return (record.tenant_id, record.label) if record else None
 
 
+def key_tenants(key_ids: list[str]) -> set[str]:
+    """The tenants owning ``key_ids`` (unknown ids contribute nothing)."""
+    if not key_ids:
+        return set()
+    with session_scope() as session:
+        if session is None:
+            return set()
+        return set(
+            session.execute(
+                select(ApiKeyRecord.tenant_id).where(ApiKeyRecord.id.in_(key_ids))
+            ).scalars()
+        )
+
+
 def foreign_key_ids(key_ids: list[str], tenant_id: str) -> list[str]:
     """The ids in ``key_ids`` that are not keys of ``tenant_id``."""
     if not key_ids:
@@ -262,6 +276,7 @@ __all__ = [
     "get_policy",
     "get_stored_policy",
     "key_info",
+    "key_tenants",
     "list_policies",
     "resolve_policy",
     "update_policy",

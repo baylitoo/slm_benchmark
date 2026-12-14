@@ -12,6 +12,7 @@ Usage on a route::
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable
 
 import httpx
@@ -25,7 +26,16 @@ from docie_bench.platform.security.policy_engine import (
     evaluate_with_guard,
 )
 from docie_bench.platform.security.policy_store import resolve_policy
-from docie_bench.security import TenantDependency
+from docie_bench.security import TenantContext, TenantDependency
+
+logger = logging.getLogger("docie_bench.platform.security.policies")
+
+ANONYMOUS_TENANT = "default"
+
+
+def policy_tenant(tenant: TenantContext) -> str:
+    """The tenant whose policies govern a caller; auth-off traffic shares one."""
+    return tenant.tenant_id if tenant.authenticated else ANONYMOUS_TENANT
 
 
 class PolicyEnforcer:
@@ -64,8 +74,25 @@ class PolicyEnforcer:
     async def check(
         self, text: str, *, model: str | None = None, http_client: httpx.AsyncClient | None = None
     ) -> Decision:
-        """Evaluate and raise 403 ``policy_blocked`` on a block."""
+        """Evaluate; raise 503 ``guard_unavailable`` when the guard is down and
+        403 ``policy_blocked`` on a block."""
         decision = await self.evaluate(text, model=model, http_client=http_client)
+        if any(f.source == "guard" for f in decision.findings):
+            logger.warning(
+                "policy guard unavailable",
+                extra={
+                    "docie_policy": decision.policy,
+                    "docie_detail": decision.findings[0].message,
+                },
+            )
+            raise HTTPException(
+                status_code=503,
+                detail={
+                    "error": "guard_unavailable",
+                    "policy": decision.policy,
+                    "message": "the policy's guard model is unavailable; retry later",
+                },
+            )
         if decision.action == "block":
             raise HTTPException(
                 status_code=403,
@@ -84,7 +111,7 @@ def enforce_policy(kind: str) -> Callable[..., PolicyEnforcer]:
     def dependency(tenant: TenantDependency) -> PolicyEnforcer:
         try:
             resolved = resolve_policy(
-                tenant_id=tenant.tenant_id, key_id=tenant.api_key_id, surface=kind
+                tenant_id=policy_tenant(tenant), key_id=tenant.api_key_id, surface=kind
             )
         except Exception as exc:  # noqa: BLE001 - fail closed on any store error
             raise HTTPException(
