@@ -1,1 +1,46 @@
-export const FR_EMBED: Record<string, string> = {};
+export const FR_EMBED: Record<string, string> = {
+  "Vectorize documents: text chunks, page images or whole PDFs.":
+    "Vectorisez vos documents : fragments de texte, images de pages ou PDF complets.",
+  Text: "Texte",
+  Image: "Image",
+  "Document pages": "Pages de document",
+  "Text lines": "Lignes de texte",
+  Chunks: "Fragments",
+  "Parse + chunk": "Analyse + découpage",
+  "Page images": "Images de pages",
+  "Page {page}": "Page {page}",
+  Line: "Ligne",
+  "Page image": "Image de page",
+  "Embedding request failed.": "La requête d'embedding a échoué.",
+  "Enter at least one line of text.": "Saisissez au moins une ligne de texte.",
+  "Choose a PDF or image first.": "Choisissez d'abord un PDF ou une image.",
+  Content: "Contenu",
+  Shape: "Forme",
+  Norm: "Norme",
+  Similarity: "Similarité",
+  "Couldn't load embedding models.": "Impossible de charger les modèles d'embedding.",
+  "No embedding model deployed": "Aucun modèle d'embedding déployé",
+  "Deploy a text embedding model (family 'embedding' or 'embeddinggemma2') or an image/document embedder, then come back.":
+    "Déployez un modèle d'embedding de texte (famille « embedding » ou « embeddinggemma2 ») ou un modèle d'embedding d'images/documents, puis revenez.",
+  Input: "Entrée",
+  "Pick a model, then embed text lines or a document.":
+    "Choisissez un modèle, puis vectorisez des lignes de texte ou un document.",
+  "not ready": "pas prêt",
+  Document: "Document",
+  Texts: "Textes",
+  "One item per line.": "Un élément par ligne.",
+  File: "Fichier",
+  "PDF or image. Image and document models embed each page; text models parse and chunk it first.":
+    "PDF ou image. Les modèles image et document vectorisent chaque page ; les modèles texte l'analysent et le découpent d'abord.",
+  Strategy: "Stratégie",
+  "Auto (by model modality)": "Auto (selon la modalité du modèle)",
+  "Parse + chunk + text embeddings": "Analyse + découpage + embeddings de texte",
+  Dimensions: "Dimensions",
+  Items: "Éléments",
+  "Similarity probe": "Sonde de similarité",
+  "Embed a query with the same model and rank the items by similarity.":
+    "Vectorisez une requête avec le même modèle et classez les éléments par similarité.",
+  "What is the invoice total?": "Quel est le total de la facture ?",
+  Rank: "Classer",
+  "Nothing was embedded": "Rien n'a été vectorisé",
+};
