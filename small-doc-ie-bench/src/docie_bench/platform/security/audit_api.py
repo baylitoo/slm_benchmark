@@ -22,6 +22,7 @@ class AuditEventView(BaseModel):
     entity_counts: dict[str, int]
     latency_ms: int | None
     input_chars: int | None
+    overhead_ms: int | None = None
     request_id: str | None
     node_id: str | None
 

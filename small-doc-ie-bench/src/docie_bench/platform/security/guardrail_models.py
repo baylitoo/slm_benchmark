@@ -1,6 +1,8 @@
 """Recommended small security models for the guardrails classifier layer.
 
-Static catalog shown in the Guardrails page; none ship pre-deployed. ``serving``
+Static catalog shown in the Guardrails page; none ship pre-deployed
+(``deployments`` is filled per request with the live deployments serving a
+model). ``serving``
 says how the encoder shim reaches each one: ``gliner2_tasks`` runs today
 (moderation ``tasks`` on a GLiNER2 guardrails checkpoint), ``gliner_entities``
 feeds the PII check, ``sequence_classifier`` needs a text-classification backend
@@ -26,7 +28,8 @@ class GuardrailModel(BaseModel):
     languages: list[str]
     serving: Serving
     gated: bool = False
-    status: Literal["recommended"] = "recommended"
+    status: Literal["recommended", "deployed"] = "recommended"
+    deployments: list[str] = []
     note: str
 
 

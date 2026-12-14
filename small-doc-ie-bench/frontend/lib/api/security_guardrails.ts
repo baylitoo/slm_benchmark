@@ -35,7 +35,9 @@ export interface GuardrailModelInfo {
   languages: string[];
   serving: "gliner2_tasks" | "gliner_entities" | "sequence_classifier";
   gated: boolean;
-  status: "recommended";
+  status: "recommended" | "deployed";
+  /** Live deployments serving this model. */
+  deployments?: string[];
   note: string;
 }
 

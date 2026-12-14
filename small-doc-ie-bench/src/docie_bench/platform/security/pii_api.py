@@ -12,6 +12,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field, model_validator
 
 from docie_bench.platform.security import detection
+from docie_bench.platform.security.audit_store import AuditDependency
 from docie_bench.platform.security.detection import DetectionError, PiiSpan
 
 router = APIRouter(prefix="/v1/security", tags=["AI Security"])
@@ -122,9 +123,11 @@ def pii_models() -> GuardModelsResponse:
 async def pii_detect(
     req: DetectRequest,
     transport: Annotated[httpx.AsyncBaseTransport | None, Depends(guard_transport)],
+    audit: AuditDependency,
 ) -> DetectResponse:
     texts = [req.text] if req.text is not None else list(req.texts or [])
     use_model = "model" in req.analyzers
+    input_chars = sum(len(text) for text in texts)
     started = time.perf_counter()
     try:
         guard = detection.resolve_guard(req.model) if use_model and req.model else None
@@ -143,6 +146,12 @@ async def pii_detect(
 
         per_text = await asyncio.gather(*(one(text) for text in texts))
     except DetectionError as exc:
+        audit(
+            "pii.detect",
+            "error",
+            latency_ms=(time.perf_counter() - started) * 1000,
+            input_chars=input_chars,
+        )
         raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
     latency_ms = round((time.perf_counter() - started) * 1000, 2)
 
@@ -152,6 +161,13 @@ async def pii_detect(
         counts = Counter(s.type for s in spans)
         total.update(counts)
         results.append(TextResult(index=index, spans=spans, counts=dict(sorted(counts.items()))))
+    audit(
+        "pii.detect",
+        "flagged" if total else "allowed",
+        entity_counts=dict(total),
+        latency_ms=latency_ms,
+        input_chars=input_chars,
+    )
     return DetectResponse(
         results=results,
         counts=dict(sorted(total.items())),

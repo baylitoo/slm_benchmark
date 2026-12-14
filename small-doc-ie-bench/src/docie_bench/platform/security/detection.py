@@ -307,15 +307,6 @@ def detect(
 
 def list_guard_models(records: Sequence[Any] | None = None) -> list[dict[str, str]]:
     """Live encoder deployments usable as the model analyzer."""
-    from docie_bench.serving.profile_resolver import _default_live_deployments, _is_live
-    from docie_bench.serving.runtime import RuntimeKind
+    from docie_bench.platform.deployments import encoder_deployments
 
-    rows = list(records) if records is not None else _default_live_deployments()
-    return sorted(
-        (
-            {"name": r.spec.name, "model": r.spec.launch.model}
-            for r in rows
-            if r.spec.launch.runtime == RuntimeKind.ENCODER and _is_live(r)
-        ),
-        key=lambda m: m["name"],
-    )
+    return encoder_deployments(records)

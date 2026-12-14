@@ -136,6 +136,7 @@ class _Prepared:
     stream: bool
     dropped_params: list[str] = field(default_factory=list)
     destination: gateway_egress.Destination | None = None
+    policy: gateway.PolicyOutcome | None = None
 
 
 def _resolve(name: str, tenant: TenantContext) -> Upstream:
@@ -185,7 +186,11 @@ async def _prepare(
     raw_text = gateway.input_text(messages)
     timing.input_chars = len(raw_text)
     begun = gateway.now()
-    guard = gateway.run_guardrails(raw_text, options.guardrails) if options.guardrails else None
+    guard = (
+        await gateway.check_guardrails(raw_text, options.guardrails)
+        if options.guardrails
+        else None
+    )
     timing.guardrails = gateway.now() - begun
     if guard is not None and guard["verdict"] == "block":
         raise GatewayError(
@@ -194,8 +199,10 @@ async def _prepare(
             error_type="guardrail_blocked",
         )
     begun = gateway.now()
-    await gateway.enforce_policy(tenant, raw_text, model)
+    policy = await gateway.enforce_policy(tenant, raw_text, model)
     timing.policy = gateway.now() - begun
+    if policy is not None:
+        options = gateway.apply_policy_masking(options, policy.spec)
 
     begun = gateway.now()
     mask = await gateway.mask_request(body, gateway.build_analyzer(options))
@@ -211,17 +218,31 @@ async def _prepare(
         forward.pop("stream_options", None)
     outbound = gateway.build_outbound(upstream, forward)
     return _Prepared(
-        upstream, options, model, mask, guard, outbound, stream, dropped, destination
+        upstream, options, model, mask, guard, outbound, stream, dropped, destination, policy
     )
 
 
+def _verdict(prepared: _Prepared | None, outcome: str) -> str:
+    """Audit verdict of a forwarded call: flagged beats masked beats allowed."""
+    if outcome != "allow" or prepared is None:
+        return {"block": "blocked"}.get(outcome, outcome)
+    flagged = (prepared.guardrails or {}).get("verdict") == "flag" or (
+        prepared.policy is not None and prepared.policy.decision.action == "flag"
+    )
+    if flagged:
+        return "flagged"
+    return "masked" if prepared.mask.counts else "allowed"
+
+
 def _audit(
-    tenant: TenantContext, prepared: _Prepared | None, verdict: str, timing: Timing, chars: int
+    tenant: TenantContext, prepared: _Prepared | None, outcome: str, timing: Timing, chars: int
 ) -> None:
+    """One event per call: counts and durations, never a message or a value.
+    Recorded under the caller's own tenant id, the one the Audit page reads."""
     total = timing.total if timing.total is not None else timing.elapsed()
     gateway.audit(
-        verdict=verdict,
-        tenant_id=_tenant(tenant),
+        verdict=_verdict(prepared, outcome),
+        tenant_id=tenant.tenant_id,
         api_key_id=tenant.api_key_id,
         entity_counts=prepared.mask.counts if prepared else None,
         latency_ms=round(total * 1000),
@@ -253,6 +274,7 @@ async def gateway_chat(
             prepared.mask,
             prepared.guardrails,
             prepared.dropped_params,
+            policy=prepared.policy,
         )
         client = gateway.http_client(prepared.destination)
         if prepared.stream:
@@ -303,8 +325,7 @@ async def gateway_chat(
         _audit(tenant, prepared, "block" if exc.status_code == 403 else "error", timing, chars)
         return _error(exc)
     except HTTPException as exc:
-        if exc.status_code == 403:
-            _audit(tenant, prepared, "block", timing, chars)
+        _audit(tenant, prepared, "block" if exc.status_code == 403 else "error", timing, chars)
         raise
 
 
@@ -332,6 +353,7 @@ async def dry_run(name: str, tenant: TenantDependency, body: ChatBody) -> Respon
             "masked_counts": dict(sorted(prepared.mask.counts.items())),
             "masked_total": sum(prepared.mask.counts.values()),
             "guardrails": prepared.guardrails,
+            "policy": prepared.policy.view() if prepared.policy else None,
             "dropped_params": prepared.dropped_params,
             "timing_ms": timing.as_ms(),
         }

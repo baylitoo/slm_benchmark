@@ -1,7 +1,8 @@
 """Per-entity-type anonymization operators over detected PII spans.
 
-Detection is pluggable through :class:`Detector`; the default wraps the
-regex analyzer in ``agents/pii.py``. Operators:
+Detection is pluggable through :class:`Detector`; the default is the shared
+detection service (``detection.detect``: pattern rules, French business
+identifiers, optionally an encoder model). Operators:
 
 - ``placeholder``: ``[EMAIL_1]``, stable per value (same numbering as pii.py)
 - ``mask``: keep the last N characters, mask the rest (separators kept)
@@ -28,6 +29,8 @@ from typing import Literal, Protocol
 from pydantic import BaseModel, Field
 
 from docie_bench.agents import pii
+from docie_bench.llm.model_profiles import ModelProfile
+from docie_bench.platform.security import detection
 from docie_bench.settings import get_settings
 
 OperatorName = Literal["placeholder", "mask", "redact", "hash", "pseudonymize"]
@@ -60,7 +63,30 @@ def regex_detector(text: str, *, entity_types: list[str] | None) -> Sequence[Spa
     return pii.analyze(text, entity_types)
 
 
-SUPPORTED_ENTITY_TYPES: tuple[str, ...] = pii.PII_TYPES
+def service_detector(
+    *,
+    analyzers: Sequence[str] = ("regex",),
+    guard_model: str | ModelProfile | None = None,
+    min_score: float | None = None,
+) -> Detector:
+    """A detector over the shared detection service. Raises ``DetectionError``
+    when the ``model`` analyzer cannot run."""
+
+    def run(text: str, *, entity_types: list[str] | None) -> Sequence[SpanLike]:
+        return detection.detect(
+            text,
+            entity_types=entity_types,
+            analyzers=analyzers,
+            guard_model=guard_model,
+            min_score=min_score,
+        )
+
+    return run
+
+
+default_detector: Detector = service_detector()
+
+SUPPORTED_ENTITY_TYPES: tuple[str, ...] = tuple(detection.REGEX_TYPES)
 
 
 @dataclass(frozen=True)
@@ -323,7 +349,7 @@ def anonymize_text(
     entity_types: list[str] | None = None,
     operators: dict[str, OperatorConfig] | None = None,
     default_operator: OperatorConfig | None = None,
-    detector: Detector = regex_detector,
+    detector: Detector = default_detector,
 ) -> AnonymizationResult:
     """Detect PII in ``text`` and apply the per-type operator to each span."""
     wanted = [t.upper() for t in entity_types] if entity_types is not None else None

@@ -4,7 +4,11 @@ A policy decides, for one request from one API key, which guardrail checks
 run (and whether a hit flags or blocks), what happens to PII, which models
 may be called and how long the input may be. ``evaluate`` is pure and sync so
 any service can call it; encoder-backed checks (GLiNER2 moderation tasks, guard
-PII) are gathered first by ``gather_guard_signals`` and passed in.
+PII, a text classifier for ``prompt_injection`` / ``jailbreak``) are gathered
+first by ``gather_guard_signals`` and passed in.
+
+PII is found by the shared detection service (``detection.detect_regex``), so a
+policy sees the same types as the PII, anonymize and gateway surfaces.
 """
 
 from __future__ import annotations
@@ -29,12 +33,15 @@ from docie_bench.agents.guard import (
 )
 from docie_bench.encoders.server import MODERATION_TASKS
 from docie_bench.llm.model_profiles import ModelProfile
+from docie_bench.platform.security import detection, guardrails
 
 CheckAction = Literal["flag", "block"]
 PiiMode = Literal["none", "detect", "anonymize"]
 PiiOperator = Literal["replace", "mask", "redact", "hash"]
 MatchedBy = Literal["key", "label", "default"]
 PII_OPERATORS: tuple[str, ...] = ("replace", "mask", "redact", "hash")
+PII_TYPES: tuple[str, ...] = tuple(detection.REGEX_TYPES)
+CLASSIFIER_CHECKS: tuple[guardrails.CheckId, ...] = ("prompt_injection", "jailbreak")
 
 _NAME_PATTERN = r"^[a-z0-9][a-z0-9_.-]{0,63}$"
 
@@ -55,7 +62,7 @@ class PiiRule(BaseModel):
     @field_validator("entities")
     @classmethod
     def _known_entities(cls, value: list[str]) -> list[str]:
-        unknown = sorted(set(value) - set(pii.PII_TYPES))
+        unknown = sorted(set(value) - set(PII_TYPES))
         if unknown:
             raise ValueError(f"unknown PII type(s): {', '.join(unknown)}")
         return value
@@ -63,7 +70,7 @@ class PiiRule(BaseModel):
     @field_validator("operators")
     @classmethod
     def _known_operator_types(cls, value: dict[str, PiiOperator]) -> dict[str, PiiOperator]:
-        unknown = sorted(set(value) - set(pii.PII_TYPES))
+        unknown = sorted(set(value) - set(PII_TYPES))
         if unknown:
             raise ValueError(f"operators name unknown PII type(s): {', '.join(unknown)}")
         return value
@@ -95,6 +102,15 @@ class PolicySpec(BaseModel):
         default=None,
         max_length=200,
         description="Encoder deployment for moderation checks and higher-recall PII.",
+    )
+    classifier_model: str | None = Field(
+        default=None,
+        max_length=200,
+        description=(
+            "Text-classifier deployment (Prompt Guard 2, ProtectAI prompt-injection, "
+            "GLiClass) scoring the prompt_injection and jailbreak checks on top of the "
+            "heuristics. Unset: heuristics only."
+        ),
     )
 
 
@@ -154,8 +170,16 @@ def _check_secrets(text: str) -> str | None:
     return f"credential detected: {', '.join(found)}" if found else None
 
 
+def find_pii(text: str, entity_types: Sequence[str] | None = None) -> list[pii.PiiEntity]:
+    """PII spans from the shared detection service's pattern rules."""
+    return [
+        pii.PiiEntity(span.type, span.text, span.start, span.end)
+        for span in detection.detect_regex(text, entity_types)
+    ]
+
+
 def _check_pii(text: str) -> str | None:
-    counts = _count(pii.analyze(text))
+    counts = _count(find_pii(text))
     if not counts:
         return None
     return "PII detected: " + ", ".join(f"{k} x{v}" for k, v in sorted(counts.items()))
@@ -168,10 +192,46 @@ class CheckerInfo:
     description: str
 
 
-_CHECKERS: dict[str, Checker] = {"secrets": _check_secrets, "pii": _check_pii}
+def _heuristic_flags(
+    text: str, check: guardrails.CheckId, signals: guardrails.ModelSignals | None = None
+) -> list[str]:
+    """Reasons a guardrail check triggers at its default thresholds (empty: clean)."""
+    results = guardrails.heuristic_checks(text, [check])
+    if signals is not None:
+        guardrails.merge_model(results, signals)
+    guardrails.apply_thresholds(results, None)
+    result = results[check]
+    if result.verdict == "allow":
+        return []
+    return [f"score {result.score:.2f}", *result.reasons[:3]]
+
+
+def _heuristic_checker(check: guardrails.CheckId) -> Checker:
+    def run(text: str) -> str | None:
+        flags = _heuristic_flags(text, check)
+        return ", ".join(flags) if flags else None
+
+    return run
+
+
+_CHECKERS: dict[str, Checker] = {
+    "secrets": _check_secrets,
+    "pii": _check_pii,
+    **{check: _heuristic_checker(check) for check in CLASSIFIER_CHECKS},
+}
 _CHECKER_INFO: dict[str, CheckerInfo] = {
     "secrets": CheckerInfo("secrets", "builtin", "API keys, tokens and private keys in the input."),
     "pii": CheckerInfo("pii", "builtin", "Any personal data (regex detector, checksum-validated)."),
+    "prompt_injection": CheckerInfo(
+        "prompt_injection",
+        "builtin",
+        "Attempts to override instructions (heuristics; the classifier model when set).",
+    ),
+    "jailbreak": CheckerInfo(
+        "jailbreak",
+        "builtin",
+        "Attempts to bypass safety rules (heuristics; the classifier model when set).",
+    ),
 }
 
 
@@ -377,7 +437,7 @@ def evaluate(
             if pii_entities is not None:
                 found = [e for e in pii_entities if wanted is None or e.type in wanted]
             else:
-                found = pii.analyze(text, wanted)
+                found = find_pii(text, wanted)
             counts = _count(found)
             anonymize = spec.pii.mode == "anonymize"
             spans = [
@@ -459,11 +519,58 @@ async def gather_guard_signals(
     http_client: httpx.AsyncClient,
     resolve: ProfileResolver | None = None,
 ) -> GuardSignals | None:
-    """One guard round-trip covering the policy's moderation tasks and PII.
+    """The policy's encoder signals: one guard round-trip for its moderation
+    tasks and PII, one classifier round-trip for ``prompt_injection`` /
+    ``jailbreak`` when ``classifier_model`` is set.
 
-    None when the policy has no guard model or nothing needs it. Raises
+    None when no model is named or nothing needs one. Raises
     ``PolicyGuardError``; callers fail closed on it.
     """
+    guard = await _guard_signals(spec, text, http_client=http_client, resolve=resolve)
+    classified = await _classifier_flags(spec, text, http_client=http_client, resolve=resolve)
+    if guard is None and classified is None:
+        return None
+    return GuardSignals(
+        moderation={**(guard.moderation if guard else {}), **(classified or {})},
+        entities=guard.entities if guard else None,
+    )
+
+
+async def _classifier_flags(
+    spec: PolicySpec,
+    text: str,
+    *,
+    http_client: httpx.AsyncClient,
+    resolve: ProfileResolver | None = None,
+) -> dict[str, list[str]] | None:
+    """Per-check flags from heuristics raised by the policy's classifier."""
+    wanted = [c for c in CLASSIFIER_CHECKS if any(r.guardrail == c for r in spec.checks)]
+    if not spec.classifier_model or not wanted:
+        return None
+    from docie_bench.platform import deployments
+
+    unavailable = f"classifier model {spec.classifier_model!r} is unavailable"
+    try:
+        profile = (resolve or _default_resolver)(spec.classifier_model)
+        signals = await guardrails.classify_with_model(
+            text,
+            profile=profile,
+            http_client=http_client,
+            checks=wanted,
+            kind=deployments.classifier_kind_for(spec.classifier_model, model=profile.model),
+        )
+    except Exception as exc:  # noqa: BLE001 - resolver and guard raise unrelated types
+        raise PolicyGuardError(unavailable) from exc
+    return {check: _heuristic_flags(text, check, signals) for check in wanted}
+
+
+async def _guard_signals(
+    spec: PolicySpec,
+    text: str,
+    *,
+    http_client: httpx.AsyncClient,
+    resolve: ProfileResolver | None = None,
+) -> GuardSignals | None:
     if not spec.guard_model:
         return None
     tasks = [rule.guardrail for rule in spec.checks if rule.guardrail in MODERATION_TASKS]

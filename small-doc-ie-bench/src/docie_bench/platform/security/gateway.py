@@ -161,6 +161,10 @@ class GuardrailOptions(BaseModel):
     checks: list[str] = Field(default_factory=lambda: ["prompt_injection", "jailbreak", "secrets"])
     thresholds: dict[str, dict[str, float]] | None = None
     denylist: list[str] = Field(default_factory=list)
+    model: str | None = Field(
+        default=None,
+        description="Classifier deployment scoring the checks on top of the heuristics.",
+    )
 
 
 class GatewayOptions(BaseModel):
@@ -206,7 +210,7 @@ class OutboundRequest:
 
 
 # ---------------------------------------------------------------------------
-# Detection (prefers platform.security.detection when merged; else agents.pii)
+# Detection (the shared platform.security.detection service; agents.pii without it)
 # ---------------------------------------------------------------------------
 
 AnalyzeFn = Callable[[str], Awaitable[list[pii.PiiEntity]]]
@@ -455,7 +459,7 @@ def guardrails_available() -> bool:
     return _optional("docie_bench.platform.security.guardrails") is not None
 
 
-def run_guardrails(text: str, options: GuardrailOptions) -> dict[str, Any]:
+def _heuristic_results(text: str, options: GuardrailOptions) -> tuple[Any, dict[str, Any]]:
     guardrails = _optional("docie_bench.platform.security.guardrails")
     if guardrails is None:
         raise GatewayError(
@@ -471,19 +475,108 @@ def run_guardrails(text: str, options: GuardrailOptions) -> dict[str, Any]:
             error_type="invalid_request",
         )
     results = guardrails.heuristic_checks(text, list(options.checks), denylist=options.denylist)
+    return guardrails, results
+
+
+def _guardrail_view(guardrails: Any, results: dict[str, Any], options: GuardrailOptions) -> Any:
     verdict = guardrails.apply_thresholds(results, options.thresholds)
     flagged = sorted(check for check, r in results.items() if r.verdict != "allow")
     return {"verdict": verdict, "flagged": flagged}
 
 
-async def enforce_policy(tenant: Any, text: str, model: str) -> None:
-    """Apply the caller's security policy (#735) when that module is present;
-    raises its HTTPException on a block."""
+def run_guardrails(text: str, options: GuardrailOptions) -> dict[str, Any]:
+    """The heuristic layer alone."""
+    guardrails, results = _heuristic_results(text, options)
+    view: dict[str, Any] = _guardrail_view(guardrails, results, options)
+    return view
+
+
+def guard_http_client() -> httpx.AsyncClient:
+    """Client for the classifier deployment (a seam so tests can mock it)."""
+    return httpx.AsyncClient()
+
+
+def _resolve_guard(selector: str) -> Any:
+    from docie_bench.serving.profile_resolver import resolve_extraction_profile
+
+    return resolve_extraction_profile(model_profile=selector)
+
+
+async def check_guardrails(text: str, options: GuardrailOptions) -> dict[str, Any]:
+    """Heuristics, raised by ``options.model`` (a classifier deployment) when set.
+
+    A classifier that cannot answer does not fail the request: the heuristic
+    verdict stands and ``model.error`` says why.
+    """
+    if not options.model:
+        return run_guardrails(text, options)
+    from docie_bench.platform import deployments
+
+    guardrails, results = _heuristic_results(text, options)
+    model: dict[str, Any] = {"name": options.model, "used": False, "error": None}
+    try:
+        profile = _resolve_guard(options.model)
+        async with guard_http_client() as client:
+            signals = await guardrails.classify_with_model(
+                text,
+                profile=profile,
+                http_client=client,
+                checks=list(options.checks),
+                kind=deployments.classifier_kind_for(options.model, model=profile.model),
+            )
+    except Exception as exc:  # noqa: BLE001 - resolver and guard raise unrelated types
+        model["error"] = str(exc)
+    else:
+        guardrails.merge_model(results, signals)
+        model["used"] = True
+    view: dict[str, Any] = _guardrail_view(guardrails, results, options)
+    view["model"] = model
+    return view
+
+
+@dataclass(frozen=True)
+class PolicyOutcome:
+    """The policy that governed a request and what it decided."""
+
+    decision: Any
+    spec: Any
+
+    def view(self) -> dict[str, Any]:
+        """Names and flags for the response extension; findings carry no input."""
+        return {
+            "name": self.decision.policy,
+            "action": self.decision.action,
+            "matched_by": self.decision.matched_by,
+            "findings": [f.name for f in self.decision.findings],
+            "retain_payloads": self.decision.retain_payloads,
+        }
+
+
+async def enforce_policy(tenant: Any, text: str, model: str) -> PolicyOutcome | None:
+    """Apply the caller's security policy when that module is present; raises
+    its HTTPException on a block. None when no policy governs the caller."""
     enforcement = _optional("docie_bench.platform.security.policy_enforcement")
     if enforcement is None:
-        return
+        return None
     enforcer = enforcement.enforce_policy("gateway")(tenant)
-    await enforcer.check(text, model=model)
+    decision = await enforcer.check(text, model=model)
+    if enforcer.policy is None:
+        return None
+    return PolicyOutcome(decision=decision, spec=enforcer.policy.spec)
+
+
+def apply_policy_masking(options: GatewayOptions, spec: Any) -> GatewayOptions:
+    """A policy in PII ``anonymize`` mode masks its types whatever the request
+    asked: the caller's ``adbi`` options cannot narrow it."""
+    if spec.pii.mode != "anonymize":
+        return options
+    entity_types = options.entity_types
+    if entity_types is not None:
+        entity_types = (
+            sorted({*entity_types, *spec.pii.entities}) if spec.pii.entities else None
+        )
+    analyzers = options.analyzers if "regex" in options.analyzers else ["regex", *options.analyzers]
+    return options.model_copy(update={"entity_types": entity_types, "analyzers": analyzers})
 
 
 def audit(**fields: Any) -> None:
@@ -1113,6 +1206,7 @@ def extension(
     guardrails: dict[str, Any] | None,
     dropped_params: list[str] | None = None,
     timing: Timing | None = None,
+    policy: PolicyOutcome | None = None,
 ) -> dict[str, Any]:
     """``adbi_gateway`` response extension: counts and durations, never values."""
     ext: dict[str, Any] = {
@@ -1123,6 +1217,8 @@ def extension(
     }
     if guardrails is not None:
         ext["guardrails"] = guardrails
+    if policy is not None:
+        ext["policy"] = policy.view()
     if dropped_params:
         ext["dropped_params"] = dropped_params
     if timing is not None:

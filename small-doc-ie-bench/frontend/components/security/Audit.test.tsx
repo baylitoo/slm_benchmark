@@ -56,6 +56,11 @@ describe("Audit", () => {
     expect(await screen.findByText("EMAIL 2, PHONE 1")).toBeInTheDocument();
     expect(screen.getByText("14 ms")).toBeInTheDocument();
     expect(auditEventsToCsv([EVENT]).split("\r\n")[1]).toContain('"EMAIL:2 PHONE:1"');
+    for (const action of ["gateway.chat", "redact.pdf", "verify", "retention.purge"]) {
+      expect(screen.getByRole("option", { name: action })).toBeInTheDocument();
+    }
+    const gateway = { ...EVENT, action: "gateway.chat", latency_ms: 516, overhead_ms: 16 };
+    expect(auditEventsToCsv([gateway]).split("\r\n")[1]).toContain('"516","16","512"');
   });
 
   it("advances one page per loaded cursor even when Next is clicked twice", async () => {
