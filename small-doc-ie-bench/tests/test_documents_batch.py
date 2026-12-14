@@ -225,3 +225,30 @@ def test_rate_limited_file_is_retried_and_cancel_stops_pending(
     assert final is not None
     assert final["status"] == "cancelled"
     assert len(platform.calls) == calls
+
+
+def test_gc_keeps_document_batch_inputs_results_and_outputs(
+    database: studio_store.ArtifactBlobStore,
+) -> None:
+    from docie_bench.storage.db import get_session_factory
+
+    put = database.put
+    keys = [put(name=n, content=n.encode()).relkey for n in ("in.pdf", "r.json", "out.pdf")]
+    job = batch_store.create_job(
+        tenant_id="tenant-a", name="x", operation="redact", params={}, source="upload",
+        credential={"kind": "anonymous"}, mode="inline",
+        files=[{"filename": "in.pdf", "input_relkey": keys[0]}],
+    )
+    batch_store.start_item(job["id"], 0)
+    batch_store.finish_item(
+        job["id"], 0, status="done", result_relkey=keys[1], output_relkey=keys[2],
+        output_name="out.pdf",
+    )
+    orphan = put(name="orphan.bin", content=b"junk").relkey
+
+    studio_store.RunStore(get_session_factory(), database).gc(
+        max_age_days=365, max_runs=10_000, orphan_grace_hours=0
+    )
+
+    assert all(database.exists(k) for k in keys)
+    assert not database.exists(orphan)
