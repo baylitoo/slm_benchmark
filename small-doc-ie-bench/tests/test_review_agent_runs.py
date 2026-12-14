@@ -252,3 +252,29 @@ def test_a_client_key_cannot_read_or_decide_another_tenants_agent_review() -> No
         assert client.get(f"/v1/reviews/{other.id}").status_code == 200
     finally:
         api.app.dependency_overrides.clear()
+
+
+def test_a_review_queued_before_ownership_was_recorded_stays_with_its_tenant() -> None:
+    from docie_bench.review import review_owner
+    from docie_bench.storage.db import ReviewTask, session_scope
+    from docie_bench.studio.agent_run_store import save_agent_run
+
+    run_id = save_agent_run(
+        agent="billing-bot",
+        tenant_id="tenant-a",
+        api_key_id=None,
+        messages=[{"role": "user", "content": "refund order 42"}],
+        output_text="Refund issued.",
+        tool_calls=[],
+        evaluators=["task-completion"],
+    )
+    assert run_id is not None
+    task = _agent_review_with_reason(run_id, "tenant-a")
+    with session_scope() as session:
+        assert session is not None
+        row = session.get(ReviewTask, task.id)
+        assert row is not None
+        row.metadata_json = {"agent": "billing-bot"}  # as written before ownership existed
+
+    assert [t.id for t in list_reviews(kind=None, agent_run_tenant="tenant-a")] == [task.id]
+    assert review_owner(task.id) == ("agent_run", "tenant-a")

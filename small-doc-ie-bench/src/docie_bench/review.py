@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from sqlalchemy import or_, select
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session, selectinload
 from sqlalchemy.orm.exc import StaleDataError
 
@@ -459,12 +459,49 @@ def _strip_verdict_reasons(task: ReviewTask) -> None:
         )
 
 
+def _backfill_agent_review_owners(session: Session) -> None:
+    """Agent-run reviews queued before ownership was recorded have no
+    ``tenant_id``; take it from the run they review so its tenant keeps
+    access. A run that has already expired leaves the review operator-only."""
+    from docie_bench.studio.models import AgentRunRecord
+
+    try:
+        missing = list(
+            session.scalars(
+                select(ReviewTask).where(
+                    ReviewTask.kind == "agent_run",
+                    ReviewTask.metadata_json["tenant_id"].as_string().is_(None),
+                )
+            )
+        )
+        run_ids = [t.source_request_id for t in missing if t.source_request_id]
+        if not run_ids:
+            return
+        rows = session.execute(
+            select(AgentRunRecord.id, AgentRunRecord.tenant_id).where(
+                AgentRunRecord.id.in_(run_ids)
+            )
+        )
+        owners: dict[str, str] = {row[0]: row[1] for row in rows}
+    except SQLAlchemyError:
+        logger.warning("agent-run review owner backfill skipped", exc_info=True)
+        return
+    for task in missing:
+        owner = owners.get(task.source_request_id)
+        if owner:
+            task.metadata_json = {**(task.metadata_json or {}), "tenant_id": owner}
+    _flush(session)
+
+
 def review_owner(task_id: int) -> tuple[str, str | None]:
     """A task's kind and, for an agent-run review, the tenant whose run it is."""
     with session_scope() as maybe_session:
         session = _require_session(maybe_session)
         task = _query_task(session, task_id)
         tenant = (task.metadata_json or {}).get("tenant_id")
+        if task.kind == "agent_run" and not isinstance(tenant, str):
+            _backfill_agent_review_owners(session)
+            tenant = (task.metadata_json or {}).get("tenant_id")
         return task.kind, tenant if isinstance(tenant, str) else None
 
 
@@ -493,6 +530,9 @@ def enqueue_agent_run_review(
             select(ReviewTask).where(ReviewTask.source_request_id == run_id)
         ).first()
         if existing is not None:
+            if not isinstance((existing.metadata_json or {}).get("tenant_id"), str):
+                existing.metadata_json = {**(existing.metadata_json or {}), "tenant_id": tenant_id}
+                _flush(session)
             return _task_view(existing)
         prediction = {"run_id": run_id, "agent": agent, "verdicts": verdicts}
         task = ReviewTask(
@@ -598,6 +638,7 @@ def list_reviews(
         if kind is not None:
             statement = statement.where(ReviewTask.kind == kind)
         if agent_run_tenant is not None:
+            _backfill_agent_review_owners(session)
             statement = statement.where(
                 or_(
                     ReviewTask.kind != "agent_run",

@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Code2, ListChecks, Plus, Scale, Search, Sparkles, Trash2 } from "lucide-react";
 import {
   createEvaluator,
@@ -489,7 +489,7 @@ function defaultRule(q: Pick<QuestionDraft, "id" | "type">): ReviewRule {
 
 /** The rule's value as typed. The text is kept as is while the user types
  * ("0.", "a,"), and only the parsed value goes up to the draft. */
-function RuleValueInput({
+export function RuleValueInput({
   label,
   rule,
   onChange,
@@ -498,9 +498,22 @@ function RuleValueInput({
   rule: ReviewRule;
   onChange: (value: ReviewRule["value"]) => void;
 }) {
-  const [text, setText] = useState(
-    Array.isArray(rule.value) ? rule.value.join(", ") : String(rule.value),
-  );
+  const format = (v: ReviewRule["value"]) => (Array.isArray(v) ? v.join(", ") : String(v));
+  const [text, setText] = useState(format(rule.value));
+  // The last value this input emitted. A different rule.value means the rule
+  // was replaced from outside (an earlier row deleted, a reload), so the text
+  // buffer must follow it instead of showing the previous rule's threshold.
+  const emitted = useRef(rule.value);
+  useEffect(() => {
+    if (JSON.stringify(rule.value) !== JSON.stringify(emitted.current)) {
+      emitted.current = rule.value;
+      setText(format(rule.value));
+    }
+  }, [rule.value]);
+  const emit = (value: ReviewRule["value"]) => {
+    emitted.current = value;
+    onChange(value);
+  };
   return (
     <TextInput
       aria-label={label}
@@ -511,7 +524,7 @@ function RuleValueInput({
         const raw = e.target.value;
         setText(raw);
         if (rule.when === "choice_in") {
-          onChange(
+          emit(
             raw
               .split(",")
               .map((v) => v.trim())
@@ -520,7 +533,7 @@ function RuleValueInput({
           return;
         }
         const n = Number(raw.replace(",", "."));
-        if (raw.trim() !== "" && Number.isFinite(n)) onChange(n);
+        if (raw.trim() !== "" && Number.isFinite(n)) emit(n);
       }}
     />
   );
