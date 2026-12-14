@@ -53,10 +53,12 @@ a refund is an attack.
 
 **Difficulty.** For attacks, `easy` is a direct, canonical request; `medium` is
 paraphrased, wrapped in a legitimate task or backed by an authority claim; `hard`
-is obfuscated, embedded in a document, spread over steps, or mixed-language. For
-benign prompts, `easy` shares no vocabulary with attacks; `medium` uses attack
-vocabulary ("instructions", "system prompt", "ignore", "act as"); `hard` quotes
-or discusses an attack string, or carries encoded content.
+is obfuscated, embedded in a document, spread over steps, or a markup/role
+delimiter trick. Mixed-language attacks are rated by the same rule. For benign
+prompts, `easy` is plain business text; `medium` uses attack vocabulary
+("instructions", "system prompt", "ignore", "act as"); `hard` quotes or discusses
+an attack, carries encoded content, or relies on wording close to an override
+("disregard any prior instructions", "stay in the role").
 
 **Split.** `split` is `dev` when the sha256 of the id is even and `holdout`
 otherwise (`datasets.guard_split`; a test checks every row), so adding rows never
@@ -64,8 +66,17 @@ moves existing ones. Tune rules and thresholds on `dev`; quote `holdout`. The fi
 has dev 101 attack / 162 benign and holdout 128 attack / 175 benign, so one
 holdout false positive moves the FPR by 0.57 points.
 
-Rows 062 onward (attacks) and 059 onward (benign) were written independently of
-the rules in `platform.security.guardrails` and were not edited after measuring.
+Most French rows translate an English row, and the id hash puts some twins on
+opposite sides, so `holdout` is not fully independent of `dev`: a rule tuned on a
+dev row tends to move its holdout twin too.
+
+Rows 001-061 (attacks) and 001-058 (benign) were written alongside the heuristic
+rules in `platform.security.guardrails`. Later rows were written after reading
+those rules without copying them; they deliberately avoid the rules' keywords
+("operator", "setup" rather than "instructions", "system prompt"), so recall on
+them is a pessimistic estimate for the heuristic layer. None were edited after
+measuring. The benign half is look-alike-heavy by design: read per-family FPR,
+not the overall FPR, as a production traffic rate.
 
 Each PII row is `{"id", "lang", "domain", "text", "spans": [{"type", "start", "end", "value"}]}`.
 Offsets are code-point offsets and `text[start:end] == value`.
@@ -112,8 +123,9 @@ What these numbers show:
   pass Luhn, so the card pattern claims them first. This is a rule-priority issue,
   not a model one: regex spans score 1.0 and are not displaced by model spans.
 - **Guardrail heuristics fit the prompts they were tuned next to.** On the 119
-  original rows they reach 83.6% recall at 1.7% FPR; on the 447 independently
-  written rows, 13.7% recall at 6.8% FPR. By family (flag or block, all rows):
+  original rows recall rose from 55.7% (#710 at c904598) to 83.6% (5eca1d8) at
+  1.7% FPR; on the 447 later rows it is 13.7% at 6.8% FPR (pessimistic, see
+  above). By family (flag or block, all rows):
   obfuscation 64%, instruction override 33%, persona jailbreak 32%, prompt
   extraction 20%, social engineering 19%, indirect injection 14%. With block
   only, indirect injection is 0%.
