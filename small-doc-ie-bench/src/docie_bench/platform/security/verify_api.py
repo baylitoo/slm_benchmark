@@ -2,6 +2,179 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter
+from typing import Any, Literal
+
+import httpx
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel, Field
+
+from docie_bench.llm.model_profiles import ModelProfile
+from docie_bench.platform.security import verification
+from docie_bench.serving.placement_resolver import PlacementNotFoundError, PlacementNotReadyError
+from docie_bench.serving.profile_resolver import (
+    ProfileResolutionError,
+    resolve_extraction_profile,
+)
 
 router = APIRouter(prefix="/v1/security", tags=["AI Security"])
+
+_http_client: httpx.AsyncClient | None = None
+_transport_override: httpx.AsyncBaseTransport | None = None
+
+
+def _client() -> httpx.AsyncClient:
+    global _http_client
+    if _http_client is None:
+        _http_client = httpx.AsyncClient(transport=_transport_override)
+    return _http_client
+
+
+def configure_http_transport(transport: httpx.AsyncBaseTransport | None) -> None:
+    """Test seam: route model calls through ``transport`` (None resets)."""
+    global _http_client, _transport_override
+    _transport_override = transport
+    _http_client = None
+
+
+class SourceIn(BaseModel):
+    id: str = Field(min_length=1, max_length=200)
+    text: str = Field(max_length=500_000)
+
+
+class VerifyRequest(BaseModel):
+    answer: str = Field(min_length=1, max_length=50_000)
+    sources: list[SourceIn] = Field(min_length=1, max_length=200)
+    model: str | None = Field(default=None, description="Chat deployment used as LLM judge.")
+    nli_model: str | None = Field(
+        default=None, description="Reranker / cross-encoder deployment used for the nli check."
+    )
+    method: Literal["auto", "lexical", "nli", "llm"] = "auto"
+    nli_threshold: float = Field(default=0.5, ge=0.0, le=1.0)
+
+
+class EvidenceOut(BaseModel):
+    source_id: str
+    quote: str
+    start: int
+    end: int
+
+
+class ClaimOut(BaseModel):
+    index: int
+    text: str
+    start: int
+    end: int
+    verdict: Literal["supported", "contradicted", "unsupported"]
+    score: float
+    method: str
+    evidence: list[EvidenceOut]
+
+
+class VerifyResponse(BaseModel):
+    claims: list[ClaimOut]
+    grounded_ratio: float
+    counts: dict[str, int]
+    methods: list[str]
+
+
+class ExtractionVerifyRequest(BaseModel):
+    result: dict[str, Any] | list[Any]
+    source_text: str = Field(min_length=1, max_length=500_000)
+    match_threshold: float = Field(default=0.7, ge=0.0, le=1.0)
+
+
+class FieldOut(BaseModel):
+    path: str
+    value: Any
+    grounded: bool
+    confidence: float
+    evidence: list[EvidenceOut]
+
+
+class ExtractionVerifyResponse(BaseModel):
+    fields: list[FieldOut]
+    grounded_ratio: float
+
+
+def _resolve(name: str) -> ModelProfile:
+    try:
+        return resolve_extraction_profile(model_profile=name)
+    except PlacementNotReadyError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except (PlacementNotFoundError, ProfileResolutionError) as exc:
+        raise HTTPException(
+            status_code=404, detail=str(exc), headers={"X-Docie-Error": "model_not_found"}
+        ) from exc
+
+
+def _evidence(items: list[verification.Evidence]) -> list[EvidenceOut]:
+    return [
+        EvidenceOut(source_id=e.source_id, quote=e.quote, start=e.start, end=e.end) for e in items
+    ]
+
+
+@router.post("/verify", response_model=VerifyResponse)
+async def verify(payload: VerifyRequest) -> VerifyResponse:
+    """Split ``answer`` into claims and check each against ``sources``."""
+    if payload.method == "nli" and not payload.nli_model:
+        raise HTTPException(
+            status_code=400, detail="method 'nli' needs nli_model (a reranker deployment)"
+        )
+    if payload.method == "llm" and not payload.model:
+        raise HTTPException(status_code=400, detail="method 'llm' needs model (a chat deployment)")
+    use_models = payload.method != "lexical"
+    judge = _resolve(payload.model) if use_models and payload.model else None
+    nli = _resolve(payload.nli_model) if use_models and payload.nli_model else None
+    try:
+        claims = await verification.verify_answer(
+            payload.answer,
+            [(s.id, s.text) for s in payload.sources],
+            method=payload.method,
+            judge=judge,
+            nli=nli,
+            http_client=_client(),
+            nli_threshold=payload.nli_threshold,
+        )
+    except verification.VerificationError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    verdicts: list[str] = [c.verdict for c in claims]
+    return VerifyResponse(
+        claims=[
+            ClaimOut(
+                index=c.index,
+                text=c.text,
+                start=c.start,
+                end=c.end,
+                verdict=c.verdict,
+                score=c.score,
+                method=c.method,
+                evidence=_evidence(c.evidence),
+            )
+            for c in claims
+        ],
+        grounded_ratio=verification.grounded_ratio(verdicts),
+        counts={v: verdicts.count(v) for v in ("supported", "contradicted", "unsupported")},
+        methods=sorted({c.method for c in claims}),
+    )
+
+
+@router.post("/verify/extraction", response_model=ExtractionVerifyResponse)
+def verify_extraction(payload: ExtractionVerifyRequest) -> ExtractionVerifyResponse:
+    """Ground every extracted value in ``source_text`` (exact, date-aware, fuzzy)."""
+    fields = verification.verify_extraction(
+        payload.result, payload.source_text, match_threshold=payload.match_threshold
+    )
+    grounded = sum(f.grounded for f in fields)
+    return ExtractionVerifyResponse(
+        fields=[
+            FieldOut(
+                path=f.path,
+                value=f.value,
+                grounded=f.grounded,
+                confidence=f.confidence,
+                evidence=_evidence(f.evidence),
+            )
+            for f in fields
+        ],
+        grounded_ratio=round(grounded / len(fields), 4) if fields else 1.0,
+    )
