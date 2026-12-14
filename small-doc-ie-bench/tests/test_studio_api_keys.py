@@ -246,3 +246,13 @@ def test_usage_attributes_to_the_key_and_unused_keys_still_appear(
     # the view cannot answer "is this key still being used".
     assert rows[idle["id"]]["requests"] == 0
     assert rows[idle["id"]]["avg_latency_ms"] is None
+
+
+@pytest.mark.usefixtures("studio_database")
+def test_a_key_authenticates_again_once_last_used_is_stamped(encryption_key: None) -> None:
+    # SQLite hands last_used_at back naive; the second lookup compared it with
+    # an aware "now" and raised TypeError instead of authenticating.
+    view, full_key = create_key(label="client", tenant_id="acme")
+
+    assert lookup_by_secret(full_key) == ("acme", view["id"])
+    assert lookup_by_secret(full_key) == ("acme", view["id"])
