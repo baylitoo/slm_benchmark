@@ -4,6 +4,10 @@ import { Pii } from "./Pii";
 import { Anonymize } from "./Anonymize";
 import { Guardrails } from "./Guardrails";
 import { Audit } from "./Audit";
+import { Redact } from "./Redact";
+import { Gateway } from "./Gateway";
+import { Policies } from "./Policies";
+import { Verify } from "./Verify";
 import { Overview } from "./Overview";
 import type { OnNavigate } from "../shell/types";
 
@@ -21,5 +25,9 @@ export function Security({
   if (view === "anonymize") return <Anonymize active={active} />;
   if (view === "guardrails") return <Guardrails active={active} />;
   if (view === "audit") return <Audit active={active} />;
+  if (view === "redact") return <Redact active={active} />;
+  if (view === "gateway") return <Gateway active={active} />;
+  if (view === "policies") return <Policies active={active} />;
+  if (view === "verify") return <Verify active={active} />;
   return <Overview active={active} onNavigate={onNavigate} />;
 }

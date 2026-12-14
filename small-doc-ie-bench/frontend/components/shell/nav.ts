@@ -44,6 +44,18 @@ import {
   Workflow,
   CalendarClock,
   ListChecks,
+  Search,
+  Tags,
+  Table2,
+  Languages,
+  FileX2,
+  Route,
+  ShieldCheck,
+  BadgeCheck,
+  Webhook,
+  LayoutTemplate,
+  Plug,
+  PiggyBank,
   type LucideIcon,
 } from "lucide-react";
 import type { ProductId } from "@/lib/products";
@@ -63,7 +75,8 @@ export type SectionId =
   | "home"
   | "documents"
   | "security"
-  | "workflows";
+  | "workflows"
+  | "savings";
 
 export interface NavItem {
   id: SectionId;
@@ -95,6 +108,10 @@ export const NAV_GROUPS: NavGroup[] = [
       { id: "documents", label: "Parse", icon: FileSearch, view: "parse" },
       { id: "documents", label: "Chunk", icon: Scissors, view: "chunk" },
       { id: "documents", label: "Embed", icon: Binary, view: "embed" },
+      { id: "documents", label: "Search & Ask", icon: Search, view: "search" },
+      { id: "documents", label: "Classify & Split", icon: Tags, view: "classify" },
+      { id: "documents", label: "Tables", icon: Table2, view: "tables" },
+      { id: "documents", label: "Transform", icon: Languages, view: "transform" },
     ],
   },
   {
@@ -105,6 +122,10 @@ export const NAV_GROUPS: NavGroup[] = [
       { id: "security", label: "PII detection", icon: ScanEye, view: "pii" },
       { id: "security", label: "Anonymize", icon: EyeOff, view: "anonymize" },
       { id: "security", label: "Guardrails", icon: ShieldAlert, view: "guardrails" },
+      { id: "security", label: "PDF redaction", icon: FileX2, view: "redact" },
+      { id: "security", label: "Privacy gateway", icon: Route, view: "gateway" },
+      { id: "security", label: "Answer verification", icon: BadgeCheck, view: "verify" },
+      { id: "security", label: "Policies", icon: ShieldCheck, view: "policies" },
       { id: "security", label: "Audit log", icon: ScrollText, view: "audit" },
     ],
   },
@@ -113,7 +134,10 @@ export const NAV_GROUPS: NavGroup[] = [
     product: "workflows",
     items: [
       { id: "workflows", label: "Overview", icon: Compass, view: "overview" },
+      { id: "workflows", label: "Templates", icon: LayoutTemplate, view: "templates" },
       { id: "workflows", label: "Builder", icon: Workflow, view: "builder" },
+      { id: "workflows", label: "Triggers", icon: Webhook, view: "triggers" },
+      { id: "workflows", label: "Connectors", icon: Plug, view: "connectors" },
       { id: "workflows", label: "Schedules", icon: CalendarClock, view: "schedules" },
       { id: "workflows", label: "Runs", icon: ListChecks, view: "runs" },
     ],
@@ -184,7 +208,10 @@ export const NAV_GROUPS: NavGroup[] = [
     // A single view — no sub-tabs (mirrors Playground): the page combines the
     // quick-link tiles and the embedded dashboard together, so there is
     // nothing left to split into a separate "Links" tab.
-    items: [{ id: "observability", label: "Dashboards", icon: BarChart3 }],
+    items: [
+      { id: "observability", label: "Dashboards", icon: BarChart3 },
+      { id: "savings", label: "Savings", icon: PiggyBank },
+    ],
   },
 ];
 
@@ -205,6 +232,7 @@ export const SECTIONS: SectionId[] = [
   "documents",
   "security",
   "workflows",
+  "savings",
 ];
 
 /** Default sub-view applied when a section is entered via a view-less path. */
@@ -224,6 +252,7 @@ export const DEFAULT_VIEW: Record<SectionId, string> = {
   documents: "overview",
   security: "overview",
   workflows: "overview",
+  savings: "",
 };
 
 /** Which product a section belongs to; "platform" sections keep the current product. */
@@ -241,6 +270,7 @@ export const SECTION_PRODUCT: Record<SectionId, ProductId | "platform"> = {
   documents: "documents",
   security: "security",
   workflows: "workflows",
+  savings: "inference",
   home: "platform",
   "api-keys": "platform",
 };
