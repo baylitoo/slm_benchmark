@@ -7,6 +7,7 @@ import hashlib
 import hmac
 import io
 import json
+import ssl
 from pathlib import Path
 from typing import Any
 
@@ -22,6 +23,7 @@ from docie_bench.platform.workflows.delivery import (
     Transports,
     deliver,
     to_csv,
+    validate_config,
 )
 from docie_bench.security import TenantContext, tenant_guard
 from docie_bench.settings import get_settings
@@ -76,6 +78,26 @@ async def test_webhook_signs_the_exact_body_and_retries_a_503() -> None:
     assert last.headers["X-ADBI-Signature"] == f"sha256={expected}"
     assert seen[0].headers["X-ADBI-Delivery"] == last.headers["X-ADBI-Delivery"]
     assert json.loads(last.content)["data"] == [{"total": 12.5}]
+
+
+async def test_webhook_authorization_is_a_secret_never_a_plain_header() -> None:
+    with pytest.raises(ValueError, match="authorization"):
+        validate_config(
+            "webhook", {"url": "https://erp.example.com", "headers": {"Authorization": "Bearer x"}}
+        )
+
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200)
+
+    connector = _webhook()
+    connector.secrets["authorization"] = "Bearer erp-token"
+    result = await deliver(connector, [{"a": 1}], transports=_transports(handler, []))
+
+    assert result.status == "succeeded", result.error
+    assert seen[0].headers["Authorization"] == "Bearer erp-token"
 
 
 async def test_webhook_does_not_retry_a_client_error() -> None:
@@ -139,7 +161,9 @@ async def test_email_attaches_csv_that_parses_back() -> None:
     sent: list[Any] = []
 
     class FakeSMTP:
-        def starttls(self) -> None: ...
+        def starttls(self, context: Any = None) -> None:
+            sent.append(("starttls", context))
+
         def login(self, user: str, password: str) -> None:
             sent.append(("login", user, password))
 
@@ -165,8 +189,11 @@ async def test_email_attaches_csv_that_parses_back() -> None:
     result = await deliver(connector, rows, ctx, transports=transports)
 
     assert result.status == "succeeded", result.error
-    assert sent[0] == ("login", "bot", "smtp-pass")
-    message = email.message_from_bytes(sent[1].as_bytes())
+    tls_context = sent[0][1]
+    assert tls_context.verify_mode == ssl.CERT_REQUIRED
+    assert tls_context.check_hostname
+    assert sent[1] == ("login", "bot", "smtp-pass")
+    message = email.message_from_bytes(sent[2].as_bytes())
     assert message["Subject"] == "Workflow invoices results"
     attachment = next(p for p in message.walk() if p.get_filename())
     parsed = list(csv.DictReader(io.StringIO(attachment.get_payload(decode=True).decode())))
@@ -175,6 +202,30 @@ async def test_email_attaches_csv_that_parses_back() -> None:
         {"supplier": "Globex", "lines": "", "total": "9"},
     ]
     assert to_csv({"a": 1}) == "a\n1\n"
+
+
+async def test_email_partial_recipient_refusal_is_a_failed_delivery() -> None:
+    class FakeSMTP:
+        def starttls(self, context: Any = None) -> None: ...
+        def send_message(self, message: Any) -> dict[str, tuple[int, bytes]]:
+            return {"ops@example.com": (550, b"mailbox unavailable")}
+
+        def quit(self) -> None: ...
+
+    connector = Connector(
+        name="finance-mail",
+        kind="email",
+        config={
+            "host": "smtp.example.com",
+            "from_address": "bot@example.com",
+            "to": ["finance@example.com", "ops@example.com"],
+        },
+    )
+    transports = _transports(lambda r: httpx.Response(200), [], smtp=lambda c: FakeSMTP())
+    result = await deliver(connector, [{"a": 1}], transports=transports)
+
+    assert result.status == "failed"
+    assert "ops@example.com" in (result.error or "")
 
 
 # --- API -------------------------------------------------------------------

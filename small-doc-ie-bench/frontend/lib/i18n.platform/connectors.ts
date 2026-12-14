@@ -49,7 +49,8 @@ export const FR_CONNECTORS: Record<string, string> = {
   "Lowercase letters, digits and dashes. Workflows refer to the connector by this name.":
     "Minuscules, chiffres et tirets. Les workflows désignent le connecteur par ce nom.",
   Headers: "En-têtes",
-  "One per line, as Name: value.": "Un par ligne, au format Nom: valeur.",
+  "One per line, as Name: value. Credentials go in the Authorization header field below.":
+    "Un par ligne, au format Nom: valeur. Les identifiants vont dans le champ En-tête Authorization ci-dessous.",
   "Max attempts": "Tentatives max.",
   "Retries 5xx, 429 and network errors with exponential backoff.":
     "Réessaie les erreurs 5xx, 429 et réseau avec un délai exponentiel.",
@@ -73,6 +74,9 @@ export const FR_CONNECTORS: Record<string, string> = {
   Subject: "Objet",
   Attachment: "Pièce jointe",
   "Signing secret": "Secret de signature",
+  "Authorization header": "En-tête Authorization",
+  "Sent as the Authorization header, encrypted at rest.": "Envoyé dans l'en-tête Authorization, chiffré au repos.",
+  "Remove the stored Authorization header": "Supprimer l'en-tête Authorization enregistré",
   "Secret access key": "Clé d'accès secrète",
   "SMTP password": "Mot de passe SMTP",
   'Each request carries X-ADBI-Signature: sha256 HMAC of "<X-ADBI-Timestamp>.<body>".':

@@ -16,6 +16,7 @@ import hmac
 import io
 import json
 import smtplib
+import ssl
 import string
 import time
 import uuid
@@ -34,7 +35,7 @@ DeliveryStatus = Literal["succeeded", "failed"]
 
 # Write-only fields per kind: encrypted at rest, never returned by the API.
 SECRET_FIELDS: dict[str, tuple[str, ...]] = {
-    "webhook": ("signing_secret",),
+    "webhook": ("signing_secret", "authorization"),
     "s3": ("secret_access_key",),
     "email": ("password",),
 }
@@ -50,6 +51,8 @@ DELIVERY_HEADER = "X-ADBI-Delivery"
 _RESERVED_HEADERS = {
     h.lower() for h in (SIGNATURE_HEADER, TIMESTAMP_HEADER, DELIVERY_HEADER, "content-type")
 }
+# Credential-bearing headers must go through the encrypted ``authorization`` secret.
+_CREDENTIAL_HEADERS = {"authorization", "proxy-authorization", "cookie", "x-api-key"}
 _MAX_BACKOFF_SECONDS = 30.0
 _MAX_ERROR_CHARS = 500
 
@@ -91,6 +94,11 @@ class WebhookConfig(BaseModel):
         clash = sorted(k for k in value if k.lower() in _RESERVED_HEADERS)
         if clash:
             raise ValueError(f"headers {clash} are set by the connector")
+        credentials = sorted(k for k in value if k.lower() in _CREDENTIAL_HEADERS)
+        if credentials:
+            raise ValueError(
+                f"headers {credentials} carry credentials; set the 'authorization' secret instead"
+            )
         return value
 
 
@@ -318,6 +326,7 @@ async def _send_webhook(
     result.sha256 = hashlib.sha256(body).hexdigest()
     delivery_id = f"dlv_{uuid.uuid4().hex}"
     secret = connector.secrets.get("signing_secret")
+    authorization = connector.secrets.get("authorization")
 
     async with transports.http_client(config.timeout_seconds) as client:
         for attempt in range(1, config.max_attempts + 1):
@@ -331,6 +340,8 @@ async def _send_webhook(
             }
             if secret:
                 headers[SIGNATURE_HEADER] = sign(secret, timestamp, body)
+            if authorization:
+                headers["Authorization"] = authorization
             response: httpx.Response | None = None
             try:
                 response = await client.post(config.url, content=body, headers=headers)
@@ -409,7 +420,9 @@ async def _send_s3(
 
 def _smtp_connection(config: EmailConfig) -> smtplib.SMTP:
     if config.security == "ssl":
-        return smtplib.SMTP_SSL(config.host, config.port, timeout=30)
+        return smtplib.SMTP_SSL(
+            config.host, config.port, timeout=30, context=ssl.create_default_context()
+        )
     return smtplib.SMTP(config.host, config.port, timeout=30)
 
 
@@ -441,10 +454,12 @@ def _smtp_send(
     smtp = transports.smtp(config)
     try:
         if config.security == "starttls":
-            smtp.starttls()
+            smtp.starttls(context=ssl.create_default_context())
         if config.username:
             smtp.login(config.username, password or "")
-        smtp.send_message(message)
+        refused = smtp.send_message(message)
+        if refused:
+            raise DeliveryError("recipients refused: " + ", ".join(sorted(refused)))
     finally:
         with contextlib.suppress(smtplib.SMTPException):
             smtp.quit()

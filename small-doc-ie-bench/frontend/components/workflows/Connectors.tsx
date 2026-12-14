@@ -80,6 +80,8 @@ export interface Draft {
   email_format: string;
   secret: string;
   clear_secret: boolean;
+  authorization: string;
+  clear_authorization: boolean;
 }
 
 export const EMPTY_DRAFT: Draft = {
@@ -106,6 +108,8 @@ export const EMPTY_DRAFT: Draft = {
   email_format: "csv",
   secret: "",
   clear_secret: false,
+  authorization: "",
+  clear_authorization: false,
 };
 
 const str = (v: unknown, fallback = ""): string => (v == null ? fallback : String(v));
@@ -198,6 +202,7 @@ export function fromDraft(d: Draft): {
     };
   }
   const secrets: Record<string, string> = d.secret ? { [SECRET_FIELD[d.kind]]: d.secret } : {};
+  if (d.kind === "webhook" && d.authorization) secrets.authorization = d.authorization;
   return { config, secrets };
 }
 
@@ -592,6 +597,7 @@ export function ConnectorForm({
   const set = <K extends keyof Draft>(k: K, v: Draft[K]) => setDraft((d) => ({ ...d, [k]: v }));
   const secretField = SECRET_FIELD[draft.kind];
   const secretStored = existing?.secrets_set.includes(secretField) ?? false;
+  const authStored = existing?.secrets_set.includes("authorization") ?? false;
   const varsHint = templateVariables.length
     ? `${t("Variables")}: ${templateVariables.map((v) => `{${v}}`).join(" ")}`
     : undefined;
@@ -606,7 +612,10 @@ export function ConnectorForm({
           description: draft.description,
           config,
           secrets,
-          clear_secrets: draft.clear_secret && !draft.secret ? [secretField] : [],
+          clear_secrets: [
+            ...(draft.clear_secret && !draft.secret ? [secretField] : []),
+            ...(draft.clear_authorization && !draft.authorization ? ["authorization"] : []),
+          ],
         });
         toast({ tone: "success", title: t("Connector {name} updated", { name: existing.name }) });
       } else {
@@ -684,12 +693,16 @@ export function ConnectorForm({
           <Field label="URL" htmlFor="connector-url" required>
             {text("url", "connector-url", { placeholder: "https://erp.example.com/hooks/documents" })}
           </Field>
-          <Field label="Headers" htmlFor="connector-headers" hint="One per line, as Name: value.">
+          <Field
+            label="Headers"
+            htmlFor="connector-headers"
+            hint="One per line, as Name: value. Credentials go in the Authorization header field below."
+          >
             <TextArea
               id="connector-headers"
               rows={3}
               value={draft.headers}
-              placeholder="Authorization: Bearer …"
+              placeholder="X-Tenant: acme"
               onChange={(e) => set("headers", e.target.value)}
             />
           </Field>
@@ -819,6 +832,29 @@ export function ConnectorForm({
           checked={draft.clear_secret}
           onChange={(e) => set("clear_secret", e.target.checked)}
         />
+      )}
+      {draft.kind === "webhook" && (
+        <>
+          <Field
+            label="Authorization header"
+            htmlFor="connector-authorization"
+            hint="Sent as the Authorization header, encrypted at rest."
+          >
+            {text("authorization", "connector-authorization", {
+              type: "password",
+              autoComplete: "new-password",
+              disabled: encryptionOff,
+              placeholder: authStored ? "Stored — leave blank to keep" : "Bearer …",
+            })}
+          </Field>
+          {authStored && (
+            <Checkbox
+              label="Remove the stored Authorization header"
+              checked={draft.clear_authorization}
+              onChange={(e) => set("clear_authorization", e.target.checked)}
+            />
+          )}
+        </>
       )}
 
       {error && <Alert>{error}</Alert>}

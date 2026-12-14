@@ -106,4 +106,11 @@ describe("fromDraft", () => {
     expect(config.to).toEqual(["a@example.com", "b@example.com"]);
     expect(secrets).toEqual({ password: "smtp-pass" });
   });
+
+  it("sends a webhook Authorization header as a secret, not a plain header", () => {
+    const draft = { ...toDraft(HOOK), headers: "", authorization: "Bearer erp-token" };
+    const { config, secrets } = fromDraft(draft);
+    expect(config.headers).toEqual({});
+    expect(secrets).toEqual({ authorization: "Bearer erp-token" });
+  });
 });
