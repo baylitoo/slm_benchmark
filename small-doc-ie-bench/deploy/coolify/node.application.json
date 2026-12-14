@@ -1,0 +1,15 @@
+{
+  "project_uuid": "PROJECT_UUID",
+  "server_uuid": "NODE_SERVER_UUID",
+  "environment_name": "production",
+  "private_key_uuid": "DEPLOY_KEY_UUID",
+  "git_repository": "git@github.com:OWNER/REPO.git",
+  "git_branch": "master",
+  "build_pack": "dockercompose",
+  "base_directory": "/small-doc-ie-bench",
+  "docker_compose_location": "/docker-compose.serving-node.yml",
+  "ports_exposes": "8088",
+  "name": "adbi-node-NODE_ID",
+  "docker_compose_domains": [],
+  "instant_deploy": false
+}

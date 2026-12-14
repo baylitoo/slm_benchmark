@@ -1,4 +1,5 @@
 import type { Config } from "tailwindcss";
+import colors from "tailwindcss/colors";
 
 /**
  * Semantic, theme-aware color tokens backed by CSS variables (see globals.css).
@@ -28,6 +29,22 @@ const config: Config = {
         accent: "rgb(var(--accent) / <alpha-value>)",
         "accent-foreground": "rgb(var(--accent-foreground) / <alpha-value>)",
 
+        // Errors are red, never pink: every `rose-*` utility in the app
+        // resolves to the red scale.
+        rose: colors.red,
+        pink: colors.red,
+        // Stray indigo/violet utilities fall onto the brand purple scale.
+        indigo: colors.purple,
+        violet: colors.purple,
+
+        sidebar: {
+          DEFAULT: "rgb(var(--sidebar) / <alpha-value>)",
+          foreground: "rgb(var(--sidebar-foreground) / <alpha-value>)",
+          muted: "rgb(var(--sidebar-muted) / <alpha-value>)",
+          border: "rgb(var(--sidebar-border) / <alpha-value>)",
+          active: "rgb(var(--sidebar-active) / <alpha-value>)",
+        },
+
         // Legacy aliases kept so any un-migrated markup still resolves.
         ink: "rgb(var(--background) / <alpha-value>)",
         panel: "rgb(var(--card) / <alpha-value>)",
@@ -48,7 +65,6 @@ const config: Config = {
         mono: [
           "var(--font-mono)",
           "ui-monospace",
-          "JetBrains Mono",
           "SFMono-Regular",
           "Menlo",
           "Consolas",
@@ -56,17 +72,18 @@ const config: Config = {
         ],
       },
       borderRadius: {
-        // `lg` is what Card, Button and Table all reach for, so softening it
-        // here is the whole corner-radius change rather than 40 edits.
-        lg: "0.75rem",
-        xl: "0.875rem",
-        "2xl": "1.125rem",
+        // A console, not a consumer app: tight corners everywhere.
+        sm: "0.125rem",
+        DEFAULT: "0.1875rem",
+        md: "0.25rem",
+        lg: "0.3125rem",
+        xl: "0.375rem",
+        "2xl": "0.5rem",
       },
       boxShadow: {
-        card: "0 1px 2px 0 rgb(0 0 0 / 0.04), 0 1px 3px 0 rgb(0 0 0 / 0.06)",
-        elevated:
-          "0 10px 30px -12px rgb(0 0 0 / 0.35), 0 2px 8px -2px rgb(0 0 0 / 0.20)",
-        glow: "0 0 0 1px rgb(var(--accent) / 0.25), 0 8px 24px -8px rgb(var(--accent) / 0.45)",
+        card: "0 1px 0 0 rgb(27 23 46 / 0.03)",
+        elevated: "0 12px 32px -12px rgb(27 23 46 / 0.30), 0 2px 6px -2px rgb(27 23 46 / 0.14)",
+        glow: "0 0 0 1px rgb(var(--accent) / 0.35)",
       },
       keyframes: {
         "fade-in": {

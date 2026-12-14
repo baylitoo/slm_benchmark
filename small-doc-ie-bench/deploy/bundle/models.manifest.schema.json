@@ -1,0 +1,51 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ADBI offline bundle: models manifest",
+  "description": "Model weights shipped in an offline bundle and the catalog name each is registered under on a serving node (docie-serving store add-gguf --name NAME --family FAMILY). build_bundle.sh reads `source`; seal fills sha256 and size_bytes.",
+  "type": "object",
+  "required": ["schema_version", "models"],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": { "const": 1 },
+    "models": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name", "family", "file"],
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Catalog name. Use the same name on every node: routing treats two names as two models."
+          },
+          "family": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]*$",
+            "description": "A family from docie_bench.serving.model_store.FAMILIES, e.g. openai_chat, embedding, encoder_gliner."
+          },
+          "file": {
+            "type": "string",
+            "pattern": "^models/[^/].*$",
+            "description": "Bundle-relative path of the weights."
+          },
+          "mmproj": {
+            "type": "string",
+            "pattern": "^models/[^/].*$",
+            "description": "Vision projector, bundle-relative (vision families only)."
+          },
+          "source": {
+            "type": "string",
+            "description": "Build machine only: local path the weights are copied from. Ignored when loading."
+          },
+          "mmproj_source": {
+            "type": "string",
+            "description": "Build machine only: local path the projector is copied from."
+          },
+          "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+          "size_bytes": { "type": "integer", "minimum": 0 }
+        }
+      }
+    }
+  }
+}

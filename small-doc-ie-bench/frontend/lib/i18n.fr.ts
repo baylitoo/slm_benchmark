@@ -71,7 +71,7 @@ export const FR_MESSAGES: Record<string, string> = {
   "Notifications": "Notifications",
   "Dismiss notification": "Fermer la notification",
   "Page not found": "Page introuvable",
-  "This route doesn't exist in DocIE Studio.": "Cette adresse n’existe pas dans DocIE Studio.",
+  "This page doesn't exist on the platform.": "Cette page n’existe pas sur la plateforme.",
   "Back to Studio": "Retour au Studio",
   "Switch to light mode": "Passer au thème clair",
   "Switch to dark mode": "Passer au thème sombre",
@@ -788,6 +788,10 @@ export const FR_MESSAGES: Record<string, string> = {
   "Files": "Fichiers",
   "Show all metrics": "Afficher toutes les métriques",
   "Hide all metrics": "Masquer toutes les métriques",
+  "By server": "Par serveur",
+  "Server": "Serveur",
+  "Requests": "Requêtes",
+  "Errors": "Erreurs",
 };
 
 /** A small set of UI messages contain user/model names and cannot be exact keys. */

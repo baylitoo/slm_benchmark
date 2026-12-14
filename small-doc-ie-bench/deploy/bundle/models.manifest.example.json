@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "models": [
+    {
+      "name": "lfm2.5-350m",
+      "family": "openai_chat",
+      "file": "models/lfm2.5-350m-Q4_K_M.gguf",
+      "source": "/srv/models/lfm2.5-350m-Q4_K_M.gguf"
+    },
+    {
+      "name": "nuextract3",
+      "family": "openai_chat",
+      "file": "models/nuextract3-Q4_K_M.gguf",
+      "source": "/srv/models/nuextract3-Q4_K_M.gguf"
+    }
+  ]
+}

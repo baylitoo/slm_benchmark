@@ -1,19 +1,25 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Code2, ListChecks, Plus, Scale, Search, Sparkles, Trash2 } from "lucide-react";
 import {
   createEvaluator,
+  decisionDeploymentNames,
   deleteEvaluator,
+  deploymentModelType,
+  deploymentServesAny,
   getAgents,
   getDeployments,
   getEvaluatorTemplates,
+  getStore,
   listEvaluationResults,
   listEvaluators,
+  modelPickerOptions,
   selectableDeployments,
   updateEvaluator,
   type AgentView,
   type DeploymentRecord,
+  type StoreEntry,
   type EvaluationResult,
   type EvaluatorJudge,
   type EvaluatorQuestion,
@@ -172,6 +178,7 @@ export function Evaluators({ active = true }: { active?: boolean }) {
   const templates = useAsync("evaluator-templates", getEvaluatorTemplates);
   const agents = useAsync<AgentView[]>("agents", getAgents);
   const deployments = useAsync<DeploymentRecord[]>("deployments", getDeployments);
+  const store = useAsync<StoreEntry[]>("store", getStore);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [showGallery, setShowGallery] = useState(false);
   const [expanded, setExpanded] = useState<string | null>(null);
@@ -276,6 +283,7 @@ export function Evaluators({ active = true }: { active?: boolean }) {
           draft={draft}
           agents={(agents.data ?? []).filter((a) => a.kind !== "proxy_security")}
           deployments={selectableDeployments(deployments.data ?? [])}
+          store={store.data}
           onClose={() => setDraft(null)}
           onSaved={() => {
             setDraft(null);
@@ -482,16 +490,75 @@ const RULES_FOR: Record<QuestionType, { value: ReviewRuleWhen; label: string }[]
   choice: [{ value: "choice_in", label: "answer is one of" }],
 };
 
+function defaultRule(q: Pick<QuestionDraft, "id" | "type">): ReviewRule {
+  const when = RULES_FOR[q.type][0].value;
+  return { question: q.id, when, value: when === "choice_in" ? [] : 0.5 };
+}
+
+/** The rule's value as typed. The text is kept as is while the user types
+ * ("0.", "a,"), and only the parsed value goes up to the draft. */
+export function RuleValueInput({
+  label,
+  rule,
+  onChange,
+}: {
+  label: string;
+  rule: ReviewRule;
+  onChange: (value: ReviewRule["value"]) => void;
+}) {
+  const format = (v: ReviewRule["value"]) => (Array.isArray(v) ? v.join(", ") : String(v));
+  const [text, setText] = useState(format(rule.value));
+  // The last value this input emitted. A different rule.value means the rule
+  // was replaced from outside (an earlier row deleted, a reload), so the text
+  // buffer must follow it instead of showing the previous rule's threshold.
+  const emitted = useRef(rule.value);
+  useEffect(() => {
+    if (JSON.stringify(rule.value) !== JSON.stringify(emitted.current)) {
+      emitted.current = rule.value;
+      setText(format(rule.value));
+    }
+  }, [rule.value]);
+  const emit = (value: ReviewRule["value"]) => {
+    emitted.current = value;
+    onChange(value);
+  };
+  return (
+    <TextInput
+      aria-label={label}
+      className="w-40"
+      inputMode={rule.when === "choice_in" ? undefined : "decimal"}
+      value={text}
+      onChange={(e) => {
+        const raw = e.target.value;
+        setText(raw);
+        if (rule.when === "choice_in") {
+          emit(
+            raw
+              .split(",")
+              .map((v) => v.trim())
+              .filter(Boolean),
+          );
+          return;
+        }
+        const n = Number(raw.replace(",", "."));
+        if (raw.trim() !== "" && Number.isFinite(n)) emit(n);
+      }}
+    />
+  );
+}
+
 function EditorDialog({
   draft: initial,
   agents,
   deployments,
+  store,
   onClose,
   onSaved,
 }: {
   draft: Draft;
   agents: AgentView[];
   deployments: DeploymentRecord[];
+  store?: StoreEntry[] | null;
   onClose: () => void;
   onSaved: () => void;
 }) {
@@ -499,16 +566,42 @@ function EditorDialog({
   const [d, setD] = useState<Draft>(initial);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const modelNames = deployments.map((x) => x.spec?.name ?? "").filter(Boolean);
+  // A decision judge must be a decision model (others answer 501); an LLM
+  // judge must be a chat model.
+  const modelOptions = useMemo(() => {
+    const decision = decisionDeploymentNames(store);
+    const judges = deployments.filter((x) =>
+      d.judge === "decision"
+        ? deploymentServesAny(x, decision)
+        : !deploymentServesAny(x, decision) && deploymentModelType(x) === "chat",
+    );
+    const options = modelPickerOptions(judges);
+    if (d.model && !options.some((o) => o.value === d.model)) {
+      options.unshift({ value: d.model, label: d.model });
+    }
+    return options;
+  }, [deployments, store, d.judge, d.model]);
 
   function patch(p: Partial<Draft>) {
     setD((cur) => ({ ...cur, ...p }));
   }
   function patchQuestion(i: number, p: Partial<QuestionDraft>) {
-    setD((cur) => ({
-      ...cur,
-      questions: cur.questions.map((q, j) => (j === i ? { ...q, ...p } : q)),
-    }));
+    setD((cur) => {
+      const before = cur.questions[i];
+      const after = { ...before, ...p };
+      // Rules point at a question by id and fit its type: follow a rename,
+      // and reset a rule whose condition no longer applies to the new type.
+      const rules = cur.rules.map((r) => {
+        if (r.question !== before.id) return r;
+        if (after.type !== before.type) return defaultRule(after);
+        return { ...r, question: after.id };
+      });
+      return {
+        ...cur,
+        questions: cur.questions.map((q, j) => (j === i ? after : q)),
+        rules,
+      };
+    });
   }
 
   async function save() {
@@ -581,9 +674,9 @@ function EditorDialog({
         >
           <Select value={d.model} onChange={(e) => patch({ model: e.target.value })}>
             <option value="">Select a deployment…</option>
-            {modelNames.map((n) => (
-              <option key={n} value={n}>
-                {n}
+            {modelOptions.map((o) => (
+              <option key={o.value} value={o.value}>
+                {o.label}
               </option>
             ))}
           </Select>
@@ -673,7 +766,10 @@ function EditorDialog({
                   variant="secondary"
                   aria-label={`Remove question ${i + 1}`}
                   onClick={() =>
-                    patch({ questions: d.questions.filter((_, j) => j !== i) })
+                    patch({
+                      questions: d.questions.filter((_, j) => j !== i),
+                      rules: d.rules.filter((r) => r.question !== q.id),
+                    })
                   }
                 >
                   <Trash2 className="h-4 w-4" />
@@ -730,13 +826,8 @@ function EditorDialog({
                   value={r.question}
                   onChange={(e) => {
                     const next = d.questions.find((q) => q.id === e.target.value);
-                    const when = RULES_FOR[next?.type ?? "noul"][0].value;
                     const rules = [...d.rules];
-                    rules[i] = {
-                      question: e.target.value,
-                      when,
-                      value: when === "choice_in" ? [] : 0.5,
-                    };
+                    rules[i] = defaultRule(next ?? { id: e.target.value, type: "noul" });
                     patch({ rules });
                   }}
                 >
@@ -761,22 +852,14 @@ function EditorDialog({
                     </option>
                   ))}
                 </Select>
-                <TextInput
-                  aria-label={`Rule ${i + 1} value`}
-                  className="w-40"
-                  value={Array.isArray(r.value) ? r.value.join(", ") : String(r.value)}
-                  onChange={(e) => {
+                <RuleValueInput
+                  // A new question or condition starts a fresh text buffer.
+                  key={`${i}:${r.question}:${r.when}`}
+                  label={`Rule ${i + 1} value`}
+                  rule={r}
+                  onChange={(value) => {
                     const rules = [...d.rules];
-                    rules[i] = {
-                      ...r,
-                      value:
-                        r.when === "choice_in"
-                          ? e.target.value
-                              .split(",")
-                              .map((v) => v.trim())
-                              .filter(Boolean)
-                          : Number(e.target.value),
-                    };
+                    rules[i] = { ...r, value };
                     patch({ rules });
                   }}
                 />
@@ -797,14 +880,7 @@ function EditorDialog({
               variant="secondary"
               disabled={!questionIds.length}
               onClick={() => {
-                const first = d.questions[0];
-                const when = RULES_FOR[first.type][0].value;
-                patch({
-                  rules: [
-                    ...d.rules,
-                    { question: first.id, when, value: when === "choice_in" ? [] : 0.5 },
-                  ],
-                });
+                patch({ rules: [...d.rules, defaultRule(d.questions[0])] });
               }}
             >
               Add rule

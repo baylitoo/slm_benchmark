@@ -33,3 +33,18 @@ def test_static_workflow_paths_mount_before_the_definition_catch_all() -> None:
     ]
     if catch_all and static:
         assert max(static) < min(catch_all)
+
+
+def test_workflow_spec_keeps_graph_edges_and_canvas_layout() -> None:
+    spec = WorkflowSpec(
+        name="branching",
+        steps=[
+            {"id": "parse", "kind": "parse", "needs": []},
+            {"id": "pii", "kind": "pii_detect", "needs": ["parse"]},
+            {"id": "sum", "kind": "chat", "needs": ["parse"], "when": "{{input.summarize}}"},
+        ],
+        layout={"nodes": {"parse": {"x": 0, "y": 0}}},
+    )
+    dumped = spec.model_dump()
+    assert dumped["steps"][2]["needs"] == ["parse"]
+    assert dumped["layout"]["nodes"]["parse"] == {"x": 0, "y": 0}

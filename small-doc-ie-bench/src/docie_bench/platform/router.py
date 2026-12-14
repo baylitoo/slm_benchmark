@@ -5,8 +5,10 @@ from __future__ import annotations
 from fastapi import APIRouter
 
 from docie_bench.platform.documents import (
+    batch_api,
     chunk_api,
     classify_api,
+    einvoice_api,
     embed_api,
     parse_api,
     search_api,
@@ -23,6 +25,7 @@ from docie_bench.platform.security import (
     pii_api,
     policies_api,
     redact_api,
+    retention_api,
     verify_api,
 )
 from docie_bench.platform.workflows import (
@@ -53,6 +56,8 @@ for _module in (
     classify_api,
     tables_api,
     transform_api,
+    batch_api,
+    einvoice_api,
     pii_api,
     anonymize_api,
     guardrails_api,
@@ -61,6 +66,7 @@ for _module in (
     gateway_api,
     policies_api,
     verify_api,
+    retention_api,
     runs_api,
     schedules_api,
     triggers_api,

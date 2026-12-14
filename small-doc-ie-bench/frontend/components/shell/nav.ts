@@ -56,6 +56,11 @@ import {
   LayoutTemplate,
   Plug,
   PiggyBank,
+  BookOpen,
+  Rocket,
+  Layers3,
+  Timer,
+  Receipt,
   type LucideIcon,
 } from "lucide-react";
 import type { ProductId } from "@/lib/products";
@@ -76,7 +81,9 @@ export type SectionId =
   | "documents"
   | "security"
   | "workflows"
-  | "savings";
+  | "savings"
+  | "api-reference"
+  | "getting-started";
 
 export interface NavItem {
   id: SectionId;
@@ -98,7 +105,10 @@ export const NAV_GROUPS: NavGroup[] = [
   {
     heading: "Platform",
     product: "platform",
-    items: [{ id: "home", label: "Home", icon: Home }],
+    items: [
+      { id: "home", label: "Home", icon: Home },
+      { id: "getting-started", label: "Getting started", icon: Rocket },
+    ],
   },
   {
     heading: "Document Intelligence",
@@ -112,6 +122,8 @@ export const NAV_GROUPS: NavGroup[] = [
       { id: "documents", label: "Classify & Split", icon: Tags, view: "classify" },
       { id: "documents", label: "Tables", icon: Table2, view: "tables" },
       { id: "documents", label: "Transform", icon: Languages, view: "transform" },
+      { id: "documents", label: "E-invoicing", icon: Receipt, view: "einvoice" },
+      { id: "documents", label: "Batch jobs", icon: Layers3, view: "batch" },
     ],
   },
   {
@@ -126,6 +138,7 @@ export const NAV_GROUPS: NavGroup[] = [
       { id: "security", label: "Privacy gateway", icon: Route, view: "gateway" },
       { id: "security", label: "Answer verification", icon: BadgeCheck, view: "verify" },
       { id: "security", label: "Policies", icon: ShieldCheck, view: "policies" },
+      { id: "security", label: "Data retention", icon: Timer, view: "retention" },
       { id: "security", label: "Audit log", icon: ScrollText, view: "audit" },
     ],
   },
@@ -200,7 +213,10 @@ export const NAV_GROUPS: NavGroup[] = [
     product: "platform",
     // A management surface, not a dashboard widget -- it was a card inside
     // Observability and did not belong there.
-    items: [{ id: "api-keys", label: "API keys", icon: KeyRound }],
+    items: [
+      { id: "api-keys", label: "API keys", icon: KeyRound },
+      { id: "api-reference", label: "API reference", icon: BookOpen },
+    ],
   },
   {
     heading: "Observability",
@@ -233,6 +249,8 @@ export const SECTIONS: SectionId[] = [
   "security",
   "workflows",
   "savings",
+  "api-reference",
+  "getting-started",
 ];
 
 /** Default sub-view applied when a section is entered via a view-less path. */
@@ -253,6 +271,8 @@ export const DEFAULT_VIEW: Record<SectionId, string> = {
   security: "overview",
   workflows: "overview",
   savings: "",
+  "api-reference": "",
+  "getting-started": "",
 };
 
 /** Which product a section belongs to; "platform" sections keep the current product. */
@@ -271,9 +291,19 @@ export const SECTION_PRODUCT: Record<SectionId, ProductId | "platform"> = {
   security: "security",
   workflows: "workflows",
   savings: "inference",
+  "api-reference": "platform",
+  "getting-started": "platform",
   home: "platform",
   "api-keys": "platform",
 };
+
+/** Product owning a section, refined by sub-view where one section serves two products. */
+export function productForSection(id: SectionId, view?: string): ProductId | "platform" {
+  // The review queue is shared: document review belongs to Document
+  // Intelligence, agent-run review to the Agents group under Inference.
+  if (id === "review" && view === "agent-runs") return "inference";
+  return SECTION_PRODUCT[id];
+}
 
 /** Groups the sidebar shows for a product: its own plus the platform-wide ones. */
 export function groupsForProduct(product: ProductId): NavGroup[] {
