@@ -5,6 +5,12 @@ import { PRODUCTS } from "@/lib/products";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { CONSOLE_HREF, CONTACT_EMAIL, SITE_BASE, productHref } from "./content";
 import { ButtonLink, Container } from "./primitives";
+import { ROI_HREF, USE_CASES_HREF } from "./use-cases";
+
+const SOLUTION_LINKS = [
+  { href: USE_CASES_HREF, label: "Use cases" },
+  { href: ROI_HREF, label: "ROI calculator" },
+];
 
 export function BrandMark({ className }: { className?: string }) {
   return (
@@ -29,7 +35,7 @@ export function SiteHeader() {
     <header className="sticky top-0 z-40 border-b border-border bg-background/85 backdrop-blur">
       <Container className="flex h-16 items-center justify-between gap-6">
         <BrandMark />
-        <nav aria-label="Products" className="hidden items-center gap-1 md:flex">
+        <nav aria-label="Main" className="hidden items-center gap-1 lg:flex">
           {PRODUCTS.map((p) => (
             <Link
               key={p.id}
@@ -39,13 +45,23 @@ export function SiteHeader() {
               {p.name}
             </Link>
           ))}
+          <span className="mx-1 h-5 w-px bg-border" aria-hidden />
+          {SOLUTION_LINKS.map((l) => (
+            <Link
+              key={l.href}
+              href={l.href}
+              className="rounded-md px-3 py-2 text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+            >
+              {l.label}
+            </Link>
+          ))}
         </nav>
         <div className="flex items-center gap-2">
           <ThemeToggle />
           <ButtonLink href={CONSOLE_HREF} className="hidden h-9 px-4 sm:inline-flex">
             Open the console
           </ButtonLink>
-          <details className="relative md:hidden [&_summary::-webkit-details-marker]:hidden">
+          <details className="relative lg:hidden [&_summary::-webkit-details-marker]:hidden">
             <summary
               className="grid h-9 w-9 cursor-pointer list-none place-items-center rounded-md border border-border bg-card text-muted-foreground"
               aria-label="Menu"
@@ -63,6 +79,12 @@ export function SiteHeader() {
                   className="block rounded-md px-3 py-2 text-sm text-foreground hover:bg-muted"
                 >
                   {p.name}
+                </Link>
+              ))}
+              <div className="my-1 border-t border-border" />
+              {SOLUTION_LINKS.map((l) => (
+                <Link key={l.href} href={l.href} className="block rounded-md px-3 py-2 text-sm text-foreground hover:bg-muted">
+                  {l.label}
                 </Link>
               ))}
               <Link
@@ -83,7 +105,7 @@ export function SiteFooter() {
   const year = new Date().getFullYear();
   return (
     <footer className="border-t border-border bg-card">
-      <Container className="grid gap-10 py-12 sm:grid-cols-2 lg:grid-cols-4">
+      <Container className="grid gap-10 py-12 sm:grid-cols-2 lg:grid-cols-5">
         <div className="lg:col-span-2">
           <BrandMark />
           <p className="mt-3 max-w-sm text-sm leading-relaxed text-muted-foreground">
@@ -97,6 +119,18 @@ export function SiteFooter() {
               <li key={p.id}>
                 <Link href={productHref(p.id)} className="text-sm text-foreground hover:text-accent">
                   {p.name}
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </div>
+        <div>
+          <h2 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Solutions</h2>
+          <ul className="mt-3 space-y-2">
+            {SOLUTION_LINKS.map((l) => (
+              <li key={l.href}>
+                <Link href={l.href} className="text-sm text-foreground hover:text-accent">
+                  {l.label}
                 </Link>
               </li>
             ))}

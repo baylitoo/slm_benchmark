@@ -7,11 +7,12 @@ import {
   CONSOLE_HREF,
   CONTACT_EMAIL,
   LANDING_SNIPPET,
-  USE_CASES,
   WHY_SELF_HOSTED,
   productHref,
 } from "./content";
 import { ButtonLink, CodeBlock, Container, FeatureGrid, Section, SectionHeading } from "./primitives";
+import { RoiBand, UseCaseGrid } from "./UseCaseStrip";
+import { USE_CASES_HREF } from "./use-cases";
 
 function GridBackdrop() {
   return (
@@ -136,8 +137,20 @@ export function Landing() {
       </Section>
 
       <Section id="use-cases">
-        <SectionHeading eyebrow="Use cases" title="What teams build on it" />
-        <FeatureGrid items={USE_CASES} columns={2} />
+        <SectionHeading
+          eyebrow="Use cases"
+          title="What teams build on it"
+          lede="Finance, HR, insurance, legal, support and compliance: each one a workflow from trigger to connector."
+        />
+        <UseCaseGrid />
+        <p className="mt-6">
+          <Link href={USE_CASES_HREF} className="inline-flex items-center gap-1 text-sm font-medium text-accent hover:underline">
+            All use cases <ArrowRight className="h-4 w-4" aria-hidden />
+          </Link>
+        </p>
+        <div className="mt-10">
+          <RoiBand />
+        </div>
       </Section>
 
       <ContactCta />

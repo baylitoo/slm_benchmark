@@ -6,7 +6,6 @@ import {
   Boxes,
   CalendarClock,
   Code2,
-  FileSearch,
   FileText,
   Fingerprint,
   GitBranch,
@@ -97,29 +96,6 @@ export const WHY_SELF_HOSTED: Feature[] = [
     icon: Fingerprint,
     title: "Sovereignty by design",
     body: "Hosting in your jurisdiction keeps personal data processing simple to document under GDPR.",
-  },
-];
-
-export const USE_CASES: Feature[] = [
-  {
-    icon: Table2,
-    title: "Invoice and order intake",
-    body: "Turn PDFs and scans into validated JSON against your schema, with a human review queue for low-confidence fields.",
-  },
-  {
-    icon: ShieldAlert,
-    title: "PII redaction before any LLM",
-    body: "Detect and mask names, emails and IBANs, send the masked text anywhere, then restore the originals in the answer.",
-  },
-  {
-    icon: FileSearch,
-    title: "Document search index",
-    body: "Parse, chunk and embed your archive on your own fleet to feed retrieval for internal assistants.",
-  },
-  {
-    icon: CalendarClock,
-    title: "Scheduled document pipelines",
-    body: "Chain parse, extract and anonymize steps, run them on a cron, and inspect every step of every run.",
   },
 ];
 
