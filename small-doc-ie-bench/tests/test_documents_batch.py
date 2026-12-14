@@ -285,3 +285,22 @@ def test_non_latin_job_name_exports_with_an_encoded_filename(platform: FakePlatf
     assert response.status_code == 200
     disposition = response.headers["content-disposition"]
     assert "filename*=UTF-8''%E8%AB%8B%E6%B1%82%E6%9B%B8.csv" in disposition
+
+
+def test_retry_waits_for_files_still_running_after_a_cancel(
+    platform: FakePlatform, database: studio_store.ArtifactBlobStore
+) -> None:
+    relkey = database.put(name="a.txt", content=b"Invoice INV-1").relkey
+    job = batch_store.create_job(
+        tenant_id="tenant-a", name="x", operation="classify", params={}, source="upload",
+        credential={"kind": "anonymous"}, mode="inline",
+        files=[{"filename": "a.txt", "input_relkey": relkey}] * 2,
+    )
+    batch_store.mark_job_running(job["id"])
+    batch_store.start_item(job["id"], 0)  # still running when the job is cancelled
+    batch_store.cancel_job(job["id"], tenant_id="tenant-a")
+    retried = TestClient(api.app).post(
+        f"/v1/documents/batches/{job['id']}/retry-failed", headers={"x-api-key": "key-a"}
+    )
+    assert retried.status_code == 409
+    assert platform.calls == []

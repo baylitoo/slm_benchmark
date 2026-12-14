@@ -293,6 +293,9 @@ async def retry_failed(
     job = _owned_job(job_id, tenant)
     if job["status"] in ("queued", "running"):
         raise HTTPException(status_code=409, detail="the job is still running")
+    if (job.get("counts") or {}).get("running"):
+        # A cancel leaves started files finishing; their runner still owns them.
+        raise HTTPException(status_code=409, detail="files of the cancelled run are still running")
     after, reset = batch_store.reset_failed(job_id, tenant_id=_scope(tenant))
     if not reset or after is None:
         raise HTTPException(status_code=409, detail="the job has no failed files to retry")
