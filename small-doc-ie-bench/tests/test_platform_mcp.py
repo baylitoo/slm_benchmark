@@ -79,26 +79,75 @@ async def test_lists_all_tools_and_proxies_pii_detect_with_the_api_key() -> None
     recorder = Recorder(
         {
             ("POST", "/v1/security/pii/detect"): httpx.Response(
-                200, json={"results": [{"index": 0, "spans": [], "counts": {"EMAIL": 1}}]}
+                200,
+                json={
+                    "results": [{"index": 0, "spans": [{"type": "EMAIL"}], "counts": {"EMAIL": 1}}],
+                    "counts": {"EMAIL": 1},
+                    "analyzers": ["regex", "model"],
+                    "model": "gliner-multi-pii",
+                    "latency_ms": 4.2,
+                },
             )
         }
     )
     async with _session(_server(recorder)) as session:
         tools = await session.list_tools()
         result = await session.call_tool(
-            "detect_pii", {"text": "mail jane@acme.fr", "entity_types": ["EMAIL"]}
+            "detect_pii",
+            {"text": "mail jane@acme.fr", "entity_types": ["EMAIL"], "model": "gliner-multi-pii"},
         )
 
     assert {tool.name for tool in tools.tools} == EXPECTED_TOOLS
     assert not result.is_error
-    assert json.loads(_text(result))["results"][0]["counts"] == {"EMAIL": 1}
+    data = json.loads(_text(result))
+    assert data["spans"] == [{"type": "EMAIL"}]
+    assert data["counts"] == {"EMAIL": 1}
     sent = recorder.requests[0]
     assert sent.headers["X-API-Key"] == "sk-env"
     assert json.loads(sent.content) == {
         "text": "mail jane@acme.fr",
-        "min_score": 0.0,
+        "analyzers": ["regex", "model"],
         "entity_types": ["EMAIL"],
+        "model": "gliner-multi-pii",
     }
+
+
+@pytest.mark.anyio
+async def test_search_and_ask_send_the_collection_route_bodies() -> None:
+    hit = {"chunk_id": 3, "document_id": 1, "filename": "policy.pdf", "page": 2, "text": "t"}
+    recorder = Recorder(
+        {
+            ("POST", "/v1/documents/collections/claims/search"): httpx.Response(
+                200, json={"query": "deductible", "hits": [hit], "warnings": []}
+            ),
+            ("POST", "/v1/documents/collections/claims/ask"): httpx.Response(
+                200,
+                json={
+                    "answer": "500 EUR [1].",
+                    "refused": False,
+                    "reason": None,
+                    "citations": [{**hit, "n": 1, "cited": True}],
+                    "sources": [{**hit, "n": 1, "cited": True}],
+                    "model": "lfm2.5-350m",
+                    "warnings": [],
+                },
+            ),
+        }
+    )
+    async with _session(_server(recorder)) as session:
+        found = await session.call_tool(
+            "search_collection", {"collection": "claims", "query": "deductible"}
+        )
+        answered = await session.call_tool(
+            "ask_collection",
+            {"collection": "claims", "question": "Deductible?", "model": "lfm2.5-350m"},
+        )
+
+    assert json.loads(_text(found))["hits"][0]["filename"] == "policy.pdf"
+    assert json.loads(_text(answered))["answer"] == "500 EUR [1]."
+    search, ask = (json.loads(r.content) for r in recorder.requests)
+    assert search == {"query": "deductible", "top_k": 8}
+    assert ask == {"question": "Deductible?", "model": "lfm2.5-350m", "top_k": 6}
 
 
 @pytest.mark.anyio
@@ -211,14 +260,23 @@ async def test_loading_model_and_unreachable_platform_are_actionable_errors() ->
 @pytest.mark.anyio
 async def test_workflows_resource_reads_the_platform() -> None:
     recorder = Recorder(
-        {("GET", "/v1/workflows"): httpx.Response(200, json=[{"name": "claims-intake"}])}
+        {
+            ("GET", "/v1/workflows"): httpx.Response(200, json=[{"name": "claims-intake"}]),
+            ("GET", "/v1/workflows/claims-intake"): httpx.Response(
+                200, json={"name": "claims-intake", "steps": [{"id": "p", "kind": "parse"}]}
+            ),
+        }
     )
     async with _session(_server(recorder)) as session:
         resource = await session.read_resource("adbi://workflows")
+        one = await session.read_resource("adbi://workflows/claims-intake")
 
     content = resource.contents[0]
     assert isinstance(content, TextResourceContents)
     assert json.loads(content.text) == [{"name": "claims-intake"}]
+    detail = one.contents[0]
+    assert isinstance(detail, TextResourceContents)
+    assert json.loads(detail.text)["steps"][0]["kind"] == "parse"
 
 
 def _rpc(http: TestClient, method: str, params: dict[str, Any], key: str) -> Any:

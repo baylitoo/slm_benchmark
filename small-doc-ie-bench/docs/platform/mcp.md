@@ -7,20 +7,20 @@ The ADBI platform ships an [MCP](https://modelcontextprotocol.io) server. Claude
 | Tool | Platform route | Use it to |
 |---|---|---|
 | `extract_document` | `POST /v1/extract/text` or `/v1/extract/file` | Get schema-shaped JSON (invoice, claim, a saved custom schema) from one document |
-| `parse_document` | `POST /v1/documents/parse` | Turn a PDF or image into markdown, page by page |
-| `detect_pii` | `POST /v1/security/pii/detect` | Find personal data spans in text |
+| `parse_document` | `POST /v1/documents/parse` | Turn a PDF or image into markdown, page by page (optional strategy, page range, language) |
+| `detect_pii` | `POST /v1/security/pii/detect` | Find personal data spans in text (pattern rules, plus a deployed encoder when `model` is set) |
 | `anonymize_text` | `POST /v1/security/anonymize` | Mask personal data, optionally reversibly (returns a `vault_token`) |
 | `deanonymize_text` | `POST /v1/security/deanonymize` | Restore masked values with the `vault_token` |
-| `check_prompt` | `POST /v1/security/guardrails/check` | Screen untrusted text for injection, jailbreaks, secrets, PII and denylisted topics |
-| `search_collection` | `POST /v1/documents/collections/{name}/search` (pending #690) | Retrieve passages from an indexed collection |
-| `ask_collection` | `POST /v1/documents/collections/{name}/ask` (pending #690) | Get a cited answer from an indexed collection |
-| `run_workflow` | `POST /v1/workflows/{name}/runs` | Start a saved workflow; optionally wait up to 120 s |
+| `check_prompt` | `POST /v1/security/guardrails/check` | Screen untrusted text for injection, jailbreaks, secrets, PII and denylisted topics (optional classifier `model`) |
+| `search_collection` | `POST /v1/documents/collections/{name}/search` | Retrieve passages (hybrid keyword + vector, optional reranker) from an indexed collection |
+| `ask_collection` | `POST /v1/documents/collections/{name}/ask` | Get a cited answer from an indexed collection, written by the chat `model` you name; `refused` when nothing relevant is indexed |
+| `run_workflow` | `POST /v1/workflows/{name}/runs` | Start a saved workflow (returns `run_id`, `status`, `mode`); optionally wait up to 120 s |
 | `get_run` | `GET /v1/workflows/runs/{id}` | Read a run's status and step outputs |
 | `chat_small_model` | `POST /v1/chat/completions` | Delegate a short text task to a deployed small model |
 | `embed_texts` | `POST /v1/embeddings` | Embed up to 256 texts |
 | `list_capabilities` | `GET /v1/platform/products`, `/v1/models`, `/openapi.json` | See which tools this platform serves, its product lines and deployed models |
 
-Resources: `adbi://schemas` (saved custom schemas), `adbi://schemas/{name}` (one schema), `adbi://workflows` (saved workflows).
+Resources: `adbi://schemas` (saved custom schemas), `adbi://schemas/{name}` (one schema), `adbi://workflows` (saved workflows), `adbi://workflows/{name}` (one workflow with its steps).
 
 Failures come back as tool errors (`isError: true`) the agent can act on. If a route isn't deployed on your platform, the agent is told the capability isn't available and is pointed to `list_capabilities`, which reports each tool as `available` or `not deployed`. A real 404, such as an unknown run, keeps the platform's message. An agent also gets a clear message for a rejected key, a model that is still loading (with its ETA), a rate limit or an unreachable platform.
 

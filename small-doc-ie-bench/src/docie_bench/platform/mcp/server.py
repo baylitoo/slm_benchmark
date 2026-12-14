@@ -194,6 +194,7 @@ def build_server(
             str | None, Field(description="OCR/parse strategy; omit for the platform default.")
         ] = None,
         pages: Annotated[str | None, Field(description="Page range, e.g. 1-3,5.")] = None,
+        language: Annotated[str | None, Field(description="OCR language hint, e.g. fr.")] = None,
         include_blocks: Annotated[
             bool, Field(description="Also return layout blocks with bounding boxes (verbose).")
         ] = False,
@@ -202,7 +203,7 @@ def build_server(
         read a document, or before extract_document with a custom schema."""
         name, data, mime = upload(file_path, content_base64, filename)
         form = {"formats": "markdown,blocks" if include_blocks else "markdown"}
-        form.update(_present(strategy=strategy, pages=pages))
+        form.update(_present(strategy=strategy, pages=pages, language=language))
         parsed = _as_dict(
             await call(
                 ctx,
@@ -226,17 +227,29 @@ def build_server(
             list[str] | None,
             Field(description="Only these types (e.g. EMAIL, PHONE, IBAN, PERSON). Omit for all."),
         ] = None,
-        min_score: Annotated[float, Field(ge=0.0, le=1.0, description="Drop weaker spans.")] = 0.0,
+        min_score: Annotated[
+            float | None, Field(ge=0.0, le=1.0, description="Drop weaker spans.")
+        ] = None,
+        model: Annotated[
+            str | None,
+            Field(
+                description="Deployed encoder (e.g. gliner-multi-pii) to also catch names and "
+                "addresses; omit for pattern rules only."
+            ),
+        ] = None,
     ) -> dict[str, Any]:
         """Find personal data (names, emails, phones, IBANs, addresses...) in text. Returns
         each span with its type, offsets and score. Does not change the text."""
-        body: dict[str, Any] = {"text": text, "min_score": min_score}
-        body.update(_present(entity_types=entity_types))
-        return _as_dict(
+        analyzers = ["regex", "model"] if model else ["regex"]
+        body: dict[str, Any] = {"text": text, "analyzers": analyzers}
+        body.update(_present(entity_types=entity_types, min_score=min_score, model=model))
+        data = _as_dict(
             await call(
                 ctx, "POST", "/v1/security/pii/detect", capability="PII detection", json=body
             )
         )
+        results = data.pop("results", None) or [{}]
+        return {"spans": results[0].get("spans", []), **data}
 
     @server.tool(annotations=SIDE_EFFECT)
     async def anonymize_text(
@@ -301,12 +314,16 @@ def build_server(
         denylist: Annotated[
             list[str] | None, Field(description="Topics/terms for the topic_denylist check.")
         ] = None,
+        model: Annotated[
+            str | None,
+            Field(description="Classifier deployment layered on the heuristics; omit for none."),
+        ] = None,
     ) -> dict[str, Any]:
         """Check untrusted text (user input, a fetched page, a tool result) for prompt
         injection, jailbreaks, leaked secrets or personal data before acting on it. Returns
         verdict allow / flag / block with per-check reasons; block is a normal answer."""
         body: dict[str, Any] = {"text": text}
-        body.update(_present(checks=checks, denylist=denylist))
+        body.update(_present(checks=checks, denylist=denylist, model=model))
         return _as_dict(
             await call(
                 ctx, "POST", "/v1/security/guardrails/check", capability="Guardrails", json=body
@@ -318,17 +335,23 @@ def build_server(
         ctx: Context,
         collection: Annotated[str, Field(description="Collection name.")],
         query: Annotated[str, Field(description="What to look for.")],
-        top_k: Annotated[int, Field(ge=1, le=50, description="Max passages.")] = 5,
+        top_k: Annotated[int, Field(ge=1, le=50, description="Max passages.")] = 8,
+        rerank_model: Annotated[
+            str | None, Field(description="Reranker deployment to reorder the hits.")
+        ] = None,
     ) -> dict[str, Any]:
         """Search an indexed document collection (hybrid keyword + vector) and return the
-        best-matching passages with their document and page. Use ask_collection for an answer."""
+        best-matching passages (hits) with their filename and page. Use ask_collection for
+        an answer."""
+        body: dict[str, Any] = {"query": query, "top_k": top_k}
+        body.update(_present(rerank_model=rerank_model))
         return _as_dict(
             await call(
                 ctx,
                 "POST",
                 f"/v1/documents/collections/{_seg(collection)}/search",
                 capability="Collection search",
-                json={"query": query, "top_k": top_k},
+                json=body,
             )
         )
 
@@ -337,13 +360,19 @@ def build_server(
         ctx: Context,
         collection: Annotated[str, Field(description="Collection name.")],
         question: Annotated[str, Field(description="Question to answer from the documents.")],
-        top_k: Annotated[int, Field(ge=1, le=20, description="Passages to ground on.")] = 5,
-        model: Annotated[str | None, Field(description="Deployment writing the answer.")] = None,
+        model: Annotated[
+            str, Field(description="Chat deployment writing the answer, e.g. lfm2.5-350m.")
+        ],
+        top_k: Annotated[int, Field(ge=1, le=20, description="Passages to ground on.")] = 6,
+        rerank_model: Annotated[
+            str | None, Field(description="Reranker deployment to reorder the passages.")
+        ] = None,
     ) -> dict[str, Any]:
-        """Answer a question from an indexed document collection, with citations to the
-        documents and pages used."""
-        body: dict[str, Any] = {"question": question, "top_k": top_k}
-        body.update(_present(model=model))
+        """Answer a question from an indexed document collection with [n] citations to the
+        documents and pages used. refused=true (with a reason) when nothing relevant is
+        indexed: a normal answer, not an error."""
+        body: dict[str, Any] = {"question": question, "model": model, "top_k": top_k}
+        body.update(_present(rerank_model=rerank_model))
         return _as_dict(
             await call(
                 ctx,
@@ -529,6 +558,15 @@ def build_server(
     )
     async def workflows_resource() -> str:
         return await _read_json(client(None), "/v1/workflows", "Workflows")
+
+    @server.resource(
+        "adbi://workflows/{name}",
+        name="workflow",
+        description="One saved workflow: its steps and their parameters.",
+        mime_type="application/json",
+    )
+    async def workflow_resource(name: str, ctx: Context) -> str:
+        return await _read_json(client(ctx), f"/v1/workflows/{_seg(name)}", "Workflow")
 
     return server
 
