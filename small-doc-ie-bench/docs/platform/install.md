@@ -73,8 +73,15 @@ What it does, in order:
    | `INNGEST_EVENT_KEY`, `INNGEST_SIGNING_KEY` | the self-hosted Inngest server; shared with every node |
    | `API_KEY_ENCRYPTION_KEY` | encrypts Studio-issued API keys at rest |
    | `STUDIO_SESSION_SECRET` | signs Studio session tokens |
+   | `API_KEYS` | the operator key, as `<key>:operator` |
 
-   Re-running never rotates a secret. The file is written atomically with mode
+   The install is **secure by default**: `AUTH_REQUIRED=true`, and the
+   operator key is printed once, at the very end, with a note to store it
+   now. Every other output masks it. Send it as `X-API-Key`, or paste it in
+   the Studio's key dialog; Studio-issued keys for applications are created
+   from there ({doc}`../operations/security`).
+
+   Re-running never rotates a secret or the operator key. The file is written atomically with mode
    `600`, and output masks secret values.
 3. **With `--fleet-ip`**, sets `POSTGRES_BIND_HOST` and `INNGEST_BIND_HOST` to
    that private address so nodes can reach Postgres and Inngest. Never
@@ -94,11 +101,6 @@ The Studio answers on port 3000, the API on 8080. Keep a copy of `.env` off the
 host: it holds the only copy of `API_KEY_ENCRYPTION_KEY`, and every node is
 generated from it.
 
-```{note}
-`AUTH_REQUIRED` stays `false`, as in `.env.example`. Set `API_KEYS` and
-`AUTH_REQUIRED=true` before the API is reachable by anyone but you; see
-{doc}`../operations/security`.
-```
 
 ## Add a serving node
 
@@ -116,7 +118,7 @@ deploy/install.sh --role node --yes \
 
 | Option | Becomes |
 |---|---|
-| `--from-central` | the base of the node `.env`: `POSTGRES_PASSWORD` and both Inngest keys come from it, unchanged. A node never generates them, and refuses to write a `.env` without them. |
+| `--from-central` | the base of the node `.env`: `POSTGRES_PASSWORD`, both Inngest keys, `AUTH_REQUIRED` and `API_KEYS` come from it, unchanged. A node never generates them, and refuses to write a `.env` without them. |
 | `--central-ip` | `DOCIE_DB_HOST`, `INNGEST_BASE_URL`, `INNGEST_CONNECT_GATEWAY_URL` |
 | `--node-ip` | `DOCIE_SERVING_ADVERTISE_HOST` and `DOCIE_SERVING_PUBLISH_IP` |
 | `--node-id` | `DOCIE_SERVING_NODE_ID` (defaults to the hostname). Must be unique in the fleet. |
@@ -153,11 +155,16 @@ override existing values, which is how you change a setting through the
 installer. A secret you pass is used as given; only an empty one is
 generated.
 
+For a local trial on a machine nobody else can reach, `--insecure-dev` keeps
+`AUTH_REQUIRED=false` and generates no operator key; the installer ends with
+a warning saying so. Re-run without it to turn authentication on, which also
+generates the key if `API_KEYS` is still empty.
+
 `--dry-run` runs every check and prints the plan (secrets masked) without
 writing anything. Run it before re-running on a live host.
 
 Without `python3`, the central role falls back to a minimal shell generator
-that fills the five secrets and applies `--set`; the node role requires
+that fills the five secrets and the operator key and applies `--set`; the node role requires
 `python3`.
 
 ## Coolify
@@ -197,8 +204,9 @@ python3 deploy/lib/envgen.py --role node \
   --set INNGEST_CONNECT_GATEWAY_URL=ws://10.8.0.1:8289/v0/connect
 ```
 
-Paste each file into its application's *Environment Variables* (Developer
-view). `envgen` refuses a node file with empty shared secrets or with the
+The central run prints the operator key once (`AUTH_REQUIRED=true` is set in
+the file); store it before closing the terminal. Paste each file into its
+application's *Environment Variables* (Developer view). `envgen` refuses a node file with empty shared secrets or with the
 central's node id. Coolify owns the state volumes, so set
 `DOCIE_SERVING_NODE_ID` explicitly on every application, central included: a
 generated id does not survive a replaced volume. Coolify can also regenerate

@@ -39,6 +39,8 @@ REQUIRED = {
     "node": SHARED_SECRETS + NODE_REQUIRED,
 }
 SECRET_KEYS = frozenset(CENTRAL_SECRETS) | {"API_KEYS", "JUDGE0_AUTH_TOKEN"}
+# API_KEYS entry for the generated operator key: "<key>:<tenant>" (security.parse_api_keys).
+OPERATOR_TENANT = "operator"
 
 _ASSIGNMENT = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$")
 APPENDED_HEADER = "# --- added by deploy/install.sh ---"
@@ -107,6 +109,7 @@ class Plan:
     kept: list[str] = field(default_factory=list)
     missing_required: list[str] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
+    operator_key: str = ""
 
     @property
     def ok(self) -> bool:
@@ -122,6 +125,7 @@ def build_plan(
     central_env_text: str | None = None,
     overrides: dict[str, str] | None = None,
     secret_factory: Callable[[], str] = new_secret,
+    insecure_dev: bool = False,
 ) -> Plan:
     """Compute the new `.env` content without touching the filesystem.
 
@@ -132,6 +136,10 @@ def build_plan(
     `.env` (or the example). The node delta (`.env.serving-node.example`) is
     applied over a fresh copy -- its port window and endpoints are per-node --
     but only fills gaps in an existing node file.
+
+    central is secure by default: AUTH_REQUIRED=true and an operator key in
+    API_KEYS, generated only when API_KEYS is empty. `insecure_dev` turns auth
+    off for a local trial instead. A node inherits both from the central.
     """
     if role not in ROLES:
         raise ValueError(f"role must be one of {ROLES}")
@@ -172,6 +180,21 @@ def build_plan(
         updates[key] = value
 
     if role == "central":
+        auth = "false" if insecure_dev else "true"
+        if updates.get("AUTH_REQUIRED", current.get("AUTH_REQUIRED")) != auth:
+            if "AUTH_REQUIRED" not in plan.changed and "AUTH_REQUIRED" not in plan.added:
+                plan.changed.append("AUTH_REQUIRED")
+            updates["AUTH_REQUIRED"] = auth
+        if not insecure_dev:
+            if not updates.get("API_KEYS", current.get("API_KEYS", "")):
+                plan.operator_key = secret_factory()
+                updates["API_KEYS"] = f"{plan.operator_key}:{OPERATOR_TENANT}"
+                plan.generated.append("API_KEYS")
+                for bucket in (plan.added, plan.changed):
+                    if "API_KEYS" in bucket:
+                        bucket.remove("API_KEYS")
+            elif "API_KEYS" not in updates:
+                plan.kept.append("API_KEYS")
         for key in CENTRAL_SECRETS:
             if not updates.get(key, current.get(key, "")):
                 updates[key] = secret_factory()
@@ -238,6 +261,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--answers", help="file of KEY=VALUE lines to apply")
     parser.add_argument("--set", action="append", default=[], metavar="KEY=VALUE")
     parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument(
+        "--insecure-dev",
+        action="store_true",
+        help="central: AUTH_REQUIRED=false and no operator key (local trials only)",
+    )
+    parser.add_argument(
+        "--key-out",
+        help="write a newly generated operator key here (mode 600) instead of printing it",
+    )
     args = parser.parse_args(argv)
 
     example = _read(args.example)
@@ -258,6 +290,7 @@ def main(argv: list[str] | None = None) -> int:
         node_example_text=_read(args.node_example),
         central_env_text=central,
         overrides=overrides,
+        insecure_dev=args.insecure_dev,
     )
     final = parse_env(plan.text)
     for label, keys in (
@@ -291,6 +324,11 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     write_atomic(args.env, plan.text)
     print(f"envgen: wrote {args.env} (mode 600)")
+    if plan.operator_key:
+        if args.key_out:
+            write_atomic(args.key_out, plan.operator_key + "\n")
+        else:
+            print(f"OPERATOR API KEY (shown once, store it now): {plan.operator_key}")
     return 0
 
 

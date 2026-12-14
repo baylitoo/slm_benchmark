@@ -20,6 +20,7 @@ ROLE=""
 ASSUME_YES=0
 DRY_RUN=0
 SKIP_CHECKS=0
+INSECURE_DEV=0
 ENV_FILE="$REPO_DIR/.env"
 ANSWERS=""
 FROM_CENTRAL=""
@@ -32,7 +33,8 @@ DB_PORT="5432"
 INNGEST_PORT="8288"
 CONNECT_PORT="8289"
 SETS_FILE=$(mktemp)
-trap 'rm -f "$SETS_FILE"' EXIT INT TERM
+KEY_FILE=$(mktemp)
+trap 'rm -f "$SETS_FILE" "$KEY_FILE"' EXIT INT TERM
 
 MIN_DOCKER="24.0.0"
 MIN_COMPOSE="2.20.0"
@@ -57,6 +59,7 @@ Usage: deploy/install.sh [options]
   --answers PATH          KEY=VALUE file applied to the .env (overrides prompts)
   --set KEY=VALUE         one value to apply (repeatable)
   --skip-checks           record prerequisite failures as warnings
+  --insecure-dev          central: leave API authentication OFF (local trials only)
 
 central:
   --fleet-ip IP           this host's private (WireGuard) address; publishes
@@ -92,6 +95,7 @@ while [ "$#" -gt 0 ]; do
 	--yes | -y) ASSUME_YES=1; shift ;;
 	--dry-run) DRY_RUN=1; shift ;;
 	--skip-checks) SKIP_CHECKS=1; shift ;;
+	--insecure-dev) INSECURE_DEV=1; shift ;;
 	--env-file) need_arg "$@"; ENV_FILE=$2; shift 2 ;;
 	--answers) need_arg "$@"; ANSWERS=$2; shift 2 ;;
 	--set) need_arg "$@"; add_set "$2"; shift 2 ;;
@@ -379,6 +383,13 @@ run_envgen() {
 		[ -n "$_pair" ] && set -- "$@" --set "$_pair"
 	done <"$SETS_FILE"
 	[ "$DRY_RUN" -eq 0 ] || set -- "$@" --dry-run
+	if [ "$ROLE" = "central" ]; then
+		if [ "$INSECURE_DEV" -eq 1 ]; then
+			set -- "$@" --insecure-dev
+		else
+			set -- "$@" --key-out "$KEY_FILE"
+		fi
+	fi
 	python3 "$SCRIPT_DIR/lib/envgen.py" "$@"
 }
 
@@ -410,6 +421,19 @@ shell_envgen() {
 			say "  generated $_key"
 		fi
 	done
+	if [ "$INSECURE_DEV" -eq 1 ]; then
+		printf 'AUTH_REQUIRED=false\n' >>"$SETS_FILE"
+	else
+		printf 'AUTH_REQUIRED=true\n' >>"$SETS_FILE"
+		if ! grep -q '^API_KEYS=..*' "$ENV_FILE"; then
+			_opkey=$(gen_secret)
+			printf 'API_KEYS=%s:operator\n' "$_opkey" >>"$SETS_FILE"
+			printf '%s\n' "$_opkey" >"$KEY_FILE"
+			say "  generated API_KEYS"
+		else
+			say "  kept      API_KEYS"
+		fi
+	fi
 	while IFS= read -r _pair; do
 		[ -n "$_pair" ] || continue
 		_key=${_pair%%=*}
@@ -418,7 +442,7 @@ shell_envgen() {
 		printf '%s\n' "$_pair" >>"$_tmp"
 		cat "$_tmp" >"$ENV_FILE"
 		rm -f "$_tmp"
-		say "  set       $_key"
+		case "$_key" in API_KEYS) ;; *) say "  set       $_key" ;; esac
 	done <"$SETS_FILE"
 }
 
@@ -477,4 +501,23 @@ fi
 if [ "$WARNINGS" -gt 0 ]; then
 	say ""
 	say "$WARNINGS warning(s) above; see docs/platform/install.md (Troubleshooting)"
+fi
+
+if [ "$ROLE" = "central" ] && [ "$INSECURE_DEV" -eq 1 ]; then
+	cat <<'EOF'
+
+!!! INSECURE DEV MODE: AUTH_REQUIRED=false. Anyone who can reach the API can
+!!! deploy models, read runs and issue keys. Never expose this host. Re-run
+!!! without --insecure-dev to turn authentication on.
+EOF
+elif [ -s "$KEY_FILE" ]; then
+	cat <<EOF
+
+Operator API key (shown ONCE -- store it now in your password manager):
+
+    $(cat "$KEY_FILE")
+
+Paste it in the Studio's key dialog and send it as X-API-Key. It is saved in
+API_KEYS in $ENV_FILE and is never rotated by a re-run.
+EOF
 fi

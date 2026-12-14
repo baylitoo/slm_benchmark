@@ -40,7 +40,7 @@ def test_central_generates_every_secret_once_and_declares_every_example_key() ->
     values = envgen.parse_env(first.text)
 
     assert first.ok
-    assert sorted(first.generated) == sorted(envgen.CENTRAL_SECRETS)
+    assert sorted(first.generated) == sorted([*envgen.CENTRAL_SECRETS, "API_KEYS"])
     assert all(len(values[k]) == 64 for k in envgen.CENTRAL_SECRETS)
     assert envgen.missing_keys(first.text, ENV_EXAMPLE) == []
     # Never sourced: the literal reference in DATABASE_URL survives.
@@ -51,7 +51,32 @@ def test_central_generates_every_secret_once_and_declares_every_example_key() ->
     )
     assert second.text == first.text
     assert second.generated == []
-    assert sorted(second.kept) == sorted(envgen.CENTRAL_SECRETS)
+    assert second.operator_key == ""
+    assert sorted(second.kept) == sorted([*envgen.CENTRAL_SECRETS, "API_KEYS"])
+
+
+def test_central_is_secure_by_default_and_the_operator_key_is_never_rotated() -> None:
+    first = envgen.build_plan("central", ENV_EXAMPLE, secret_factory=_counter())
+    values = envgen.parse_env(first.text)
+
+    assert values["AUTH_REQUIRED"] == "true"
+    assert values["API_KEYS"] == f"{first.operator_key}:operator"
+    assert envgen.mask("API_KEYS", values["API_KEYS"]).count(first.operator_key) == 0
+
+    rerun = envgen.build_plan("central", ENV_EXAMPLE, first.text, secret_factory=_counter())
+    assert envgen.parse_env(rerun.text)["API_KEYS"] == values["API_KEYS"]
+    assert rerun.operator_key == ""
+
+
+def test_insecure_dev_keeps_auth_off_without_an_operator_key() -> None:
+    plan = envgen.build_plan(
+        "central", ENV_EXAMPLE, secret_factory=_counter(), insecure_dev=True
+    )
+    values = envgen.parse_env(plan.text)
+
+    assert values["AUTH_REQUIRED"] == "false"
+    assert values["API_KEYS"] == ""
+    assert plan.operator_key == ""
 
 
 def test_existing_values_and_comments_are_preserved_and_missing_keys_appended() -> None:
@@ -93,7 +118,7 @@ def test_node_inherits_shared_secrets_from_central_and_never_generates_them() ->
     node, shared = envgen.parse_env(plan.text), envgen.parse_env(central)
 
     assert plan.ok, plan.missing_required
-    for key in envgen.SHARED_SECRETS:
+    for key in (*envgen.SHARED_SECRETS, "AUTH_REQUIRED", "API_KEYS"):
         assert node[key] == shared[key]
     # The node delta replaces the central's per-node values on a fresh copy.
     assert node["DOCIE_SERVING_PORT_RANGE_END"] == "8107"
