@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import ipaddress
 import os
+import smtplib
 import socket
 import time
 from pathlib import Path
@@ -398,6 +399,58 @@ def test_mail_connections_are_pinned_to_the_validated_address(
     with pytest.raises(EgressError):
         egress.smtp_connection("127.0.0.1", 25, implicit_tls=False, timeout=5)
     assert len(dialled) == 2
+
+
+def test_smtp_tls_verifies_the_hostname_not_the_pinned_address(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    names: list[str] = []
+
+    def connect(self: Any, host: str = "", port: int = 0, source_address: Any = None) -> Any:
+        names.append(self._host)
+        return 220, b"ready"
+
+    monkeypatch.setattr(smtplib.SMTP, "connect", connect)
+    for implicit_tls in (False, True):
+        egress.smtp_connection("smtp.partner.io", 465, implicit_tls=implicit_tls, timeout=5)
+    assert names == ["smtp.partner.io", "smtp.partner.io"]
+
+
+def test_an_unreachable_address_falls_back_to_another_validated_one(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    v6, v4 = "2606:2800:220:1::1", PUBLIC_IP
+    monkeypatch.setattr(
+        egress, "resolve", lambda host: [ipaddress.ip_address(v6), ipaddress.ip_address(v4)]
+    )
+    tried: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        tried.append(request.url.host)
+        if request.url.host == v6:
+            raise httpx.ConnectError("no route to host", request=request)
+        return httpx.Response(200, json={"host": request.headers["host"]})
+
+    egress.configure_http_transports(httpx.MockTransport(handler), httpx.MockTransport(handler))
+    try:
+        out = _run("http", {"url": "https://hooks.partner.io/in", "method": "GET"})
+        with egress.sync_client(5.0) as client:
+            client.get("https://s3.partner.io/bucket")
+    finally:
+        egress.configure_http_transports(None, None)
+    assert out["body"] == {"host": "hooks.partner.io"}
+    assert tried == [v6, v4, v6, v4]
+
+    dialled: list[str] = []
+
+    def create_connection(address: Any, *args: Any, **kwargs: Any) -> Any:
+        dialled.append(address[0])
+        raise OSError("unreachable")
+
+    monkeypatch.setattr(socket, "create_connection", create_connection)
+    with pytest.raises(OSError, match="unreachable"):
+        egress.imap_connection("imap.partner.io", 993, implicit_tls=True, timeout=5)
+    assert dialled == [v6, v4]
 
 
 # --- triggers ---------------------------------------------------------------

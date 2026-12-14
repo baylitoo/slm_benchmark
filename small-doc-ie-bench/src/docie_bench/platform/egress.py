@@ -68,11 +68,17 @@ class AllowedCidr:
 
 @dataclass(frozen=True)
 class Destination:
-    """A validated target: connect to ``address``, present ``host``."""
+    """A validated target: connect to ``address`` (or, when it cannot be
+    reached, another of the validated ``addresses``), present ``host``."""
 
     host: str
     address: str
     scheme: str
+    addresses: tuple[str, ...] = ()
+
+    @property
+    def candidates(self) -> tuple[str, ...]:
+        return self.addresses or (self.address,)
 
 
 @dataclass(frozen=True)
@@ -223,7 +229,8 @@ def _validate(
             f"{policy.url_label} must use https "
             f"(plain http needs a ';http' {policy.cidr_envs[0]} entry)"
         )
-    return Destination(host=host, address=str(_unmapped(addresses[0])), scheme=scheme)
+    validated = tuple(dict.fromkeys(str(_unmapped(address)) for address in addresses))
+    return Destination(host=host, address=validated[0], scheme=scheme, addresses=validated)
 
 
 def check_url(
@@ -253,14 +260,62 @@ async def acheck_url(url: str, policy: Policy = DEFAULT_POLICY) -> Destination:
     return await asyncio.to_thread(check_url, url, policy)
 
 
-def _pin(request: httpx.Request, destination: Destination) -> None:
-    """Point ``request`` at the validated address; ``Host`` and SNI keep the name."""
+_UNREACHABLE = (httpx.ConnectError, httpx.ConnectTimeout)
+
+
+def _pin(request: httpx.Request, destination: Destination, address: str) -> None:
+    """Point ``request`` at a validated address; ``Host`` and SNI keep the name."""
+    request.url = request.url.copy_with(host=address)
+    request.extensions = {**request.extensions, "sni_hostname": destination.host}
+
+
+def _same_host(request: httpx.Request, destination: Destination) -> None:
     if request.url.host.lower().rstrip(".") != destination.host:
         raise httpx.ConnectError(
             "request host differs from the pinned destination", request=request
         )
-    request.url = request.url.copy_with(host=destination.address)
-    request.extensions = {**request.extensions, "sni_hostname": destination.host}
+
+
+async def _send_pinned(
+    inner: httpx.AsyncBaseTransport, request: httpx.Request, destination: Destination
+) -> httpx.Response:
+    """Try each validated address in turn; nothing is sent before a connection
+    exists, so an unreachable address is safe to skip. DNS is not asked again."""
+    _same_host(request, destination)
+    candidates = destination.candidates
+    for address in candidates[:-1]:
+        _pin(request, destination, address)
+        try:
+            return await inner.handle_async_request(request)
+        except _UNREACHABLE:
+            continue
+    _pin(request, destination, candidates[-1])
+    return await inner.handle_async_request(request)
+
+
+def _send_pinned_sync(
+    inner: httpx.BaseTransport, request: httpx.Request, destination: Destination
+) -> httpx.Response:
+    _same_host(request, destination)
+    candidates = destination.candidates
+    for address in candidates[:-1]:
+        _pin(request, destination, address)
+        try:
+            return inner.handle_request(request)
+        except _UNREACHABLE:
+            continue
+    _pin(request, destination, candidates[-1])
+    return inner.handle_request(request)
+
+
+def _connect_any(addresses: tuple[str, ...], port: int, timeout: float | None) -> socket.socket:
+    """A TCP connection to the first validated address that accepts one."""
+    for address in addresses[:-1]:
+        try:
+            return socket.create_connection((address, port), timeout)
+        except OSError:
+            continue
+    return socket.create_connection((addresses[-1], port), timeout)
 
 
 class PinnedTransport(httpx.AsyncBaseTransport):
@@ -273,8 +328,7 @@ class PinnedTransport(httpx.AsyncBaseTransport):
         self._destination = destination
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
-        _pin(request, self._destination)
-        return await self._inner.handle_async_request(request)
+        return await _send_pinned(self._inner, request, self._destination)
 
     async def aclose(self) -> None:
         await self._inner.aclose()
@@ -295,8 +349,7 @@ class GuardedTransport(httpx.AsyncBaseTransport):
             destination = await asyncio.to_thread(check_url, str(request.url), self._policy)
         except EgressError as exc:
             raise httpx.ConnectError(f"egress refused: {exc}", request=request) from exc
-        _pin(request, destination)
-        return await self._inner.handle_async_request(request)
+        return await _send_pinned(self._inner, request, destination)
 
     async def aclose(self) -> None:
         await self._inner.aclose()
@@ -314,8 +367,7 @@ class SyncGuardedTransport(httpx.BaseTransport):
             destination = check_url(str(request.url), self._policy)
         except EgressError as exc:
             raise httpx.ConnectError(f"egress refused: {exc}", request=request) from exc
-        _pin(request, destination)
-        return self._inner.handle_request(request)
+        return _send_pinned_sync(self._inner, request, destination)
 
     def close(self) -> None:
         self._inner.close()
@@ -381,17 +433,18 @@ def redirect_target(response: httpx.Response) -> str:
 
 
 class _PinnedSMTP(smtplib.SMTP):
-    pinned_address = ""
+    pinned: tuple[str, ...] = ()
 
     def _get_socket(self, host: str, port: int, timeout: float) -> Any:
-        return super()._get_socket(self.pinned_address or host, port, timeout)  # type: ignore[misc]
+        return _connect_any(self.pinned, port, timeout)
 
 
 class _PinnedSMTPSSL(smtplib.SMTP_SSL):
-    pinned_address = ""
+    pinned: tuple[str, ...] = ()
 
     def _get_socket(self, host: str, port: int, timeout: float) -> Any:
-        return super()._get_socket(self.pinned_address or host, port, timeout)  # type: ignore[misc]
+        sock = _connect_any(self.pinned, port, timeout)
+        return self.context.wrap_socket(sock, server_hostname=self._host)  # type: ignore[attr-defined]
 
 
 def smtp_connection(
@@ -402,15 +455,17 @@ def smtp_connection(
     timeout: float,
     policy: Policy = DEFAULT_POLICY,
 ) -> smtplib.SMTP:
-    """Connect to the validated address of ``host``; TLS still verifies ``host``."""
+    """Connect to a validated address of ``host``; TLS still verifies ``host``."""
     destination = check_host(host, policy)
     smtp: _PinnedSMTP | _PinnedSMTPSSL
     if implicit_tls:
         smtp = _PinnedSMTPSSL(timeout=timeout, context=ssl.create_default_context())
     else:
         smtp = _PinnedSMTP(timeout=timeout)
-    smtp.pinned_address = destination.address
-    # ``connect`` keeps the name, which STARTTLS and implicit TLS verify.
+    smtp.pinned = destination.candidates
+    # The name STARTTLS and implicit TLS verify: ``connect`` only records it
+    # on recent Python versions.
+    smtp._host = destination.host  # type: ignore[union-attr]
     code, message = smtp.connect(destination.host, port)
     if code != 220:
         smtp.close()
@@ -419,17 +474,17 @@ def smtp_connection(
 
 
 class _PinnedIMAP(imaplib.IMAP4):
-    pinned_address = ""
+    pinned: tuple[str, ...] = ()
 
     def _create_socket(self, timeout: float | None) -> Any:
-        return socket.create_connection((self.pinned_address, self.port), timeout)
+        return _connect_any(self.pinned, self.port, timeout)
 
 
 class _PinnedIMAPSSL(imaplib.IMAP4_SSL):
-    pinned_address = ""
+    pinned: tuple[str, ...] = ()
 
     def _create_socket(self, timeout: float | None) -> Any:
-        sock = socket.create_connection((self.pinned_address, self.port), timeout)
+        sock = _connect_any(self.pinned, self.port, timeout)
         return self.ssl_context.wrap_socket(sock, server_hostname=self.host)
 
 
@@ -441,12 +496,12 @@ def imap_connection(
     timeout: float,
     policy: Policy = DEFAULT_POLICY,
 ) -> imaplib.IMAP4:
-    """Connect to the validated address of ``host``; TLS still verifies ``host``.
+    """Connect to a validated address of ``host``; TLS still verifies ``host``.
     Without ``implicit_tls`` the caller must issue STARTTLS."""
     destination = check_host(host, policy)
     # The pin is a class attribute of a one-off subclass: the socket is opened
     # inside ``__init__``, before an instance attribute could be set.
-    pin = {"pinned_address": destination.address}
+    pin = {"pinned": destination.candidates}
     if implicit_tls:
         tls: type[_PinnedIMAPSSL] = type("_PinnedIMAPSSL", (_PinnedIMAPSSL,), pin)
         return tls(
