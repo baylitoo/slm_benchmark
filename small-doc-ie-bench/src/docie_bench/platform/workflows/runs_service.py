@@ -10,15 +10,17 @@ import asyncio
 from typing import Any
 
 from docie_bench.platform.workflows import run_store
-from docie_bench.platform.workflows.contracts import RunRecord, StepResult, WorkflowSpec
+from docie_bench.platform.workflows.contracts import RunRecord, WorkflowSpec
 from docie_bench.platform.workflows.executor import (
     DefaultDefinitionSource,
     DefinitionSource,
     Runners,
+    StepBatch,
     StepWrapper,
     execute,
     utcnow,
 )
+from docie_bench.platform.workflows.run_models import StepOutcome, WorkflowRun
 
 _definitions: DefinitionSource = DefaultDefinitionSource()
 
@@ -38,7 +40,7 @@ async def resolve_spec(name: str, inline: dict[str, Any] | None) -> WorkflowSpec
     return await _definitions.get(name)
 
 
-def fail_unresolved(run_id: str, message: str) -> RunRecord | None:
+def fail_unresolved(run_id: str, message: str) -> WorkflowRun | None:
     record = run_store.get_run(run_id)
     if record is None:
         return None
@@ -48,7 +50,7 @@ def fail_unresolved(run_id: str, message: str) -> RunRecord | None:
             "status": "failed",
             "finished_at": now,
             "steps": [
-                StepResult(
+                StepOutcome(
                     id="definition", status="failed", error=message, started_at=now, finished_at=now
                 )
             ],
@@ -63,7 +65,9 @@ async def drive_run(
     runners: Runners | None = None,
     *,
     wrap_step: StepWrapper | None = None,
-) -> RunRecord | None:
+    run_batch: StepBatch | None = None,
+) -> WorkflowRun | None:
+    """Run ``spec`` for the stored run; its ``dry_run`` flag comes from the row."""
     record = await asyncio.to_thread(run_store.get_run, run_id)
     if record is None or record.status in run_store.TERMINAL:
         return record
@@ -85,6 +89,7 @@ async def drive_run(
         runners,
         record=record,
         wrap_step=wrap_step,
+        run_batch=run_batch,
         on_update=persist,
         is_cancelled=cancelled,
     )

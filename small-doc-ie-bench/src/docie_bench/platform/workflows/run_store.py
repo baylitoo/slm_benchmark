@@ -12,13 +12,15 @@ import threading
 import uuid
 from typing import Any
 
-from sqlalchemy import JSON, DateTime, String, Table, select, update
+from sqlalchemy import JSON, Boolean, DateTime, String, Table, select, update
+from sqlalchemy import inspect as sa_inspect
 from sqlalchemy import text as sa_text
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Mapped, Session, mapped_column
 from sqlalchemy.schema import CreateIndex, CreateTable
 
-from docie_bench.platform.workflows.contracts import RunRecord, RunStatus, StepResult
+from docie_bench.platform.workflows.contracts import RunRecord, RunStatus
+from docie_bench.platform.workflows.run_models import StepOutcome, WorkflowRun
 from docie_bench.storage.db import Base, session_scope
 
 _LOCK_KEY = 0x0D0C1E10
@@ -44,6 +46,8 @@ class WorkflowRunRow(Base):
     schedule_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
     input_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
     steps_json: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list)
+    # NULL on rows written before the column existed: not a dry run.
+    dry_run: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=False)
     created_at: Mapped[dt.datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, index=True
     )
@@ -77,6 +81,15 @@ def ensure_workflow_run_table(engine: Engine) -> None:
             connection.execute(CreateTable(table, if_not_exists=True))
             for index in table.indexes:
                 connection.execute(CreateIndex(index, if_not_exists=True))
+        # A table created before dry runs existed has no such column.
+        if engine.dialect.name == "postgresql":
+            connection.execute(
+                sa_text("ALTER TABLE workflow_runs ADD COLUMN IF NOT EXISTS dry_run BOOLEAN")
+            )
+        elif "dry_run" not in {
+            column["name"] for column in sa_inspect(connection).get_columns("workflow_runs")
+        }:
+            connection.execute(sa_text("ALTER TABLE workflow_runs ADD COLUMN dry_run BOOLEAN"))
 
 
 def _ready(session: Session | None) -> Session:
@@ -99,16 +112,17 @@ def _aware(value: dt.datetime | None) -> dt.datetime | None:
     return value
 
 
-def _record(row: WorkflowRunRow) -> RunRecord:
+def _record(row: WorkflowRunRow) -> WorkflowRun:
     created = _aware(row.created_at)
     assert created is not None
-    return RunRecord(
+    return WorkflowRun(
         id=row.id,
         workflow=row.workflow,
         status=row.status,  # type: ignore[arg-type]
         trigger=row.trigger,
         input=row.input_json or {},
-        steps=[StepResult.model_validate(s) for s in row.steps_json or []],
+        steps=[StepOutcome.model_validate(s) for s in row.steps_json or []],
+        dry_run=bool(row.dry_run),
         created_at=created,
         finished_at=_aware(row.finished_at),
     )
@@ -126,7 +140,8 @@ def create_run(
     tenant_id: str,
     schedule_id: str | None = None,
     run_id: str | None = None,
-) -> RunRecord:
+    dry_run: bool = False,
+) -> WorkflowRun:
     with session_scope() as raw:
         session = _ready(raw)
         row = WorkflowRunRow(
@@ -138,6 +153,7 @@ def create_run(
             schedule_id=schedule_id,
             input_json=inputs,
             steps_json=[],
+            dry_run=dry_run,
             created_at=utcnow(),
         )
         session.add(row)
@@ -145,7 +161,7 @@ def create_run(
         return _record(row)
 
 
-def get_run(run_id: str, *, tenant_id: str | None = None) -> RunRecord | None:
+def get_run(run_id: str, *, tenant_id: str | None = None) -> WorkflowRun | None:
     """One run; ``tenant_id`` scopes the lookup (None = unscoped)."""
     with session_scope() as raw:
         session = _ready(raw)
@@ -162,7 +178,8 @@ def list_runs(
     workflow: str | None = None,
     status: str | None = None,
     limit: int = 100,
-) -> list[RunRecord]:
+    include_dry_runs: bool = True,
+) -> list[WorkflowRun]:
     """Newest first."""
     with session_scope() as raw:
         session = _ready(raw)
@@ -173,6 +190,8 @@ def list_runs(
             statement = statement.where(WorkflowRunRow.workflow == workflow)
         if status:
             statement = statement.where(WorkflowRunRow.status == status)
+        if not include_dry_runs:
+            statement = statement.where(WorkflowRunRow.dry_run.is_not(True))
         rows = session.execute(
             statement.order_by(WorkflowRunRow.created_at.desc(), WorkflowRunRow.id.desc()).limit(
                 limit
@@ -181,7 +200,7 @@ def list_runs(
         return [_record(row) for row in rows]
 
 
-def save_progress(record: RunRecord) -> RunRecord:
+def save_progress(record: RunRecord) -> WorkflowRun:
     """Write the executor's view of a run, never overwriting a cancellation.
 
     One conditional UPDATE, so a concurrent ``cancel_run`` either lands first
@@ -200,7 +219,7 @@ def save_progress(record: RunRecord) -> RunRecord:
             .execution_options(synchronize_session=False)
         )
         row = session.get(WorkflowRunRow, record.id, populate_existing=True)
-        return _record(row) if row is not None else record
+        return _record(row) if row is not None else WorkflowRun.model_validate(record.model_dump())
 
 
 def get_owner(run_id: str) -> str | None:
@@ -221,7 +240,7 @@ def get_status(run_id: str) -> RunStatus | None:
         return status  # type: ignore[return-value]
 
 
-def cancel_run(run_id: str, *, tenant_id: str | None = None) -> RunRecord | None:
+def cancel_run(run_id: str, *, tenant_id: str | None = None) -> WorkflowRun | None:
     """Mark a queued/running run cancelled; a finished run is returned as-is.
 
     A conditional UPDATE, so it cannot race a progress write into a lost cancel.

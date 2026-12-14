@@ -28,12 +28,39 @@ const RUN: WorkflowRun = {
   ],
 };
 
+const TEST_RUN: WorkflowRun = {
+  id: "wfr_2",
+  workflow: "contract-review",
+  status: "succeeded",
+  trigger: "manual",
+  input: {},
+  dry_run: true,
+  created_at: "2026-12-14T11:00:00Z",
+  finished_at: "2026-12-14T11:00:01Z",
+  steps: [
+    { id: "check", status: "succeeded", output: { verdict: "block" } },
+    {
+      id: "escalate",
+      status: "skipped",
+      reason: "condition not met: {{steps.check.output.verdict}} == allow",
+    },
+    {
+      id: "notify",
+      status: "skipped",
+      reason: "dry run: this step writes outside the platform, so it was not sent",
+      output: { simulated: true, would_send: { url: "https://hooks.example.com/in" } },
+    },
+  ],
+};
+
 vi.mock("@/lib/api/workflow_runs", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/api/workflow_runs")>();
   return {
     ...actual,
-    listWorkflowRuns: vi.fn(async () => [RUN]),
-    getWorkflowRun: vi.fn(async () => RUN),
+    listWorkflowRuns: vi.fn(async (filters?: { includeDryRuns?: boolean }) =>
+      filters?.includeDryRuns ? [RUN, TEST_RUN] : [RUN],
+    ),
+    getWorkflowRun: vi.fn(async (id: string) => (id === "wfr_2" ? TEST_RUN : RUN)),
     cancelWorkflowRun: vi.fn(async () => RUN),
   };
 });
@@ -50,5 +77,19 @@ describe("Runs", () => {
     expect(screen.getByText("summary")).toBeInTheDocument();
     expect(screen.getByText(/lfm2\.5-350m is not ready/)).toBeInTheDocument();
     expect(screen.queryByText("Cancel run")).not.toBeInTheDocument();
+  });
+
+  it("shows test runs on request, with skipped and simulated steps and why", async () => {
+    render(<Runs active />);
+    await screen.findByText("invoice-intake");
+    expect(screen.queryByText("contract-review")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText("Include test runs"));
+    fireEvent.click(await screen.findByText("contract-review"));
+    await waitFor(() => expect(screen.getByText("wfr_2")).toBeInTheDocument());
+    expect(screen.getAllByText("Test run").length).toBeGreaterThan(0);
+    expect(screen.getByText("skipped")).toBeInTheDocument();
+    expect(screen.getByText("simulated")).toBeInTheDocument();
+    expect(screen.getByText(/condition not met/)).toBeInTheDocument();
+    expect(screen.getByText(/writes outside the platform/)).toBeInTheDocument();
   });
 });

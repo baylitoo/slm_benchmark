@@ -1,7 +1,9 @@
-"""Durable workflow runs: one Inngest function, one ``step.run`` per step."""
+"""Durable workflow runs: one Inngest function, one ``step.run`` per step;
+steps that do not depend on each other are scheduled together."""
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Any
 
 import inngest
@@ -23,7 +25,7 @@ async def run_workflow_job(ctx: inngest.Context) -> dict[str, Any]:
 
     Event ``data``: a ``RunRequest`` plus optional ``run_id`` (the API creates
     the run row first; a scheduler event without one gets a row here),
-    ``spec`` (an inline ``WorkflowSpec``) and ``tenant_id``.
+    ``spec`` (an inline ``WorkflowSpec``), ``tenant_id`` and ``dry_run``.
     """
     data: dict[str, Any] = dict(ctx.event.data or {})
     request = RunRequest.model_validate(data)
@@ -37,6 +39,7 @@ async def run_workflow_job(ctx: inngest.Context) -> dict[str, Any]:
                 trigger=request.trigger,
                 tenant_id=str(data.get("tenant_id") or "system"),
                 schedule_id=request.schedule_id,
+                dry_run=data.get("dry_run") is True,
             ).id
         spec = await runs_service.resolve_spec(request.workflow, data.get("spec"))
         return {"run_id": run_id, "spec": spec.model_dump(mode="json") if spec else None}
@@ -56,7 +59,13 @@ async def run_workflow_job(ctx: inngest.Context) -> dict[str, Any]:
     async def wrap(step_id: str, fn: Any) -> Any:
         return await ctx.step.run(step_id, fn)
 
-    final = await runs_service.drive_run(run_id, spec, wrap_step=wrap)
+    async def together(calls: tuple[Any, ...]) -> Sequence[Any]:
+        # Each call is one ``step.run``; the group lets the server schedule
+        # them concurrently. ``run_step`` never raises, so one failing step
+        # cannot abort its siblings.
+        return await ctx.group.parallel(calls)
+
+    final = await runs_service.drive_run(run_id, spec, wrap_step=wrap, run_batch=together)
     return {"run_id": run_id, "status": final.status if final else "missing"}
 
 
