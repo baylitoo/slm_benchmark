@@ -128,6 +128,8 @@ export function Pii({ active }: { active: boolean }) {
     setSelected((cur) => (cur.includes(type) ? cur.filter((x) => x !== type) : [...cur, type]));
   }
 
+  const filter = selected.filter((s) => available.some((a) => a.type === s));
+
   async function run() {
     setRunning(true);
     setError(null);
@@ -136,7 +138,7 @@ export function Pii({ active }: { active: boolean }) {
       const response = await detectPii({
         text,
         analyzers,
-        entity_types: selected.length > 0 ? selected : undefined,
+        entity_types: filter.length > 0 ? filter : undefined,
         model: useModel ? model : undefined,
         min_score: Number.isFinite(score) ? Math.min(Math.max(score, 0), 1) : 0,
       });
@@ -268,7 +270,7 @@ export function Pii({ active }: { active: boolean }) {
 
       {available.length > 0 && (
         <div className="mt-4">
-          <Toolbar onReset={() => setSelected([])} resetDisabled={selected.length === 0}>
+          <Toolbar onReset={() => setSelected([])} resetDisabled={filter.length === 0}>
             {available.map((ty) => {
               const on = selected.includes(ty.type);
               return (

@@ -133,6 +133,22 @@ def test_detect_validates_input_and_guard_failure_is_502(monkeypatch) -> None:  
     assert response.status_code == 502
 
 
+def test_unknown_guard_model_is_a_client_error_not_500() -> None:
+    app = FastAPI()
+    app.include_router(pii_api.router)
+    response = TestClient(app).post(
+        "/v1/security/pii/detect",
+        json={"text": TEXT, "analyzers": ["model"], "model": "no-such-encoder"},
+    )
+    assert response.status_code in (400, 409), response.text
+
+
+def test_siret_with_numero_marker_and_no_analyzers() -> None:
+    spans = detect_regex("SIRET n° 732 829 320 00074")
+    assert [(s.type, s.text) for s in spans] == [("FR_SIRET", "732 829 320 00074")]
+    assert detect(TEXT, analyzers=()) == []
+
+
 def test_sync_detect_and_entities_and_models_listing(monkeypatch) -> None:  # type: ignore[no-untyped-def]
     import docie_bench.serving.profile_resolver as resolver
 

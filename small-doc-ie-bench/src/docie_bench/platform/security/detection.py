@@ -80,8 +80,13 @@ def _luhn(digits: str) -> bool:
     return total % 10 == 0
 
 
-_SIRET = re.compile(r"\bSIRET\b\W{0,5}(\d{3}[ ]?\d{3}[ ]?\d{3}[ ]?\d{5})\b", re.IGNORECASE)
-_SIREN = re.compile(r"\bSIREN\b\W{0,5}(\d{3}[ ]?\d{3}[ ]?\d{3})\b(?![ ]?\d)", re.IGNORECASE)
+_AFTER_KEYWORD = r"\b(?:\s*n[°o]\.?)?\W{0,5}"
+_SIRET = re.compile(
+    r"\bSIRET" + _AFTER_KEYWORD + r"(\d{3}[ ]?\d{3}[ ]?\d{3}[ ]?\d{5})\b", re.IGNORECASE
+)
+_SIREN = re.compile(
+    r"\bSIREN" + _AFTER_KEYWORD + r"(\d{3}[ ]?\d{3}[ ]?\d{3})\b(?![ ]?\d)", re.IGNORECASE
+)
 _FR_VAT = re.compile(r"\bFR[ ]?(\d{2})[ ]?(\d{3}[ ]?\d{3}[ ]?\d{3})\b")
 
 
@@ -265,14 +270,17 @@ def detect(
     guard_model: str | ModelProfile | None = None,
     min_score: float = 0.0,
 ) -> list[PiiSpan]:
-    """Detect PII spans in ``text`` (sync; safe to call from inside an event loop).
+    """Detect PII spans in ``text`` (sync).
 
     ``analyzers``: ``"regex"`` (checksum-validated patterns, score 1.0) and/or
     ``"model"`` (the encoder deployment named by ``guard_model``). Overlaps are
     merged by :func:`merge_spans`. Raises :class:`DetectionError` when the
-    model analyzer cannot run.
+    model analyzer cannot run. With ``"model"`` this blocks the calling thread
+    on the encoder round-trip: from async code use :func:`detect_async`.
     """
     if "model" not in analyzers:
+        if "regex" not in analyzers:
+            return []
         return merge_spans(s for s in detect_regex(text, entity_types) if s.score >= min_score)
     coro = detect_async(
         text,

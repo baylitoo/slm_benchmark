@@ -17,6 +17,7 @@ from docie_bench.platform.security.detection import DetectionError, PiiSpan
 router = APIRouter(prefix="/v1/security", tags=["AI Security"])
 
 MAX_TEXTS = 64
+GUARD_CONCURRENCY = 6
 AnalyzerId = Literal["regex", "model"]
 
 
@@ -127,9 +128,11 @@ async def pii_detect(
     started = time.perf_counter()
     try:
         guard = detection.resolve_guard(req.model) if use_model and req.model else None
-        per_text = await asyncio.gather(
-            *(
-                detection.detect_async(
+        gate = asyncio.Semaphore(GUARD_CONCURRENCY)
+
+        async def one(text: str) -> list[PiiSpan]:
+            async with gate:
+                return await detection.detect_async(
                     text,
                     entity_types=req.entity_types,
                     analyzers=req.analyzers,
@@ -137,9 +140,8 @@ async def pii_detect(
                     min_score=req.min_score,
                     transport=transport,
                 )
-                for text in texts
-            )
-        )
+
+        per_text = await asyncio.gather(*(one(text) for text in texts))
     except DetectionError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
     latency_ms = round((time.perf_counter() - started) * 1000, 2)
