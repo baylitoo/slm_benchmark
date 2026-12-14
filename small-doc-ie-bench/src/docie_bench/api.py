@@ -41,6 +41,7 @@ from docie_bench.orchestrator.api import configure_orchestrator
 from docie_bench.orchestrator.api import router as orchestrator_router
 from docie_bench.orchestrator.service import OrchestratorService
 from docie_bench.platform.router import platform_router
+from docie_bench.platform.workflows.triggers_api import hooks_router as workflow_hooks_router
 from docie_bench.review import (
     ReviewConflictError,
     ReviewNotFoundError,
@@ -151,6 +152,9 @@ app.include_router(chat_router)
 app.include_router(mcp_router)
 # ADBI platform v2 product lines (documents, security, workflows).
 app.include_router(platform_router, dependencies=[Depends(tenant_guard)])
+# Public workflow webhooks authenticate each call themselves (HMAC signature or
+# API key), so they sit outside tenant_guard.
+app.include_router(workflow_hooks_router)
 
 # Allow the DocIE Studio frontend (separate origin) to call the API from the
 # browser. Defaults to the local Studio UI origins; override via
