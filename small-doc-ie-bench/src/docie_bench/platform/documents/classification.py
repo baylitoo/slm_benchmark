@@ -30,6 +30,7 @@ BackendName = Literal["rules", "encoder", "chat"]
 
 # A model reads one page or the head of a document, never a whole bundle.
 MAX_MODEL_CHARS = 4000
+MAX_PAGES = 300
 PAGE_CONCURRENCY = 4
 
 
@@ -178,6 +179,8 @@ def extract_page_texts(path: Path) -> DocumentText:
     from docie_bench.ocr.pdf_text import PdfTextBackend
 
     page_count = int(pdf_inspector.classify_pdf(str(path)).page_count)
+    if page_count > MAX_PAGES:
+        raise TooManyPagesError(f"{page_count} pages; the limit is {MAX_PAGES}")
     by_page: dict[int, list[str]] = {}
     for block in PdfTextBackend().extract(path):
         by_page.setdefault(block.page, []).append(block.text)
@@ -204,6 +207,10 @@ class Classifier(Protocol):
     ) -> list[LabelScore]:
         """A score in [0, 1] for every label, highest first."""
         ...
+
+
+class TooManyPagesError(ValueError):
+    """The document is longer than one request may read."""
 
 
 class ClassifierError(Exception):
@@ -454,7 +461,7 @@ class ChatClassifier:
             except (TypeError, ValueError):
                 confidence = 1.0
             scores[str(row["label"])] = confidence
-        if not scores:
+        if not scores and not multi_label:
             raise ClassifierError("model answered with no allowed label")
         if not multi_label:
             # The rest share what the model did not claim.

@@ -7,8 +7,9 @@ Boundary rules, strongest first:
 2. A page counter saying ``1/n`` starts a new document.
 3. A document that announced ``n`` pages ends after its n-th page.
 4. The page's label changes (with enough confidence).
-5. Same label, but a title line ("INVOICE", "Bon de commande") appears on a page
-   whose predecessor had none: a new document of the same type.
+5. Same label, but the page opens with a title line ("INVOICE", "Bon de
+   commande"): a new document of the same type. A per-page repeated header on a
+   continuation page is caught earlier by its counter (rule 1).
 
 Pages with no text never start a document; they join the one before.
 """
@@ -116,7 +117,6 @@ class _Open:
     pages: list[PageEvidence]
     reason: str
     expected_pages: int | None = None
-    last_had_title: bool = False
 
 
 def split_segments(
@@ -149,7 +149,7 @@ def split_segments(
             and top.label != _segment_label(current.pages)[0]
         ):
             reason = f"type changes to {top.label}"
-        elif title is not None and not current.last_had_title:
+        elif title is not None:
             reason = f"new {title} title page"
 
         if reason is not None:
@@ -160,8 +160,6 @@ def split_segments(
                 current.expected_pages = marker.total
         assert current is not None
         current.pages.append(page)
-        if has_text:
-            current.last_had_title = title is not None
     if current is not None:
         closed.append(current)
     return [_to_segment(seg) for seg in closed]

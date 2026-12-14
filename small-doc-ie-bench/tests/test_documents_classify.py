@@ -21,6 +21,7 @@ from docie_bench.platform.documents.classification import (
 )
 from docie_bench.platform.documents.splitting import (
     PageEvidence,
+    PdfWriterUnavailableError,
     page_marker,
     split_segments,
 )
@@ -72,6 +73,18 @@ def test_announced_page_count_closes_a_document() -> None:
         PageEvidence(page=2, text="more lines", scores=_scores("bank statement", 0.9)),
     ]
     assert [(s.start_page, s.end_page) for s in split_segments(pages, LABELS)] == [(1, 1), (2, 2)]
+
+
+def test_back_to_back_titled_documents_of_one_type_split() -> None:
+    pages = [
+        PageEvidence(page=n, text=f"RECEIPT\nShop {n}\nPaid", scores=_scores("receipt", 0.9))
+        for n in (1, 2, 3)
+    ]
+    assert [(s.start_page, s.end_page) for s in split_segments(pages, LABELS)] == [
+        (1, 1),
+        (2, 2),
+        (3, 3),
+    ]
 
 
 # --- backends -----------------------------------------------------------------
@@ -196,10 +209,10 @@ def test_classify_endpoint_scores_document_and_pages(client: TestClient) -> None
     assert [p["top"] for p in body["pages"]] == ["invoice", "invoice", "contract"]
 
 
-def test_split_endpoint_returns_segments_and_pdfs(client: TestClient) -> None:
+def test_split_endpoint_returns_segments(client: TestClient) -> None:
     response = client.post(
         "/v1/documents/split",
-        json={"content_b64": _pdf_b64(3), "filename": "bundle.pdf", "download": True},
+        json={"content_b64": base64.b64encode(b"%PDF").decode(), "filename": "bundle.pdf"},
     )
     assert response.status_code == 200, response.text
     segments = response.json()["segments"]
@@ -207,9 +220,50 @@ def test_split_endpoint_returns_segments_and_pdfs(client: TestClient) -> None:
         (1, 2, "invoice"),
         (3, 3, "contract"),
     ]
-    assert segments[0]["filename"] == "bundle-01-invoice-p1-2.pdf"
+    assert segments[0]["content_b64"] is None
+
+
+def test_split_download_returns_one_pdf_per_segment(client: TestClient) -> None:
     pdfium = pytest.importorskip("pypdfium2")
+    response = client.post(
+        "/v1/documents/split",
+        json={"content_b64": _pdf_b64(3), "filename": "bundle.pdf", "download": True},
+    )
+    segments = response.json()["segments"]
+    assert segments[0]["filename"] == "bundle-01-invoice-p1-2.pdf"
     assert len(pdfium.PdfDocument(base64.b64decode(segments[0]["content_b64"]))) == 2
+
+
+def test_split_without_a_pdf_writer_still_returns_segments(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def no_writer(data: bytes, segments: object) -> list[bytes]:
+        raise PdfWriterUnavailableError("split download needs pypdfium2")
+
+    monkeypatch.setattr(classify_api, "split_pdf", no_writer)
+    response = client.post(
+        "/v1/documents/split",
+        json={
+            "content_b64": base64.b64encode(b"%PDF").decode(),
+            "filename": "bundle.pdf",
+            "download": True,
+        },
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert len(body["segments"]) == 2
+    assert body["segments"][0]["content_b64"] is None
+    assert "pypdfium2" in body["notes"][0]
+
+
+def test_a_corrupt_pdf_is_a_client_error() -> None:
+    app = FastAPI()
+    app.include_router(classify_api.router)
+    response = TestClient(app).post(
+        "/v1/documents/classify",
+        json={"content_b64": base64.b64encode(b"not a pdf").decode(), "filename": "x.pdf"},
+    )
+    assert response.status_code == 422
 
 
 def test_non_rules_backend_requires_a_model(client: TestClient) -> None:

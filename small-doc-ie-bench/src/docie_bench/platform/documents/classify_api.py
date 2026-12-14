@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field, model_validator
 from docie_bench.llm.model_profiles import ModelProfile
 from docie_bench.platform.documents.classification import (
     DEFAULT_PRESET,
+    MAX_PAGES,
     BackendName,
     ChatClassifier,
     Classifier,
@@ -24,6 +25,7 @@ from docie_bench.platform.documents.classification import (
     LabelScore,
     LabelSpec,
     RulesClassifier,
+    TooManyPagesError,
     extract_page_texts,
     preset_labels,
     score_pages,
@@ -39,7 +41,8 @@ from docie_bench.platform.documents.splitting import (
 
 router = APIRouter(prefix="/v1/documents", tags=["Document Intelligence"])
 
-MAX_PAGES = 300
+# A domain 404, so the UI shows the detail instead of "route not available".
+_DOMAIN_404 = {"X-Docie-Error": "not_found"}
 
 
 class DocumentInput(BaseModel):
@@ -235,7 +238,9 @@ def _resolve(model: str) -> ModelProfile:
     except PlacementNotReadyError as exc:
         raise HTTPException(status_code=409, detail=f"{model} is not loaded yet: {exc}") from exc
     except (PlacementNotFoundError, ValueError) as exc:
-        raise HTTPException(status_code=404, detail=f"model {model!r} not found: {exc}") from exc
+        raise HTTPException(
+            status_code=404, detail=f"model {model!r} not found: {exc}", headers=_DOMAIN_404
+        ) from exc
 
 
 def _decode(content_b64: str) -> bytes:
@@ -268,8 +273,14 @@ def read_document(data: bytes, suffix: str) -> DocumentText:
         path.write_bytes(data)
         try:
             return extract_page_texts(path)
+        except TooManyPagesError as exc:
+            raise HTTPException(status_code=413, detail=str(exc)) from exc
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
+        except Exception as exc:  # noqa: BLE001 - a corrupt upload is the caller's error
+            raise HTTPException(
+                status_code=422, detail=f"could not read the document: {exc}"
+            ) from exc
 
 
 def _predicted(scores: list[LabelScore], *, multi_label: bool) -> list[str]:

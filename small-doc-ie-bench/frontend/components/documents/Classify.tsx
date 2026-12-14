@@ -132,8 +132,9 @@ export function Classify({ active: _active }: { active: boolean }) {
       } else if (file && content) {
         const result = await splitDocument({ ...source, download: true });
         setSplit(result);
-        const pages = Array.from({ length: result.page_count }, (_, i) => i + 1);
-        renderDocument(content, file.name, 36, pages)
+        // The render route clamps dpi to >= 72; past 40 pages the strip shows number tiles.
+        const pages = Array.from({ length: Math.min(result.page_count, 40) }, (_, i) => i + 1);
+        renderDocument(content, file.name, 72, pages)
           .then((r) => setThumbs(r.images))
           .catch(() => setThumbs(null));
       }
