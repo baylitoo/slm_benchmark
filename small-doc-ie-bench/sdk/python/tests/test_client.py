@@ -158,3 +158,47 @@ def test_async_client_extract_text_with_dynamic_schema(mock: Recorder) -> None:
     assert body["schema_mode"] == "dynamic"
     assert body["dynamic_schema"]["document_type"] == "invoice"
     assert mock.requests[0].headers["x-api-key"] == KEY
+
+
+@pytest.mark.parametrize(
+    "finished",
+    [
+        [{"run_id": "evt_1", "status": "Completed", "output": EXTRACTION, "error": None}],
+        {"data": [{"run_id": "evt_1", "status": "Completed", "output": EXTRACTION}]},
+    ],
+)
+def test_studio_extract_triggers_then_waits(mock: Recorder, finished) -> None:
+    mock.add(
+        "POST",
+        "/v1/studio/extract",
+        httpx.Response(200, json={"event_ids": ["evt_1"], "channel": "extract:ab",
+                                  "topics": ["progress", "result"]}),
+    )
+    mock.add(
+        "GET",
+        "/v1/studio/runs/evt_1",
+        httpx.Response(200, json={"data": [{"run_id": "evt_1", "status": "Running"}]}),
+        httpx.Response(200, json=finished),
+    )
+    c = client(mock)
+    spec = DynamicSchema(
+        document_type="claim_form", fields=[DynamicField(name="policy_number", type="string")]
+    )
+
+    trigger = c.extract.studio(b"%PDF", filename="claim.pdf", dynamic_schema=spec,
+                               deployment="nuextract3")
+    run = c.extract.studio_wait(trigger.event_ids[0], poll_interval=0)
+
+    assert run.status == "Completed"
+    assert run.output["request_id"] == "req_1"
+    body = Recorder.body(mock.requests[0])
+    assert body["dynamic_schema"]["document_type"] == "claim_form"
+    assert body["deployment"] == "nuextract3"
+    assert body["filename"] == "claim.pdf"
+
+
+def test_extraction_is_not_retried_on_gateway_timeout(mock: Recorder) -> None:
+    mock.add("POST", "/v1/extract/text", httpx.Response(504, text="gateway timeout"))
+    with pytest.raises(ServerError):
+        client(mock).extract.text("Invoice INV-42")
+    assert len(mock.calls("POST", "/v1/extract/text")) == 1

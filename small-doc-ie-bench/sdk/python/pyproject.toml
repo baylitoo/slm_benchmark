@@ -8,7 +8,6 @@ version = "0.1.0"
 description = "Python client for the ADBI AI Platform API: inference, document intelligence, AI security and workflows."
 readme = "README.md"
 requires-python = ">=3.10"
-license = { text = "Proprietary" }
 dependencies = [
     "httpx>=0.25,<1",
     "pydantic>=2.5,<3",

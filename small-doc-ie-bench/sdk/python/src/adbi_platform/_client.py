@@ -246,38 +246,50 @@ class Documents:
         *,
         strategy: str | None = None,
         filename: str | None = None,
-        **kwargs: Any,
+        pages: str | None = None,
+        language: str | None = None,
+        formats: builtins.list[str] | None = None,
     ) -> m.ParseResult:
-        """Document to pages, text, markdown and layout blocks."""
-        return self._http.run(c.documents_parse(file, filename, strategy, **kwargs))
+        """Document to pages, text, markdown and layout blocks. ``pages`` like ``"1-3,5"``."""
+        return self._http.run(
+            c.documents_parse(file, filename, strategy, pages, language, formats)
+        )
+
+    def parse_strategies(self) -> builtins.list[m.ParseStrategy]:
+        return self._http.run(c.parse_strategies())
 
     def chunk(
         self,
         text: str | None = None,
         *,
         markdown: str | None = None,
-        pages: list[dict[str, Any]] | None = None,
+        pages: builtins.list[Any] | None = None,
         strategy: str = "sentence",
         params: dict[str, Any] | None = None,
-        **kwargs: Any,
     ) -> m.ChunkResult:
-        """Split text, markdown or parsed pages (``fixed``, ``sentence``, ``markdown``,
-        ``hierarchical``, ``semantic``)."""
-        return self._http.run(
-            c.documents_chunk(text, markdown, pages, strategy, params, **kwargs)
-        )
+        """Split text, markdown or parsed pages (``ParseResult.pages``) with one strategy."""
+        return self._http.run(c.documents_chunk(text, markdown, pages, strategy, params))
+
+    def chunk_strategies(self) -> builtins.list[dict[str, Any]]:
+        return self._http.run(c.chunk_strategies())
 
     def embed(
         self,
-        input: str | list[str] | None = None,  # noqa: A002
+        texts: str | builtins.list[str] | None = None,
         *,
+        model: str,
+        chunks: builtins.list[Any] | None = None,
         file: FileInput | None = None,
         filename: str | None = None,
-        model: str | None = None,
         **kwargs: Any,
     ) -> m.DocumentEmbeddings:
-        """Vectorize text chunks, or a page image / PDF with a multimodal model."""
-        return self._http.run(c.documents_embed(input, file, filename, model, **kwargs))
+        """Vectorize texts, chunks, or a file (page images or parse + chunk)."""
+        return self._http.run(
+            c.documents_embed(model, texts, chunks, file, filename, **kwargs)
+        )
+
+    def embed_models(self) -> builtins.list[dict[str, Any]]:
+        return self._http.run(c.embed_models())
 
 
 class Security:
@@ -286,53 +298,112 @@ class Security:
 
     def detect_pii(
         self,
-        text: str,
+        text: str | builtins.list[str],
         *,
-        entities: list[str] | None = None,
-        threshold: float | None = None,
-        **kwargs: Any,
+        entity_types: builtins.list[str] | None = None,
+        analyzers: builtins.list[str] | None = None,
+        model: str | None = None,
+        min_score: float | None = None,
     ) -> m.PiiDetection:
-        return self._http.run(c.detect_pii(text, entities, threshold, **kwargs))
+        """Personal data spans in one text or a batch."""
+        return self._http.run(
+            c.detect_pii(
+                text,
+                entity_types=entity_types,
+                analyzers=analyzers,
+                model=model,
+                min_score=min_score,
+            )
+        )
 
     def anonymize(
         self,
         text: str,
         *,
-        strategy: str = "placeholder",
-        entities: list[str] | None = None,
-        **kwargs: Any,
+        operator: str = "placeholder",
+        operators: dict[str, Any] | None = None,
+        entity_types: builtins.list[str] | None = None,
+        reversible: bool = False,
+        ttl_seconds: int | None = None,
     ) -> m.AnonymizeResult:
-        """Replace personal data; keep ``result.token`` to restore it with ``deanonymize``."""
-        return self._http.run(c.anonymize(text, strategy, entities, **kwargs))
+        """Replace personal data. With ``reversible=True`` keep ``result.vault_token``."""
+        return self._http.run(
+            c.anonymize(
+                text,
+                operator,
+                operators,
+                entity_types=entity_types,
+                reversible=reversible or None,
+                ttl_seconds=ttl_seconds,
+            )
+        )
 
-    def deanonymize(self, text: str, *, token: str, **kwargs: Any) -> m.DeanonymizeResult:
-        return self._http.run(c.deanonymize(text, token, **kwargs))
+    def deanonymize(self, text: str, *, vault_token: str) -> m.DeanonymizeResult:
+        return self._http.run(c.deanonymize(text, vault_token))
 
-    def check_guardrails(self, text: str, **kwargs: Any) -> m.GuardrailVerdict:
-        """Prompt-injection and jailbreak verdict for a prompt."""
-        return self._http.run(c.check_guardrails(text, **kwargs))
+    def check_guardrails(
+        self,
+        text: str,
+        *,
+        checks: builtins.list[str] | None = None,
+        model: str | None = None,
+        thresholds: dict[str, dict[str, float]] | None = None,
+        denylist: builtins.list[str] | None = None,
+    ) -> m.GuardrailVerdict:
+        """``allow`` / ``flag`` / ``block`` verdict for a prompt."""
+        return self._http.run(
+            c.check_guardrails(
+                text, checks=checks, model=model, thresholds=thresholds, denylist=denylist
+            )
+        )
 
-    def audit(self, *, limit: int | None = None, **filters: Any) -> list[m.AuditEntry]:
-        return self._http.run(c.audit(limit, **filters))
+    def audit(
+        self,
+        *,
+        action: str | None = None,
+        verdict: str | None = None,
+        since: str | None = None,
+        until: str | None = None,
+        key: str | None = None,
+        cursor: int | None = None,
+        limit: int | None = None,
+    ) -> m.AuditPage:
+        return self._http.run(
+            c.audit(
+                action=action,
+                verdict=verdict,
+                since=since,
+                until=until,
+                key=key,
+                cursor=cursor,
+                limit=limit,
+            )
+        )
 
 
 class Schedules:
     def __init__(self, http: SyncHTTP) -> None:
         self._http = http
 
-    def list(self, *, workflow: str | None = None) -> list[m.Schedule]:
-        return self._http.run(c.schedule_list(workflow))
+    def list(self) -> builtins.list[m.Schedule]:
+        return self._http.run(c.schedule_list())
+
+    def get(self, schedule_id: str) -> m.Schedule:
+        return self._http.run(c.schedule_get(schedule_id))
 
     def create(
         self,
         workflow: str,
         *,
         cron: str,
+        name: str | None = None,
         timezone: str = "UTC",
         input: dict[str, Any] | None = None,  # noqa: A002
         enabled: bool = True,
     ) -> m.Schedule:
-        return self._http.run(c.schedule_create(workflow, cron, timezone, input, enabled))
+        return self._http.run(
+            c.schedule_create(name or workflow, workflow, cron, timezone, input, enabled)
+        )
 
     def update(self, schedule_id: str, **changes: Any) -> m.Schedule:
         return self._http.run(c.schedule_update(schedule_id, **changes))
@@ -340,13 +411,21 @@ class Schedules:
     def delete(self, schedule_id: str) -> None:
         self._http.run(c.schedule_delete(schedule_id))
 
+    def preview(
+        self, cron: str, *, timezone: str = "UTC", count: int | None = None
+    ) -> m.SchedulePreview:
+        return self._http.run(c.schedule_preview(cron, timezone, count))
+
+    def trigger(self, schedule_id: str) -> m.ScheduleTriggered:
+        return self._http.run(c.schedule_trigger(schedule_id))
+
 
 class Workflows:
     def __init__(self, http: SyncHTTP) -> None:
         self._http = http
         self.schedules = Schedules(http)
 
-    def list(self) -> list[m.Workflow]:
+    def list(self) -> builtins.list[m.Workflow]:
         return self._http.run(c.workflow_list())
 
     def get(self, name: str) -> m.Workflow:
@@ -359,11 +438,21 @@ class Workflows:
         except ConflictError:
             return self._http.run(c.workflow_update(spec))
 
+    def validate(self, spec: m.Workflow | dict[str, Any]) -> dict[str, Any]:
+        return self._http.run(c.workflow_validate(spec))
+
     def delete(self, name: str) -> None:
         self._http.run(c.workflow_delete(name))
 
-    def run(self, name: str, input: dict[str, Any] | None = None) -> m.WorkflowRun:  # noqa: A002
-        return self._http.run(c.workflow_run(name, input))
+    def run(
+        self,
+        name: str,
+        input: dict[str, Any] | None = None,  # noqa: A002
+        *,
+        spec: m.Workflow | dict[str, Any] | None = None,
+    ) -> m.RunStarted:
+        """Start a run; ``spec`` runs an unsaved definition. Follow it with ``wait``."""
+        return self._http.run(c.workflow_run(name, input, spec))
 
     def runs(
         self,
@@ -376,6 +465,9 @@ class Workflows:
 
     def get_run(self, run_id: str) -> m.WorkflowRun:
         return self._http.run(c.run_get(run_id))
+
+    def cancel_run(self, run_id: str) -> m.WorkflowRun:
+        return self._http.run(c.run_cancel(run_id))
 
     def wait(
         self, run_id: str, *, timeout: float = 600.0, poll_interval: float = 2.0
@@ -659,34 +751,50 @@ class AsyncDocuments:
         *,
         strategy: str | None = None,
         filename: str | None = None,
-        **kwargs: Any,
+        pages: str | None = None,
+        language: str | None = None,
+        formats: builtins.list[str] | None = None,
     ) -> m.ParseResult:
-        return await self._http.run(c.documents_parse(file, filename, strategy, **kwargs))
+        """Document to pages, text, markdown and layout blocks. ``pages`` like ``"1-3,5"``."""
+        return await self._http.run(
+            c.documents_parse(file, filename, strategy, pages, language, formats)
+        )
+
+    async def parse_strategies(self) -> builtins.list[m.ParseStrategy]:
+        return await self._http.run(c.parse_strategies())
 
     async def chunk(
         self,
         text: str | None = None,
         *,
         markdown: str | None = None,
-        pages: list[dict[str, Any]] | None = None,
+        pages: builtins.list[Any] | None = None,
         strategy: str = "sentence",
         params: dict[str, Any] | None = None,
-        **kwargs: Any,
     ) -> m.ChunkResult:
-        return await self._http.run(
-            c.documents_chunk(text, markdown, pages, strategy, params, **kwargs)
-        )
+        """Split text, markdown or parsed pages (``ParseResult.pages``) with one strategy."""
+        return await self._http.run(c.documents_chunk(text, markdown, pages, strategy, params))
+
+    async def chunk_strategies(self) -> builtins.list[dict[str, Any]]:
+        return await self._http.run(c.chunk_strategies())
 
     async def embed(
         self,
-        input: str | list[str] | None = None,  # noqa: A002
+        texts: str | builtins.list[str] | None = None,
         *,
+        model: str,
+        chunks: builtins.list[Any] | None = None,
         file: FileInput | None = None,
         filename: str | None = None,
-        model: str | None = None,
         **kwargs: Any,
     ) -> m.DocumentEmbeddings:
-        return await self._http.run(c.documents_embed(input, file, filename, model, **kwargs))
+        """Vectorize texts, chunks, or a file (page images or parse + chunk)."""
+        return await self._http.run(
+            c.documents_embed(model, texts, chunks, file, filename, **kwargs)
+        )
+
+    async def embed_models(self) -> builtins.list[dict[str, Any]]:
+        return await self._http.run(c.embed_models())
 
 
 class AsyncSecurity:
@@ -695,51 +803,112 @@ class AsyncSecurity:
 
     async def detect_pii(
         self,
-        text: str,
+        text: str | builtins.list[str],
         *,
-        entities: list[str] | None = None,
-        threshold: float | None = None,
-        **kwargs: Any,
+        entity_types: builtins.list[str] | None = None,
+        analyzers: builtins.list[str] | None = None,
+        model: str | None = None,
+        min_score: float | None = None,
     ) -> m.PiiDetection:
-        return await self._http.run(c.detect_pii(text, entities, threshold, **kwargs))
+        """Personal data spans in one text or a batch."""
+        return await self._http.run(
+            c.detect_pii(
+                text,
+                entity_types=entity_types,
+                analyzers=analyzers,
+                model=model,
+                min_score=min_score,
+            )
+        )
 
     async def anonymize(
         self,
         text: str,
         *,
-        strategy: str = "placeholder",
-        entities: list[str] | None = None,
-        **kwargs: Any,
+        operator: str = "placeholder",
+        operators: dict[str, Any] | None = None,
+        entity_types: builtins.list[str] | None = None,
+        reversible: bool = False,
+        ttl_seconds: int | None = None,
     ) -> m.AnonymizeResult:
-        return await self._http.run(c.anonymize(text, strategy, entities, **kwargs))
+        """Replace personal data. With ``reversible=True`` keep ``result.vault_token``."""
+        return await self._http.run(
+            c.anonymize(
+                text,
+                operator,
+                operators,
+                entity_types=entity_types,
+                reversible=reversible or None,
+                ttl_seconds=ttl_seconds,
+            )
+        )
 
-    async def deanonymize(self, text: str, *, token: str, **kwargs: Any) -> m.DeanonymizeResult:
-        return await self._http.run(c.deanonymize(text, token, **kwargs))
+    async def deanonymize(self, text: str, *, vault_token: str) -> m.DeanonymizeResult:
+        return await self._http.run(c.deanonymize(text, vault_token))
 
-    async def check_guardrails(self, text: str, **kwargs: Any) -> m.GuardrailVerdict:
-        return await self._http.run(c.check_guardrails(text, **kwargs))
+    async def check_guardrails(
+        self,
+        text: str,
+        *,
+        checks: builtins.list[str] | None = None,
+        model: str | None = None,
+        thresholds: dict[str, dict[str, float]] | None = None,
+        denylist: builtins.list[str] | None = None,
+    ) -> m.GuardrailVerdict:
+        """``allow`` / ``flag`` / ``block`` verdict for a prompt."""
+        return await self._http.run(
+            c.check_guardrails(
+                text, checks=checks, model=model, thresholds=thresholds, denylist=denylist
+            )
+        )
 
-    async def audit(self, *, limit: int | None = None, **filters: Any) -> list[m.AuditEntry]:
-        return await self._http.run(c.audit(limit, **filters))
+    async def audit(
+        self,
+        *,
+        action: str | None = None,
+        verdict: str | None = None,
+        since: str | None = None,
+        until: str | None = None,
+        key: str | None = None,
+        cursor: int | None = None,
+        limit: int | None = None,
+    ) -> m.AuditPage:
+        return await self._http.run(
+            c.audit(
+                action=action,
+                verdict=verdict,
+                since=since,
+                until=until,
+                key=key,
+                cursor=cursor,
+                limit=limit,
+            )
+        )
 
 
 class AsyncSchedules:
     def __init__(self, http: AsyncHTTP) -> None:
         self._http = http
 
-    async def list(self, *, workflow: str | None = None) -> list[m.Schedule]:
-        return await self._http.run(c.schedule_list(workflow))
+    async def list(self) -> builtins.list[m.Schedule]:
+        return await self._http.run(c.schedule_list())
+
+    async def get(self, schedule_id: str) -> m.Schedule:
+        return await self._http.run(c.schedule_get(schedule_id))
 
     async def create(
         self,
         workflow: str,
         *,
         cron: str,
+        name: str | None = None,
         timezone: str = "UTC",
         input: dict[str, Any] | None = None,  # noqa: A002
         enabled: bool = True,
     ) -> m.Schedule:
-        return await self._http.run(c.schedule_create(workflow, cron, timezone, input, enabled))
+        return await self._http.run(
+            c.schedule_create(name or workflow, workflow, cron, timezone, input, enabled)
+        )
 
     async def update(self, schedule_id: str, **changes: Any) -> m.Schedule:
         return await self._http.run(c.schedule_update(schedule_id, **changes))
@@ -747,31 +916,48 @@ class AsyncSchedules:
     async def delete(self, schedule_id: str) -> None:
         await self._http.run(c.schedule_delete(schedule_id))
 
+    async def preview(
+        self, cron: str, *, timezone: str = "UTC", count: int | None = None
+    ) -> m.SchedulePreview:
+        return await self._http.run(c.schedule_preview(cron, timezone, count))
+
+    async def trigger(self, schedule_id: str) -> m.ScheduleTriggered:
+        return await self._http.run(c.schedule_trigger(schedule_id))
+
 
 class AsyncWorkflows:
     def __init__(self, http: AsyncHTTP) -> None:
         self._http = http
         self.schedules = AsyncSchedules(http)
 
-    async def list(self) -> list[m.Workflow]:
+    async def list(self) -> builtins.list[m.Workflow]:
         return await self._http.run(c.workflow_list())
 
     async def get(self, name: str) -> m.Workflow:
         return await self._http.run(c.workflow_get(name))
 
     async def save(self, spec: m.Workflow | dict[str, Any]) -> m.Workflow:
+        """Create the workflow, or update it if one with that name exists."""
         try:
             return await self._http.run(c.workflow_create(spec))
         except ConflictError:
             return await self._http.run(c.workflow_update(spec))
 
+    async def validate(self, spec: m.Workflow | dict[str, Any]) -> dict[str, Any]:
+        return await self._http.run(c.workflow_validate(spec))
+
     async def delete(self, name: str) -> None:
         await self._http.run(c.workflow_delete(name))
 
     async def run(
-        self, name: str, input: dict[str, Any] | None = None  # noqa: A002
-    ) -> m.WorkflowRun:
-        return await self._http.run(c.workflow_run(name, input))
+        self,
+        name: str,
+        input: dict[str, Any] | None = None,  # noqa: A002
+        *,
+        spec: m.Workflow | dict[str, Any] | None = None,
+    ) -> m.RunStarted:
+        """Start a run; ``spec`` runs an unsaved definition. Follow it with ``wait``."""
+        return await self._http.run(c.workflow_run(name, input, spec))
 
     async def runs(
         self,
@@ -785,9 +971,13 @@ class AsyncWorkflows:
     async def get_run(self, run_id: str) -> m.WorkflowRun:
         return await self._http.run(c.run_get(run_id))
 
+    async def cancel_run(self, run_id: str) -> m.WorkflowRun:
+        return await self._http.run(c.run_cancel(run_id))
+
     async def wait(
         self, run_id: str, *, timeout: float = 600.0, poll_interval: float = 2.0
     ) -> m.WorkflowRun:
+        """Poll a run until it succeeds, fails or is cancelled."""
         deadline = time.monotonic() + timeout
         while True:
             run = await self.get_run(run_id)

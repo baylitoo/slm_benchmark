@@ -60,7 +60,7 @@ def extract_claim(path: str) -> dict[str, Any]:
     description = fields.get("incident_description")
     if isinstance(description, str) and description:
         fields["incident_description"] = client.security.anonymize(
-            description, strategy="pseudonymize"
+            description, operator="pseudonymize"
         ).text
     return {
         "status": "ok",

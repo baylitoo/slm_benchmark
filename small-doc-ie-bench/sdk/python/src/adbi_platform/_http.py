@@ -9,12 +9,14 @@ from collections.abc import AsyncIterator, Iterator
 from typing import Any, TypeVar
 
 import httpx
+from pydantic import ValidationError
 
 from ._core import DEFAULT_TIMEOUT, RETRYABLE_STATUSES, Call, SSEDecoder, backoff_delay, is_done
 from ._errors import (
     AdbiError,
     APIConnectionError,
     APITimeoutError,
+    ResponseValidationError,
     error_from_response,
     retry_after_seconds,
 )
@@ -35,12 +37,23 @@ def _settings(base_url: str | None, api_key: str | None) -> tuple[str, dict[str,
     return url.rstrip("/"), headers
 
 
+def _decode(call: Call[T], body: Any, status: int | None = None) -> T:
+    try:
+        return call.parse(body)
+    except ValidationError as exc:
+        raise ResponseValidationError(
+            f"unexpected response shape from {call.method} {call.path}: {exc}",
+            status_code=status,
+            body=body,
+        ) from exc
+
+
 def _parse(call: Call[T], response: httpx.Response) -> T:
     error = error_from_response(response)
     if error is not None:
         raise error
     if not response.content:
-        return call.parse(None)
+        return _decode(call, None, response.status_code)
     try:
         body = response.json()
     except ValueError as exc:
@@ -48,7 +61,7 @@ def _parse(call: Call[T], response: httpx.Response) -> T:
             f"expected JSON from {call.method} {call.path}, got {response.text[:200]!r}",
             status_code=response.status_code,
         ) from exc
-    return call.parse(body)
+    return _decode(call, body, response.status_code)
 
 
 class SyncHTTP:
@@ -112,10 +125,10 @@ class SyncHTTP:
                     if is_done(event):
                         return
                     if event is not None:
-                        yield call.parse(event)
+                        yield _decode(call, event)
                 tail = decoder.close()
                 if tail is not None and not is_done(tail):
-                    yield call.parse(tail)
+                    yield _decode(call, tail)
         except httpx.TimeoutException as exc:
             raise APITimeoutError(f"{call.method} {call.path} timed out") from exc
         except httpx.TransportError as exc:
@@ -190,10 +203,10 @@ class AsyncHTTP:
                     if is_done(event):
                         return
                     if event is not None:
-                        yield call.parse(event)
+                        yield _decode(call, event)
                 tail = decoder.close()
                 if tail is not None and not is_done(tail):
-                    yield call.parse(tail)
+                    yield _decode(call, tail)
         except httpx.TimeoutException as exc:
             raise APITimeoutError(f"{call.method} {call.path} timed out") from exc
         except httpx.TransportError as exc:

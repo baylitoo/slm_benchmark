@@ -54,7 +54,6 @@ def extract_file(
             "ocr_backend": ocr_backend,
             "language": language,
         },
-        retry=True,
     )
 
 
@@ -66,7 +65,6 @@ def extract_text(text: str, **fields: Any) -> Call[m.ExtractionResult]:
         "/v1/extract/text",
         m.ExtractionResult.model_validate,
         json={"text": text, **compact(**fields)},
-        retry=True,
     )
 
 
@@ -195,53 +193,90 @@ def rerank(
 # ---- Document Intelligence -----------------------------------------------------
 
 
+def parse_strategies() -> Call[list[m.ParseStrategy]]:
+    return Call(
+        "GET",
+        "/v1/documents/parse/strategies",
+        lambda body: [m.ParseStrategy.model_validate(s) for s in items(body, "strategies")],
+        retry=True,
+    )
+
+
 def documents_parse(
-    file: FileInput, filename: str | None, strategy: str | None, **kwargs: Any
+    file: FileInput,
+    filename: str | None,
+    strategy: str | None,
+    pages: str | None,
+    language: str | None,
+    formats: list[str] | None,
 ) -> Call[m.ParseResult]:
     return Call(
         "POST",
         "/v1/documents/parse",
         m.ParseResult.model_validate,
-        json={**file_b64(file, filename), **compact(strategy=strategy, **kwargs)},
+        files=multipart_file(file, filename),
+        data={
+            "strategy": strategy,
+            "pages": pages,
+            "language": language,
+            "formats": ",".join(formats) if formats else None,
+        },
         retry=True,
     )
+
+
+def chunk_strategies() -> Call[list[dict[str, Any]]]:
+    return Call("GET", "/v1/documents/chunk/strategies", lambda body: items(body), retry=True)
 
 
 def documents_chunk(
     text: str | None,
     markdown: str | None,
-    pages: list[dict[str, Any]] | None,
+    pages: list[Any] | None,
     strategy: str,
     params: dict[str, Any] | None,
-    **kwargs: Any,
 ) -> Call[m.ChunkResult]:
     sources = compact(text=text, markdown=markdown, pages=pages)
     if len(sources) != 1:
         raise ValueError("pass exactly one of 'text', 'markdown' or 'pages'")
+    if pages is not None:
+        sources["pages"] = [_dump(p) for p in pages]
     return Call(
         "POST",
         "/v1/documents/chunk",
         m.ChunkResult.model_validate,
-        json={**sources, "strategy": strategy, "params": params or {}, **compact(**kwargs)},
+        json={**sources, "strategy": strategy, "params": params or {}},
         retry=True,
     )
 
 
+def embed_models() -> Call[list[dict[str, Any]]]:
+    return Call("GET", "/v1/documents/embed/models", lambda body: items(body), retry=True)
+
+
 def documents_embed(
-    input: str | list[str] | None,  # noqa: A002 - mirrors the route's field
+    model: str,
+    texts: str | list[str] | None,
+    chunks: list[Any] | None,
     file: FileInput | None,
     filename: str | None,
-    model: str | None,
     **kwargs: Any,
 ) -> Call[m.DocumentEmbeddings]:
-    if (input is None) == (file is None):
-        raise ValueError("pass exactly one of 'input' or 'file'")
-    body: dict[str, Any] = {"input": input} if input is not None else file_b64(file, filename)  # type: ignore[arg-type]
+    given = [x for x in (texts, chunks, file) if x is not None]
+    if len(given) != 1:
+        raise ValueError("pass exactly one of 'texts', 'chunks' or 'file'")
+    body: dict[str, Any] = {"model": model}
+    if texts is not None:
+        body["texts"] = [texts] if isinstance(texts, str) else texts
+    elif chunks is not None:
+        body["chunks"] = [_dump(c) for c in chunks]
+    else:
+        body["file"] = file_b64(file, filename)  # type: ignore[arg-type]
     return Call(
         "POST",
         "/v1/documents/embed",
         m.DocumentEmbeddings.model_validate,
-        json={**body, **compact(model=model, **kwargs)},
+        json={**body, **compact(**kwargs)},
         retry=True,
     )
 
@@ -249,36 +284,45 @@ def documents_embed(
 # ---- AI Security ---------------------------------------------------------------
 
 
-def detect_pii(
-    text: str, entities: list[str] | None, threshold: float | None, **kwargs: Any
-) -> Call[m.PiiDetection]:
+def detect_pii(text: str | list[str], **kwargs: Any) -> Call[m.PiiDetection]:
+    source = {"text": text} if isinstance(text, str) else {"texts": text}
     return Call(
         "POST",
         "/v1/security/pii/detect",
         m.PiiDetection.model_validate,
-        json={"text": text, **compact(entities=entities, threshold=threshold, **kwargs)},
+        json={**source, **compact(**kwargs)},
         retry=True,
     )
 
 
 def anonymize(
-    text: str, strategy: str, entities: list[str] | None, **kwargs: Any
+    text: str,
+    operator: str,
+    operators: dict[str, Any] | None,
+    **kwargs: Any,
 ) -> Call[m.AnonymizeResult]:
+    per_type = {
+        name: {"op": value} if isinstance(value, str) else value
+        for name, value in (operators or {}).items()
+    }
     return Call(
         "POST",
         "/v1/security/anonymize",
         m.AnonymizeResult.model_validate,
-        json={"text": text, "strategy": strategy, **compact(entities=entities, **kwargs)},
+        json={
+            "text": text,
+            "default_operator": {"op": operator},
+            **compact(operators=per_type or None, **kwargs),
+        },
     )
 
 
-def deanonymize(text: str, token: str, **kwargs: Any) -> Call[m.DeanonymizeResult]:
+def deanonymize(text: str, vault_token: str) -> Call[m.DeanonymizeResult]:
     return Call(
         "POST",
         "/v1/security/deanonymize",
         m.DeanonymizeResult.model_validate,
-        json={"text": text, "token": token, **compact(**kwargs)},
-        retry=True,
+        json={"text": text, "vault_token": vault_token},
     )
 
 
@@ -292,19 +336,20 @@ def check_guardrails(text: str, **kwargs: Any) -> Call[m.GuardrailVerdict]:
     )
 
 
-def audit(limit: int | None, **filters: Any) -> Call[list[m.AuditEntry]]:
+def audit(**filters: Any) -> Call[m.AuditPage]:
     return Call(
-        "GET",
-        "/v1/security/audit",
-        lambda body: [m.AuditEntry.model_validate(e) for e in items(body, "entries", "events")],
-        params={"limit": limit, **filters},
-        retry=True,
+        "GET", "/v1/security/audit", m.AuditPage.model_validate, params=filters, retry=True
     )
 
 
 # ---- Workflows -----------------------------------------------------------------
 
 _WF = "/v1/workflows"
+
+
+def _workflow_body(spec: m.Workflow | dict[str, Any]) -> dict[str, Any]:
+    body = _dump(spec)
+    return {k: body[k] for k in ("name", "description", "steps", "enabled") if k in body}
 
 
 def workflow_list() -> Call[list[m.Workflow]]:
@@ -321,11 +366,11 @@ def workflow_get(name: str) -> Call[m.Workflow]:
 
 
 def workflow_create(spec: m.Workflow | dict[str, Any]) -> Call[m.Workflow]:
-    return Call("POST", _WF, m.Workflow.model_validate, json=_dump(spec))
+    return Call("POST", _WF, m.Workflow.model_validate, json=_workflow_body(spec))
 
 
 def workflow_update(spec: m.Workflow | dict[str, Any]) -> Call[m.Workflow]:
-    body = _dump(spec)
+    body = _workflow_body(spec)
     return Call(
         "PUT",
         f"{_WF}/{_seg(str(body.get('name', '')))}",
@@ -339,13 +384,22 @@ def workflow_delete(name: str) -> Call[None]:
     return Call("DELETE", f"{_WF}/{_seg(name)}", lambda _: None, retry=True)
 
 
-def workflow_run(name: str, input: dict[str, Any] | None) -> Call[m.WorkflowRun]:  # noqa: A002
+def workflow_validate(spec: m.Workflow | dict[str, Any]) -> Call[dict[str, Any]]:
     return Call(
-        "POST",
-        f"{_WF}/{_seg(name)}/runs",
-        m.WorkflowRun.model_validate,
-        json={"input": input or {}},
+        "POST", f"{_WF}/validate", lambda body: dict(body or {}), json=_workflow_body(spec),
+        retry=True,
     )
+
+
+def workflow_run(
+    name: str,
+    input: dict[str, Any] | None,  # noqa: A002
+    spec: m.Workflow | dict[str, Any] | None,
+) -> Call[m.RunStarted]:
+    body: dict[str, Any] = {"input": input or {}}
+    if spec is not None:
+        body["spec"] = _workflow_body(spec)
+    return Call("POST", f"{_WF}/{_seg(name)}/runs", m.RunStarted.model_validate, json=body)
 
 
 def run_list(
@@ -364,20 +418,28 @@ def run_get(run_id: str) -> Call[m.WorkflowRun]:
     return Call("GET", f"{_WF}/runs/{_seg(run_id)}", m.WorkflowRun.model_validate, retry=True)
 
 
+def run_cancel(run_id: str) -> Call[m.WorkflowRun]:
+    return Call("POST", f"{_WF}/runs/{_seg(run_id)}/cancel", m.WorkflowRun.model_validate)
+
+
 _SCHED = f"{_WF}/schedules"
 
 
-def schedule_list(workflow: str | None) -> Call[list[m.Schedule]]:
+def schedule_list() -> Call[list[m.Schedule]]:
     return Call(
         "GET",
         _SCHED,
         lambda body: [m.Schedule.model_validate(s) for s in items(body, "schedules")],
-        params={"workflow": workflow},
         retry=True,
     )
 
 
+def schedule_get(schedule_id: str) -> Call[m.Schedule]:
+    return Call("GET", f"{_SCHED}/{_seg(schedule_id)}", m.Schedule.model_validate, retry=True)
+
+
 def schedule_create(
+    name: str,
     workflow: str,
     cron: str,
     timezone: str,
@@ -389,6 +451,7 @@ def schedule_create(
         _SCHED,
         m.Schedule.model_validate,
         json={
+            "name": name,
             "workflow": workflow,
             "cron": cron,
             "timezone": timezone,
@@ -410,3 +473,19 @@ def schedule_update(schedule_id: str, **changes: Any) -> Call[m.Schedule]:
 
 def schedule_delete(schedule_id: str) -> Call[None]:
     return Call("DELETE", f"{_SCHED}/{_seg(schedule_id)}", lambda _: None, retry=True)
+
+
+def schedule_preview(cron: str, timezone: str, count: int | None) -> Call[m.SchedulePreview]:
+    return Call(
+        "GET",
+        f"{_SCHED}/preview",
+        m.SchedulePreview.model_validate,
+        params={"cron": cron, "timezone": timezone, "count": count},
+        retry=True,
+    )
+
+
+def schedule_trigger(schedule_id: str) -> Call[m.ScheduleTriggered]:
+    return Call(
+        "POST", f"{_SCHED}/{_seg(schedule_id)}/trigger", m.ScheduleTriggered.model_validate
+    )

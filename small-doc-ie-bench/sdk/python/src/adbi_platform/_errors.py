@@ -90,6 +90,10 @@ class ModelLoadingError(APIStatusError):
         self.eta_seconds = eta_seconds
 
 
+class ResponseValidationError(AdbiError):
+    """The server answered with a body this SDK version cannot read."""
+
+
 class StreamError(AdbiError):
     """The server reported an error inside an event stream."""
 

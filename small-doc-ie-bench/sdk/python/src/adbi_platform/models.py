@@ -169,29 +169,55 @@ class RerankResponse(AdbiModel):
 
 
 # ---- Document Intelligence -----------------------------------------------------
+# Shapes still moving on the server: fields default, so a missing one is never fatal.
+
+
+class ParseBlock(AdbiModel):
+    id: str | None = None
+    text: str = ""
+    bbox: list[float] | None = None
+    kind: str | None = None
+    confidence: float | None = None
 
 
 class ParsedPage(AdbiModel):
     page: int | None = None
-    text: str = ""
+    width: float | None = None
+    height: float | None = None
+    text: str | None = None
     markdown: str | None = None
-    blocks: list[dict[str, Any]] = Field(default_factory=list)
+    blocks: list[ParseBlock] = Field(default_factory=list)
 
 
 class ParseResult(AdbiModel):
     strategy: str | None = None
-    text: str = ""
-    markdown: str | None = None
+    backend_version: str | None = None
+    page_count: int | None = None
     pages: list[ParsedPage] = Field(default_factory=list)
+    text: str | None = None
+    markdown: str | None = None
+    latency_ms: int | None = None
+    cache_hit: bool | None = None
+    quality: dict[str, Any] | None = None
+
+
+class ParseStrategy(AdbiModel):
+    id: str
+    label: str | None = None
+    description: str | None = None
+    available: bool = True
+    reason: str | None = None
+    default: bool = False
 
 
 class Chunk(AdbiModel):
-    text: str
-    index: int
+    id: str | None = None
+    text: str = ""
     start: int | None = None
     end: int | None = None
-    section_path: list[str] = Field(default_factory=list)
     page: int | None = None
+    heading_path: list[str] | None = None
+    tokens_estimate: int | None = None
 
 
 class ChunkResult(AdbiModel):
@@ -199,55 +225,114 @@ class ChunkResult(AdbiModel):
     stats: dict[str, Any] = Field(default_factory=dict)
 
 
+class EmbedItem(AdbiModel):
+    id: str | None = None
+    source: dict[str, Any] = Field(default_factory=dict)
+    text: str | None = None
+    vector: list[float] | None = None
+    multi_vector: list[list[float]] | None = None
+    norm: float | None = None
+
+
 class DocumentEmbeddings(AdbiModel):
     model: str | None = None
+    modality: str | None = None
+    strategy: str | None = None
     dimensions: int | None = None
-    data: list[Embedding] = Field(default_factory=list)
+    items: list[EmbedItem] = Field(default_factory=list)
+    latency_ms: int | None = None
+
+    @property
+    def vectors(self) -> list[list[float]]:
+        return [item.vector for item in self.items if item.vector is not None]
 
 
 # ---- AI Security ---------------------------------------------------------------
 
 
-class PiiEntity(AdbiModel):
-    type: str
-    start: int
-    end: int
-    value: str | None = None
+class PiiSpan(AdbiModel):
+    type: str = ""
+    start: int = 0
+    end: int = 0
+    text: str | None = None
     score: float | None = None
-    source: str | None = None
+    analyzer: str | None = None
+
+
+class PiiTextResult(AdbiModel):
+    index: int = 0
+    spans: list[PiiSpan] = Field(default_factory=list)
+    counts: dict[str, int] = Field(default_factory=dict)
 
 
 class PiiDetection(AdbiModel):
-    entities: list[PiiEntity] = Field(default_factory=list)
+    results: list[PiiTextResult] = Field(default_factory=list)
+    counts: dict[str, int] = Field(default_factory=dict)
+    analyzers: list[str] = Field(default_factory=list)
+    model: str | None = None
+    latency_ms: float | None = None
+
+    @property
+    def spans(self) -> list[PiiSpan]:
+        """Spans of every input text, in input order."""
+        return [span for result in self.results for span in result.spans]
+
+
+class AnonymizedItem(AdbiModel):
+    type: str = ""
+    start: int = 0
+    end: int = 0
+    operator: str | None = None
+    replacement: str | None = None
+    reversible: bool | None = None
 
 
 class AnonymizeResult(AdbiModel):
-    text: str
-    token: str | None = None
-    entities: list[PiiEntity] = Field(default_factory=list)
+    text: str = ""
+    items: list[AnonymizedItem] = Field(default_factory=list)
+    vault_token: str | None = None
+    expires_at: float | None = None
 
 
 class DeanonymizeResult(AdbiModel):
-    text: str
+    text: str = ""
+    restored: int | None = None
 
 
 class GuardrailCheck(AdbiModel):
-    name: str | None = None
-    flagged: bool | None = None
+    check: str = ""
+    verdict: str = "allow"
     score: float | None = None
+    reasons: list[str] = Field(default_factory=list)
+    layers: list[str] = Field(default_factory=list)
 
 
 class GuardrailVerdict(AdbiModel):
-    flagged: bool | None = None
-    verdict: str | None = None
-    score: float | None = None
+    verdict: str = "allow"
     checks: list[GuardrailCheck] = Field(default_factory=list)
+    latency_ms: float | None = None
+    model: dict[str, Any] | None = None
+
+    @property
+    def blocked(self) -> bool:
+        return self.verdict == "block"
 
 
-class AuditEntry(AdbiModel):
-    id: str | int | None = None
+class AuditEvent(AdbiModel):
+    id: int | str | None = None
+    created_at: str | None = None
+    api_key_id: str | None = None
     action: str | None = None
-    created_at: datetime | None = None
+    verdict: str | None = None
+    entity_counts: dict[str, int] = Field(default_factory=dict)
+    latency_ms: int | None = None
+    request_id: str | None = None
+
+
+class AuditPage(AdbiModel):
+    events: list[AuditEvent] = Field(default_factory=list)
+    next_cursor: int | None = None
+    total: int | None = None
 
 
 # ---- Workflows -----------------------------------------------------------------
@@ -278,19 +363,25 @@ class Workflow(AdbiModel):
     name: str
     description: str = ""
     steps: list[WorkflowStep] = Field(default_factory=list)
-    version: int | None = None
     enabled: bool | None = None
+    version: int | None = None
     created_at: datetime | None = None
     updated_at: datetime | None = None
 
 
 class StepResult(AdbiModel):
-    id: str
-    status: str
+    id: str = ""
+    status: str = "queued"
     output: Any = None
     error: str | None = None
     started_at: datetime | None = None
     finished_at: datetime | None = None
+
+
+class RunStarted(AdbiModel):
+    run_id: str
+    status: str = "queued"
+    mode: str | None = None
 
 
 class WorkflowRun(AdbiModel):
@@ -310,9 +401,26 @@ class WorkflowRun(AdbiModel):
 
 class Schedule(AdbiModel):
     id: str
-    workflow: str
-    cron: str
+    name: str | None = None
+    workflow: str | None = None
+    cron: str | None = None
     timezone: str = "UTC"
+    description: str | None = None
     input: dict[str, Any] = Field(default_factory=dict)
     enabled: bool = True
-    next_run_at: datetime | None = None
+    next_fire_at: str | None = None
+    last_fired_at: str | None = None
+    last_run_id: str | None = None
+    last_error: str | None = None
+
+
+class SchedulePreview(AdbiModel):
+    cron: str | None = None
+    timezone: str | None = None
+    description: str | None = None
+    next_fire_times: list[str] = Field(default_factory=list)
+
+
+class ScheduleTriggered(AdbiModel):
+    schedule_id: str | None = None
+    event_ids: list[str] = Field(default_factory=list)

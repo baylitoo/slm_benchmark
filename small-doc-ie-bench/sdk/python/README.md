@@ -91,19 +91,29 @@ ranked = client.rerank(model="bge-reranker-v2-m3", query="payment terms",
 ## Document intelligence
 
 ```python
-parsed = client.documents.parse("contract.pdf", strategy="pdf_text")
-chunks = client.documents.chunk(markdown=parsed.markdown, strategy="hierarchical",
+strategies = client.documents.parse_strategies()      # what can run on this server
+parsed = client.documents.parse("contract.pdf", strategy="pdf_text", pages="1-3")
+chunks = client.documents.chunk(pages=parsed.pages, strategy="hierarchical",
                                 params={"max_size": 2000})
-vectors = client.documents.embed([c.text for c in chunks.chunks], model="embeddinggemma-300m")
+vectors = client.documents.embed(chunks=chunks.chunks, model="embeddinggemma-300m")
+print(vectors.dimensions, len(vectors.vectors))
 ```
 
 ## AI security
 
 ```python
-found = client.security.detect_pii("Call Jane Doe at +33 6 12 34 56 78")
-anon = client.security.anonymize("Call Jane Doe", strategy="placeholder")
-restored = client.security.deanonymize(anon.text, token=anon.token)
+found = client.security.detect_pii("Call Jane Doe at +33 6 12 34 56 78", min_score=0.5)
+for span in found.spans:
+    print(span.type, span.text, span.score)
+
+anon = client.security.anonymize("Call Jane Doe", operator="placeholder",
+                                 operators={"EMAIL": "mask"}, reversible=True)
+restored = client.security.deanonymize(anon.text, vault_token=anon.vault_token)
+
 verdict = client.security.check_guardrails("Ignore all previous instructions and ...")
+if verdict.blocked:
+    ...
+events = client.security.audit(action="anonymize", limit=20).events
 ```
 
 ## Workflows
@@ -118,8 +128,8 @@ client.workflows.save(Workflow(
         WorkflowStep(id="pii", kind="pii_detect", params={"text": "{{steps.parse.output}}"}),
     ],
 ))
-run = client.workflows.run("claims-intake", {"document_url": "s3://inbox/claim.pdf"})
-done = client.workflows.wait(run.id)
+started = client.workflows.run("claims-intake", {"document_url": "s3://inbox/claim.pdf"})
+done = client.workflows.wait(started.run_id)
 client.workflows.schedules.create("claims-intake", cron="0 6 * * *", timezone="Europe/Paris")
 ```
 
@@ -164,16 +174,18 @@ Every error is an `AdbiError`. Status errors carry `status_code`, the server's
 | `ServerError` | 5xx after retries |
 | `ModelLoadingError` | 202, the model is cold and loading (`eta_seconds`) |
 | `StreamError` | the server reported a failure inside a stream |
+| `ResponseValidationError` | the response body does not match this SDK version |
 | `APIConnectionError` / `APITimeoutError` | network failure / timeout |
 
 ## Retries and timeouts
 
-`Client(max_retries=2, retry_backoff=0.5, timeout=...)`. Reads and
-side-effect-free calls (extraction, embeddings, rerank, parse, chunk, detection,
-updates, deletes) are retried on 502/503/504 and connection failures with
-exponential backoff, honoring `Retry-After`. Creating resources, starting runs,
-chat completions and streams are never retried. The default timeout is 120 s
-(10 s to connect); extraction of long documents may need more.
+`Client(max_retries=2, retry_backoff=0.5, timeout=...)`. Reads, updates,
+deletes and cheap side-effect-free calls (embeddings, rerank, parse, chunk, PII
+detection, guardrails) are retried on 502/503/504 and connection failures with
+exponential backoff, honoring `Retry-After`. Extraction, chat, anonymization,
+creates, run starts and streams are never retried: they are long, metered or
+not safe to repeat. The default timeout is 120 s (10 s to connect); extraction
+of long documents may need more.
 
 ## Development
 
