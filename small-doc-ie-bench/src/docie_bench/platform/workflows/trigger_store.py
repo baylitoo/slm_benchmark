@@ -249,6 +249,15 @@ def mark_seen(trigger_id: str, fingerprints: list[str]) -> int:
     return added
 
 
+def forget_seen(trigger_id: str) -> None:
+    with session_scope() as session:
+        if session is None:
+            return
+        session.execute(
+            delete(WorkflowTriggerSeen).where(WorkflowTriggerSeen.trigger_id == trigger_id)
+        )
+
+
 def prune_seen(trigger_id: str, keep: set[str]) -> int:
     """Forget objects no longer listed, so the table tracks the source's size."""
     with session_scope() as session:

@@ -188,7 +188,11 @@ async def poll_trigger(
         store.record_fire(trigger["id"], at=current)
         counts["fired"] += 1
 
-    if not truncated:
+    if truncated:
+        error = error or (
+            f"The source lists more than {len(objects)} objects; narrow the prefix or pattern."
+        )
+    else:
         store.prune_seen(trigger["id"], set(by_fp))
     store.record_poll(trigger["id"], at=current, error=error, baseline=True)
     return counts

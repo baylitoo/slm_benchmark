@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import datetime as dt
 import json
 import os
 import time
@@ -16,7 +17,12 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from docie_bench.platform.workflows import trigger_functions, trigger_store, triggers_api
-from docie_bench.platform.workflows.watchers import S3WatchConfig, list_bucket
+from docie_bench.platform.workflows.watchers import (
+    S3WatchConfig,
+    canonical_query,
+    list_bucket,
+    sigv4_headers,
+)
 from docie_bench.security import get_quota_manager
 from docie_bench.settings import get_settings
 from docie_bench.storage.db import dispose_engine, init_engine
@@ -124,6 +130,52 @@ def test_signed_webhook_starts_a_run_and_rejects_tampering(env: dict[str, Any]) 
     assert client.post(hook, content=body, headers=_signed(fresh, body)).status_code == 202
 
 
+def test_signed_multipart_and_api_key_webhooks(
+    env: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client: TestClient = env["client"]
+    signed = client.post(
+        "/v1/workflows/triggers",
+        json={"name": "Scans", "workflow": "invoice-intake", "kind": "webhook"},
+    ).json()
+    hook = signed["trigger"]["hook_path"]
+    upload = httpx.Request(
+        "POST",
+        f"http://testserver{hook}",
+        files={"file": ("facture-10.pdf", b"%PDF-1.4 ten", "application/pdf")},
+        data={"customer": "acme"},
+    )
+    body = upload.read()
+    accepted = client.post(
+        hook,
+        content=body,
+        headers={**_signed(signed["secret"], body), "Content-Type": upload.headers["content-type"]},
+    )
+    assert accepted.status_code == 202, accepted.text
+    stored = accepted.json()["files"][0]
+    assert (env["tmp"] / "artifacts" / stored["relkey"]).read_bytes() == b"%PDF-1.4 ten"
+    assert env["sender"].events[-1].data["input"]["customer"] == "acme"
+
+    monkeypatch.setenv("API_KEYS", json.dumps({"ops-key": "acme"}))
+    get_settings.cache_clear()
+    get_quota_manager.cache_clear()
+    keyed = client.post(
+        "/v1/workflows/triggers",
+        json={
+            "name": "Partner",
+            "workflow": "invoice-intake",
+            "kind": "webhook",
+            "auth": "api_key",
+        },
+    ).json()
+    assert keyed["secret"] is None
+    hook = keyed["trigger"]["hook_path"]
+    assert client.post(hook, json={"invoice_id": "INV-9"}).status_code == 401
+    assert client.post(hook, json={}, headers={"X-API-Key": "wrong"}).status_code == 401
+    ok = client.post(hook, json={"invoice_id": "INV-9"}, headers={"X-API-Key": "ops-key"})
+    assert ok.status_code == 202, ok.text
+
+
 def test_folder_watch_records_a_baseline_then_fires_each_new_file_once(
     env: dict[str, Any],
 ) -> None:
@@ -180,6 +232,37 @@ def test_folder_watch_records_a_baseline_then_fires_each_new_file_once(
     assert tested.json()["ok"] is True
     assert tested.json()["total"] == 2
     assert trigger_store.list_triggers(None)[0]["fire_count"] == 1
+
+
+def test_sigv4_signature_matches_botocore() -> None:
+    pytest.importorskip("botocore")
+    from botocore.auth import S3SigV4Auth
+    from botocore.awsrequest import AWSRequest
+    from botocore.credentials import Credentials
+
+    at = dt.datetime(2026, 12, 14, 9, 30, tzinfo=dt.UTC)
+    query = {"list-type": "2", "prefix": "in/facture 1"}
+    ours = sigv4_headers(
+        method="GET",
+        host="rustfs:9000",
+        path="/invoices",
+        query=query,
+        region="us-east-1",
+        access_key_id="docie",
+        secret_access_key="secret-key",  # noqa: S106 - test credential
+        now=at,
+    )
+    request = AWSRequest(
+        method="GET", url=f"http://rustfs:9000/invoices?{canonical_query(query)}"
+    )
+    request.context["timestamp"] = at.strftime("%Y%m%dT%H%M%SZ")
+    request.headers["X-Amz-Date"] = ours["x-amz-date"]
+    request.headers["X-Amz-Content-SHA256"] = ours["x-amz-content-sha256"]
+    signer = S3SigV4Auth(Credentials("docie", "secret-key"), "s3", "us-east-1")
+    # add_auth would stamp the current time; sign at the fixed one instead.
+    to_sign = signer.string_to_sign(request, signer.canonical_request(request))
+    theirs = signer.signature(to_sign, request)
+    assert ours["Authorization"].rsplit("Signature=", 1)[1] == theirs
 
 
 def test_bucket_listing_without_boto3_signs_with_sigv4() -> None:

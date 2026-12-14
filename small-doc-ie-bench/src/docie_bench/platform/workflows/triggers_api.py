@@ -204,9 +204,14 @@ async def update_trigger_route(
 ) -> TriggerWithSecret:
     _require_manager(tenant)
     current = _get_or_404(trigger_id, tenant)
-    changes = payload.model_dump(exclude_unset=True, exclude={"secret_access_key"})
+    sent = payload.model_dump(exclude_unset=True, exclude={"secret_access_key"})
+    changes = {key: value for key, value in sent.items() if value is not None}
     if "config" in changes:
-        changes["config"] = validate_config(current["kind"], changes["config"] or {})
+        changes["config"] = validate_config(current["kind"], changes["config"])
+        if current["kind"] != "webhook" and changes["config"] != current["config"]:
+            # A new location starts from its own baseline, not the old one's.
+            store.forget_seen(trigger_id)
+            changes["baseline_at"] = None
     if payload.secret_access_key and current["kind"] == "s3_watch":
         changes["credential_ciphertext"] = _encrypt(payload.secret_access_key)
     secret: str | None = None
@@ -281,18 +286,22 @@ def sign(secret: str, timestamp: str, body: bytes) -> str:
     return f"sha256={mac.hexdigest()}"
 
 
-def _verify_signature(request: Request, trigger_id: str, body: bytes) -> str:
-    """The verified signature (used for replay dedupe), or 401."""
-    from docie_bench.studio.key_crypto import KeyEncryptionUnavailableError, decrypt_secret
-
-    timestamp = request.headers.get(TIMESTAMP_HEADER, "")
-    signature = request.headers.get(SIGNATURE_HEADER, "")
-    if not timestamp.isdigit() or not signature:
+def _signature_headers(request: Request) -> tuple[str, str]:
+    """(timestamp, signature) when present and fresh, else 401. Checked before the body is read."""
+    timestamp = request.headers.get(TIMESTAMP_HEADER, "").strip()
+    signature = request.headers.get(SIGNATURE_HEADER, "").strip()
+    if not (timestamp.isascii() and timestamp.isdigit()) or not (signature and signature.isascii()):
         raise HTTPException(
             status_code=401, detail=f"{SIGNATURE_HEADER} and {TIMESTAMP_HEADER} are required"
         )
     if abs(time.time() - int(timestamp)) > SIGNATURE_TOLERANCE_SECONDS:
         raise HTTPException(status_code=401, detail="timestamp outside the 5-minute window")
+    return timestamp, signature
+
+
+def _check_signature(trigger_id: str, timestamp: str, signature: str, body: bytes) -> None:
+    from docie_bench.studio.key_crypto import KeyEncryptionUnavailableError, decrypt_secret
+
     ciphertext, _credential = store.get_secrets(trigger_id)
     if not ciphertext:
         raise HTTPException(status_code=401, detail="this trigger has no signing secret")
@@ -300,9 +309,9 @@ def _verify_signature(request: Request, trigger_id: str, body: bytes) -> str:
         secret = decrypt_secret(ciphertext)
     except KeyEncryptionUnavailableError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
-    if not hmac.compare_digest(sign(secret, timestamp, body), signature.strip()):
+    expected = sign(secret, timestamp, body).encode()
+    if not hmac.compare_digest(expected, signature.encode()):
         raise HTTPException(status_code=401, detail="signature mismatch")
-    return signature
 
 
 def _verify_api_key(request: Request, trigger: dict[str, Any]) -> None:
@@ -373,7 +382,8 @@ async def webhook_route(trigger_id: str, request: Request) -> HookAccepted:
 
     Signed webhooks send ``X-ADBI-Timestamp`` (unix seconds) and
     ``X-ADBI-Signature: sha256=<hex HMAC-SHA256(secret, "<timestamp>." + body)>``.
-    API-key webhooks send ``X-API-Key``. A JSON object body becomes run input;
+    API-key webhooks send ``X-API-Key`` and may send ``Idempotency-Key``.
+    A JSON object body becomes run input;
     multipart files and any other body are stored and passed as ``_trigger.files``.
     """
     declared = request.headers.get("content-length", "")
@@ -388,13 +398,16 @@ async def webhook_route(trigger_id: str, request: Request) -> HookAccepted:
     if trigger["kind"] != "webhook":
         raise HTTPException(status_code=404, detail="trigger not found")
 
-    body = await _read_capped(request)
-    dedupe = request.headers.get("idempotency-key", "")
     if trigger["auth"] == "hmac":
-        signature = _verify_signature(request, trigger_id, body)
-        dedupe = dedupe or signature
+        timestamp, signature = _signature_headers(request)
+        body = await _read_capped(request)
+        _check_signature(trigger_id, timestamp, signature, body)
+        # The signature covers timestamp + body, so a replay maps to the same event id.
+        dedupe = signature
     else:
         _verify_api_key(request, trigger)
+        body = await _read_capped(request)
+        dedupe = request.headers.get("idempotency-key", "")
     if not trigger["enabled"]:
         raise HTTPException(status_code=409, detail="trigger is disabled")
 
