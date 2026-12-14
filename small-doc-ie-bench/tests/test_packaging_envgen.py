@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import importlib.util
+import os
+import shutil
+import subprocess
 import sys
 from collections.abc import Callable
 from pathlib import Path
@@ -152,3 +155,27 @@ def test_missing_answers_file_is_refused(tmp_path: Path) -> None:
 
     assert code == 2
     assert not target.exists()
+
+
+@pytest.mark.skipif(shutil.which("sh") is None, reason="needs a POSIX shell")
+def test_node_rerun_keeps_its_node_id_and_memory_limit(tmp_path: Path) -> None:
+    env_file = tmp_path / ".env"
+    env_file.write_text("DOCIE_SERVING_NODE_ID=rocky-llm\nDOCIE_SERVING_MEM_LIMIT=12g\n")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    args_file = tmp_path / "envgen-args"
+    shim = bin_dir / "python3"
+    shim.write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" >> "{args_file.as_posix()}"\n')
+    shim.chmod(0o755)
+    path = os.pathsep.join([str(bin_dir), os.environ.get("PATH", "")])
+
+    subprocess.run(  # noqa: S603
+        ["sh", "deploy/install.sh", "--role", "node", "--yes", "--skip-checks", "--dry-run",  # noqa: S607
+         "--env-file", env_file.as_posix(), "--central-ip", "127.0.0.1",
+         "--node-ip", "10.8.0.2"],
+        cwd=REPO_ROOT, env={**os.environ, "PATH": path}, capture_output=True, timeout=60,
+    )
+
+    args = args_file.read_text().splitlines()
+    assert "DOCIE_SERVING_NODE_ID=rocky-llm" in args
+    assert "DOCIE_SERVING_MEM_LIMIT=12g" in args

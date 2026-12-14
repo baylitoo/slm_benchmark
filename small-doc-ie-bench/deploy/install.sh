@@ -155,6 +155,12 @@ version_ge() {
 	return 0
 }
 
+# env_value KEY -> its value in an existing $ENV_FILE (quotes stripped), else empty
+env_value() {
+	[ -f "$ENV_FILE" ] || return 0
+	sed -n "s/^$1=//p" "$ENV_FILE" | tail -n 1 | sed -e 's/^"\(.*\)"$/\1/' -e "s/^'\(.*\)'\$/\1/"
+}
+
 is_ipv4() {
 	printf '%s' "$1" | grep -Eq '^([0-9]{1,3}\.){3}[0-9]{1,3}$'
 }
@@ -318,8 +324,12 @@ else
 	[ -z "$FROM_CENTRAL" ] || [ -f "$FROM_CENTRAL" ] || die "--from-central $FROM_CENTRAL not found"
 	ask CENTRAL_IP "Central host WireGuard IP" ""
 	ask NODE_IP "This node's WireGuard IP" ""
-	ask NODE_ID "Node id (unique in the fleet)" "$(hostname 2>/dev/null | tr '[:upper:]' '[:lower:]' | tr -cd 'a-z0-9-')"
-	ask MEM_LIMIT "Container RAM ceiling (DOCIE_SERVING_MEM_LIMIT)" "8g"
+	# A rerun keeps the node's identity and RAM ceiling unless overridden.
+	_node_id=$(env_value DOCIE_SERVING_NODE_ID)
+	[ -n "$_node_id" ] || _node_id=$(hostname 2>/dev/null | tr '[:upper:]' '[:lower:]' | tr -cd 'a-z0-9-')
+	_mem_limit=$(env_value DOCIE_SERVING_MEM_LIMIT)
+	ask NODE_ID "Node id (unique in the fleet)" "$_node_id"
+	ask MEM_LIMIT "Container RAM ceiling (DOCIE_SERVING_MEM_LIMIT)" "${_mem_limit:-8g}"
 	[ -n "$CENTRAL_IP" ] || die "--central-ip is required for a node"
 	[ -n "$NODE_IP" ] || die "--node-ip is required for a node"
 	is_ipv4 "$CENTRAL_IP" || die "--central-ip '$CENTRAL_IP' is not an IPv4 address"
