@@ -23,6 +23,7 @@ import httpx
 from pydantic import BaseModel, Field
 
 from docie_bench.agents import pii
+from docie_bench.platform.security.gateway_egress import Destination, PinnedTransport
 
 ANTHROPIC_VERSION = "2023-06-01"
 ANTHROPIC_DEFAULT_MAX_TOKENS = 4096
@@ -38,10 +39,13 @@ def configure_http_transport(transport: httpx.AsyncBaseTransport | None) -> None
     _transport_override = transport
 
 
-def http_client() -> httpx.AsyncClient:
-    return httpx.AsyncClient(
-        timeout=UPSTREAM_TIMEOUT, transport=_transport_override, follow_redirects=False
-    )
+def http_client(destination: Destination | None = None) -> httpx.AsyncClient:
+    """Client for one forward; with ``destination`` every connection is pinned
+    to its validated address."""
+    transport: httpx.AsyncBaseTransport = _transport_override or httpx.AsyncHTTPTransport()
+    if destination is not None:
+        transport = PinnedTransport(transport, destination)
+    return httpx.AsyncClient(timeout=UPSTREAM_TIMEOUT, transport=transport, follow_redirects=False)
 
 
 class GatewayError(Exception):

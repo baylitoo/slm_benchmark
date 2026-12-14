@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 import json
 from collections.abc import Iterator
 from pathlib import Path
@@ -11,7 +12,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from docie_bench.platform.security import gateway
+from docie_bench.platform.security import gateway, gateway_egress
 from docie_bench.platform.security.gateway import StreamRestorer
 from docie_bench.security import get_quota_manager
 from docie_bench.settings import get_settings
@@ -39,6 +40,15 @@ class Recorder:
     def sent(self) -> dict[str, Any]:
         sent: dict[str, Any] = json.loads(self.requests[-1].content)
         return sent
+
+
+PUBLIC_IP = "93.184.216.34"
+
+
+@pytest.fixture(autouse=True)
+def public_dns(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No real DNS in tests: every upstream host resolves to one public address."""
+    monkeypatch.setattr(gateway_egress, "resolve", lambda host: [ipaddress.ip_address(PUBLIC_IP)])
 
 
 @pytest.fixture

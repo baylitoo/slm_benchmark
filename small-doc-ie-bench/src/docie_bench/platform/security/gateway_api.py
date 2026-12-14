@@ -125,6 +125,7 @@ class _Prepared:
     outbound: gateway.OutboundRequest
     stream: bool
     dropped_params: list[str] = field(default_factory=list)
+    destination: gateway_egress.Destination | None = None
 
 
 def _resolve(name: str, tenant: TenantContext) -> Upstream:
@@ -139,10 +140,11 @@ def _resolve(name: str, tenant: TenantContext) -> Upstream:
     return upstream
 
 
-async def _check_egress_now(upstream: Upstream) -> None:
-    """Re-resolve before every forward: the DNS answer may differ from save time."""
+async def _check_egress_now(upstream: Upstream) -> gateway_egress.Destination:
+    """Re-resolve before every forward (the DNS answer may differ from save
+    time); the forward then connects to exactly the address validated here."""
     try:
-        await asyncio.to_thread(gateway_egress.check_url, upstream.base_url)
+        return await asyncio.to_thread(gateway_egress.check_url, upstream.base_url)
     except gateway_egress.EgressError as exc:
         raise GatewayError(
             f"upstream {upstream.name!r} refused by egress policy: {exc}",
@@ -164,7 +166,7 @@ async def _prepare(name: str, body: dict[str, Any], tenant: TenantContext) -> _P
             f"invalid adbi options: {exc}", status_code=400, error_type="invalid_request"
         ) from exc
     upstream = _resolve(name, tenant)
-    await _check_egress_now(upstream)
+    destination = await _check_egress_now(upstream)
     model = gateway.choose_model(upstream, body.get("model"))
 
     raw_text = gateway.input_text(messages)
@@ -188,7 +190,9 @@ async def _prepare(name: str, body: dict[str, Any], tenant: TenantContext) -> _P
         forward.pop("stream", None)
         forward.pop("stream_options", None)
     outbound = gateway.build_outbound(upstream, forward)
-    return _Prepared(upstream, options, model, mask, guard, outbound, stream, dropped)
+    return _Prepared(
+        upstream, options, model, mask, guard, outbound, stream, dropped, destination
+    )
 
 
 def _audit(
@@ -223,7 +227,7 @@ async def gateway_chat(
             prepared.guardrails,
             prepared.dropped_params,
         )
-        client = gateway.http_client()
+        client = gateway.http_client(prepared.destination)
         if prepared.stream:
             try:
                 response = await gateway.open_stream(
