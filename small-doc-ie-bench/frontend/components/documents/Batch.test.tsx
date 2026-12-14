@@ -38,6 +38,7 @@ vi.mock("@/lib/api/documents_batch", async (importOriginal) => {
   };
 });
 
+import { listBatchJobs } from "@/lib/api/documents_batch";
 import { Batch } from "./Batch";
 
 describe("Batch", () => {
@@ -63,5 +64,13 @@ describe("Batch", () => {
     expect(startBatchJob).toHaveBeenCalledWith(
       expect.objectContaining({ operation: "classify", params: { backend: "rules" }, files: [file] }),
     );
+  });
+
+  it("pages through older jobs", async () => {
+    vi.mocked(listBatchJobs).mockImplementation(async () => ({ jobs: [JOB], total: 120 }));
+    render(<Batch active />);
+    expect(await screen.findByText("March supplier invoices")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Next page" }));
+    await waitFor(() => expect(listBatchJobs).toHaveBeenLastCalledWith(50, 50));
   });
 });
