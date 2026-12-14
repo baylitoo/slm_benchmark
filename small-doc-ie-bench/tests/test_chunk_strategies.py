@@ -172,3 +172,23 @@ def test_histogram_buckets_cover_every_chunk() -> None:
     assert sum(b.count for b in buckets) == 5
     assert buckets[0].lo == 10
     assert buckets[-1].hi >= 100
+
+
+def test_fixed_and_hierarchical_reject_overlap_that_amplifies_the_output() -> None:
+    text = "x" * 2_000_000
+    for params in (
+        {"size": 200_000, "overlap": 199_999},
+        {"max_size": 200_000, "overlap": 199_999},
+    ):
+        strategy = "fixed" if "size" in params else "hierarchical"
+        with pytest.raises(ValueError, match="would copy more than"):
+            sync_chunker(parse_params(strategy, params))(text)
+
+
+def test_heading_offsets_ignore_form_feeds_inside_a_line() -> None:
+    from docie_bench.platform.documents.chunking.hierarchical import parse_sections
+
+    text = "Preamble.\fcontinued\n# Terms\nBody."
+    (terms,) = parse_sections(text).children
+    assert terms.start == text.index("# Terms")
+    assert terms.content == "Body."

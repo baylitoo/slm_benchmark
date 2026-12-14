@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from functools import partial
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -21,15 +22,16 @@ from docie_bench.platform.documents.chunking.service import (
     run_chunking,
     strategy_views,
 )
+from docie_bench.security import TenantDependency
 
 router = APIRouter(prefix="/v1/documents", tags=["Document Intelligence"])
 
 EmbedderFactory = Callable[[str], Embedder]
 
 
-def get_embedder_factory() -> EmbedderFactory:
-    """Overridable in tests (``app.dependency_overrides``)."""
-    return serving_embedder
+def get_embedder_factory(tenant: TenantDependency) -> EmbedderFactory:
+    """Embedders that bill the caller's tenant; overridable in tests."""
+    return partial(serving_embedder, tenant=tenant)
 
 
 @router.get("/chunk/strategies", response_model=list[StrategyView])

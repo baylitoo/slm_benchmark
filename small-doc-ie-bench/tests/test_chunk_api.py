@@ -185,3 +185,49 @@ def test_serving_embedder_batches_and_keeps_input_order(monkeypatch: pytest.Monk
 
     assert vectors == [[float(i)] for i in range(70)]
     assert urls == ["http://embed.internal:8081/v1/embeddings"] * 2
+
+
+def test_serving_embedder_records_an_embed_usage_row_per_batch(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import asyncio
+
+    import httpx
+
+    from docie_bench import chat_api
+    from docie_bench.agents import api as agents_api
+    from docie_bench.llm.model_profiles import ModelProfile
+    from docie_bench.platform.documents.chunking.embedder import serving_embedder
+    from docie_bench.security import TenantContext
+    from docie_bench.studio import usage_store
+
+    profile = ModelProfile(
+        name="embeddinggemma-2",
+        model="embeddinggemma-2.gguf",
+        base_url="http://embed.internal:8081/v1",
+        api_key="local",
+        retry_max_attempts=1,
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={"data": [{"index": 0, "embedding": [1.0]}], "usage": {"prompt_tokens": 3}},
+        )
+
+    async def resolved(model: str) -> ModelProfile:
+        return profile
+
+    calls: list[dict[str, object]] = []
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    monkeypatch.setattr(chat_api, "_resolve_or_error", resolved)
+    monkeypatch.setattr(agents_api, "_client", lambda: client)
+    monkeypatch.setattr(usage_store, "record_usage", lambda **kw: calls.append(kw) or True)
+
+    tenant = TenantContext(tenant_id="acme", authenticated=True, api_key_id="key-1")
+    asyncio.run(serving_embedder("embeddinggemma-2", tenant=tenant)(["one sentence"]))
+
+    assert [(c["surface"], c["tenant_id"], c["api_key_id"]) for c in calls] == [
+        ("embed", "acme", "key-1")
+    ]
+    assert calls[0]["prompt_tokens"] == 3

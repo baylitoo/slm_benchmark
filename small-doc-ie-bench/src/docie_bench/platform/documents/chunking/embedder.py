@@ -3,11 +3,15 @@
 from __future__ import annotations
 
 import json
-from typing import Any
+import time
+from typing import TYPE_CHECKING, Any
 
 from fastapi.responses import JSONResponse
 
 from docie_bench.platform.documents.chunking.semantic import Embedder
+
+if TYPE_CHECKING:
+    from docie_bench.security import TenantContext
 
 BATCH_SIZE = 64
 
@@ -34,8 +38,11 @@ def _error_message(response: JSONResponse) -> str:
     return f"HTTP {response.status_code}"
 
 
-def serving_embedder(model: str) -> Embedder:
-    """Embed sentences on the deployment ``model`` (resolved like ``/v1/embeddings``)."""
+def serving_embedder(model: str, tenant: TenantContext | None = None) -> Embedder:
+    """Embed sentences on the deployment ``model`` (resolved like ``/v1/embeddings``).
+
+    Each batch writes an ``embed`` usage-ledger row attributed to ``tenant``.
+    """
 
     async def embed(texts: list[str]) -> list[list[float]]:
         from docie_bench import chat_api
@@ -58,6 +65,7 @@ def serving_embedder(model: str) -> Embedder:
         }
         vectors: list[list[float]] = []
         for i in range(0, len(texts), BATCH_SIZE):
+            started = time.perf_counter()
             result = await chat_api._post_upstream(
                 _client(),
                 f"{profile.base_url}/embeddings",
@@ -66,6 +74,10 @@ def serving_embedder(model: str) -> Embedder:
                 profile,
                 error_hint=" (is this an embedding deployment?)",
             )
+            if tenant is not None:
+                chat_api._record_usage_outcome(
+                    profile.name, "embed", tenant.tenant_id, started, result, tenant.api_key_id
+                )
             if isinstance(result, JSONResponse):
                 rejected = 400 <= result.status_code < 500
                 raise EmbeddingUnavailableError(

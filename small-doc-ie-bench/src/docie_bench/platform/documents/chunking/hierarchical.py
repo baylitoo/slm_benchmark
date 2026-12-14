@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from collections.abc import Iterator
 from functools import cache
 from itertools import accumulate
@@ -56,7 +57,8 @@ def parse_sections(markdown: str) -> Section:
     fence, an HTML block, a list or a blockquote is content.
     """
     text = normalize_newlines(markdown)
-    lines = text.splitlines(keepends=True)
+    # LF-only, like the parser's token maps (splitlines also breaks on \f, \u2028...).
+    lines = re.findall(r"[^\n]*\n|[^\n]+$", text)
     offsets = [0, *accumulate(len(line) for line in lines)]
     tokens = _markdown_parser().parse(text)
     headings = [
@@ -111,6 +113,8 @@ class HierarchicalChunker(Chunker):
 
     def chunk(self, text: str) -> list[Chunk]:
         text = normalize_newlines(text)
+        # Fallback windows cover at most the whole text: bound them before parsing.
+        self.fallback.check_output(len(text))
         chunks: list[Chunk] = []
         self._emit(parse_sections(text), text, [], chunks)
         for index, chunk in enumerate(chunks):
