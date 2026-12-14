@@ -1,0 +1,799 @@
+"""Privacy gateway core: mask an OpenAI chat request, forward it to a frontier
+provider, restore placeholders in the answer (buffered or streamed).
+
+Masking reuses the ``proxy_security`` placeholder mechanics (``agents.pii``):
+one stable ``[TYPE_n]`` per value across the whole request, restored by plain
+substitution. Raw values never leave the process and are never reported.
+"""
+
+from __future__ import annotations
+
+import importlib
+import json
+import re
+import time
+import uuid
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from dataclasses import dataclass, field
+from fnmatch import fnmatchcase
+from typing import Any
+
+import httpx
+from pydantic import BaseModel, Field
+
+from docie_bench.agents import pii
+
+ANTHROPIC_VERSION = "2023-06-01"
+ANTHROPIC_DEFAULT_MAX_TOKENS = 4096
+UPSTREAM_TIMEOUT = httpx.Timeout(300.0, connect=10.0)
+REDACTED = "***"
+
+_transport_override: httpx.AsyncBaseTransport | None = None
+
+
+def configure_http_transport(transport: httpx.AsyncBaseTransport | None) -> None:
+    """Test seam: route every upstream call through ``transport``."""
+    global _transport_override
+    _transport_override = transport
+
+
+def http_client() -> httpx.AsyncClient:
+    return httpx.AsyncClient(timeout=UPSTREAM_TIMEOUT, transport=_transport_override)
+
+
+class GatewayError(Exception):
+    """An OpenAI-shaped error answer (``{"error": {...}}``)."""
+
+    def __init__(self, message: str, *, status_code: int, error_type: str) -> None:
+        super().__init__(message)
+        self.message = message
+        self.status_code = status_code
+        self.error_type = error_type
+
+    def body(self) -> dict[str, Any]:
+        error = {"message": self.message, "type": self.error_type, "code": self.error_type}
+        return {"error": error}
+
+
+class GuardrailOptions(BaseModel):
+    checks: list[str] = Field(default_factory=lambda: ["prompt_injection", "jailbreak", "secrets"])
+    thresholds: dict[str, dict[str, float]] | None = None
+    denylist: list[str] = Field(default_factory=list)
+
+
+class GatewayOptions(BaseModel):
+    """The request body's ``adbi`` field."""
+
+    entity_types: list[str] | None = None
+    analyzers: list[str] = Field(default_factory=lambda: ["regex"])
+    guard_model: str | None = None
+    guardrails: GuardrailOptions | None = None
+    restore: bool = True
+
+
+@dataclass(frozen=True)
+class Upstream:
+    """A resolved upstream, API key decrypted (in-process only)."""
+
+    name: str
+    kind: str
+    base_url: str
+    api_key: str | None
+    default_model: str | None = None
+    allowed_models: tuple[str, ...] = ()
+
+
+@dataclass
+class MaskResult:
+    messages: list[dict[str, Any]]
+    placeholders: dict[str, str] = field(default_factory=dict)
+    counts: dict[str, int] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class OutboundRequest:
+    url: str
+    headers: dict[str, str]
+    body: dict[str, Any]
+
+    def redacted_headers(self) -> dict[str, str]:
+        secret = {"authorization", "x-api-key"}
+        return {k: (REDACTED if k.lower() in secret else v) for k, v in self.headers.items()}
+
+
+# ---------------------------------------------------------------------------
+# Detection (prefers platform.security.detection when merged; else agents.pii)
+# ---------------------------------------------------------------------------
+
+AnalyzeFn = Callable[[str], Awaitable[list[pii.PiiEntity]]]
+
+
+def _optional(module: str) -> Any | None:
+    try:
+        return importlib.import_module(module)
+    except ImportError:
+        return None
+
+
+def build_analyzer(options: GatewayOptions) -> AnalyzeFn:
+    detection = _optional("docie_bench.platform.security.detection")
+    entity_types = options.entity_types
+
+    if detection is None:
+        if "model" in options.analyzers:
+            raise GatewayError(
+                "the model PII analyzer is not available on this server",
+                status_code=400,
+                error_type="analyzer_unavailable",
+            )
+
+        async def regex_only(text: str) -> list[pii.PiiEntity]:
+            return pii.analyze(text, entity_types)
+
+        return regex_only
+
+    async def detect(text: str) -> list[pii.PiiEntity]:
+        try:
+            spans = await detection.detect_async(
+                text,
+                entity_types=entity_types,
+                analyzers=tuple(options.analyzers),
+                guard_model=options.guard_model,
+            )
+        except detection.DetectionError as exc:
+            raise GatewayError(
+                f"PII detection failed: {exc.message}",
+                status_code=502,
+                error_type="pii_detection_failed",
+            ) from exc
+        return [pii.PiiEntity(s.type, s.text, s.start, s.end) for s in spans]
+
+    return detect
+
+
+# ---------------------------------------------------------------------------
+# Masking / restoring
+# ---------------------------------------------------------------------------
+
+
+async def _mask_text(text: str, analyze: AnalyzeFn, result: MaskResult) -> str:
+    found = await analyze(text)
+    for entity in found:
+        result.counts[entity.type] = result.counts.get(entity.type, 0) + 1
+    masked, _ = pii.anonymize(text, found, placeholders=result.placeholders)
+    return masked
+
+
+async def mask_messages(messages: Sequence[dict[str, Any]], analyze: AnalyzeFn) -> MaskResult:
+    """Mask every message's text, assistant turns included: a client replays
+    restored answers, so prior assistant text carries raw values too."""
+    result = MaskResult(messages=[])
+    for message in messages:
+        out = dict(message)
+        content = message.get("content")
+        if isinstance(content, str):
+            out["content"] = await _mask_text(content, analyze, result)
+        elif isinstance(content, list):
+            parts: list[Any] = []
+            for part in content:
+                if isinstance(part, dict) and part.get("type") == "text":
+                    masked = await _mask_text(str(part.get("text", "")), analyze, result)
+                    parts.append({**part, "text": masked})
+                else:
+                    parts.append(part)
+            out["content"] = parts
+        calls = message.get("tool_calls")
+        if isinstance(calls, list):
+            masked_calls = []
+            for call in calls:
+                fn = call.get("function") if isinstance(call, dict) else None
+                if isinstance(fn, dict) and isinstance(fn.get("arguments"), str):
+                    args = await _mask_text(fn["arguments"], analyze, result)
+                    call = {**call, "function": {**fn, "arguments": args}}
+                masked_calls.append(call)
+            out["tool_calls"] = masked_calls
+        result.messages.append(out)
+    return result
+
+
+def restore_completion(completion: dict[str, Any], placeholders: dict[str, str]) -> None:
+    for choice in completion.get("choices") or []:
+        message = choice.get("message") if isinstance(choice, dict) else None
+        if not isinstance(message, dict):
+            continue
+        if isinstance(message.get("content"), str):
+            message["content"] = pii.deanonymize(message["content"], placeholders)
+        for call in message.get("tool_calls") or []:
+            fn = call.get("function") if isinstance(call, dict) else None
+            if isinstance(fn, dict) and isinstance(fn.get("arguments"), str):
+                fn["arguments"] = pii.deanonymize(fn["arguments"], placeholders)
+
+
+class StreamRestorer:
+    """Restores placeholders in a token stream where one placeholder may be
+    split across chunks: a tail that could still grow into an issued
+    placeholder is held back until the next chunk (or :meth:`flush`)."""
+
+    def __init__(self, placeholders: dict[str, str]) -> None:
+        self._placeholders = placeholders
+        self._buffer = ""
+
+    def _held_tail(self, text: str) -> int:
+        start = text.rfind("[")
+        if start == -1:
+            return len(text)
+        tail = text[start:]
+        if "]" not in tail and any(p.startswith(tail) for p in self._placeholders):
+            return start
+        return len(text)
+
+    def feed(self, delta: str) -> str:
+        if not self._placeholders:
+            return delta
+        text = pii.deanonymize(self._buffer + delta, self._placeholders)
+        cut = self._held_tail(text)
+        self._buffer = text[cut:]
+        return text[:cut]
+
+    def flush(self) -> str:
+        out, self._buffer = pii.deanonymize(self._buffer, self._placeholders), ""
+        return out
+
+
+# ---------------------------------------------------------------------------
+# Guardrails / policy / audit (sibling modules, optional until merged)
+# ---------------------------------------------------------------------------
+
+
+def run_guardrails(text: str, options: GuardrailOptions) -> dict[str, Any]:
+    guardrails = _optional("docie_bench.platform.security.guardrails")
+    if guardrails is None:
+        raise GatewayError(
+            "guardrails were requested but the guardrails module is not installed",
+            status_code=503,
+            error_type="guardrails_unavailable",
+        )
+    unknown = sorted(set(options.checks) - set(guardrails.CHECK_IDS))
+    if unknown:
+        raise GatewayError(
+            f"unknown guardrail checks: {', '.join(unknown)}",
+            status_code=400,
+            error_type="invalid_request",
+        )
+    results = guardrails.heuristic_checks(text, list(options.checks), denylist=options.denylist)
+    verdict = guardrails.apply_thresholds(results, options.thresholds)
+    flagged = sorted(check for check, r in results.items() if r.verdict != "allow")
+    return {"verdict": verdict, "flagged": flagged}
+
+
+async def enforce_policy(tenant: Any, text: str, model: str) -> None:
+    """Apply the caller's security policy (#735) when that module is present;
+    raises its HTTPException on a block."""
+    enforcement = _optional("docie_bench.platform.security.policy_enforcement")
+    if enforcement is None:
+        return
+    enforcer = enforcement.enforce_policy("gateway")(tenant)
+    await enforcer.check(text, model=model)
+
+
+def audit(**fields: Any) -> None:
+    store = _optional("docie_bench.platform.security.audit_store")
+    if store is not None:
+        store.record_event(action="gateway.chat", **fields)
+
+
+# ---------------------------------------------------------------------------
+# Provider wire formats
+# ---------------------------------------------------------------------------
+
+
+def choose_model(upstream: Upstream, requested: str | None) -> str:
+    model = (requested or "").strip() or upstream.default_model
+    if not model:
+        raise GatewayError(
+            f"no model given and upstream {upstream.name!r} has no default model",
+            status_code=400,
+            error_type="invalid_request",
+        )
+    if upstream.allowed_models and not any(fnmatchcase(model, p) for p in upstream.allowed_models):
+        raise GatewayError(
+            f"model {model!r} is not allowed on upstream {upstream.name!r}",
+            status_code=403,
+            error_type="model_not_allowed",
+        )
+    return model
+
+
+def _openai_request(upstream: Upstream, body: dict[str, Any]) -> OutboundRequest:
+    headers = {"Content-Type": "application/json"}
+    if upstream.api_key:
+        headers["Authorization"] = f"Bearer {upstream.api_key}"
+    return OutboundRequest(f"{upstream.base_url.rstrip('/')}/chat/completions", headers, body)
+
+
+def _text_of(content: Any) -> str:
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return "".join(
+            str(p.get("text", ""))
+            for p in content
+            if isinstance(p, dict) and p.get("type") == "text"
+        )
+    return ""
+
+
+_DATA_URL = re.compile(r"^data:(?P<media>[\w/+.-]+);base64,(?P<data>.+)$", re.DOTALL)
+
+
+def _anthropic_blocks(content: Any) -> list[dict[str, Any]]:
+    if isinstance(content, str):
+        return [{"type": "text", "text": content}] if content else []
+    blocks: list[dict[str, Any]] = []
+    for part in content or []:
+        if not isinstance(part, dict):
+            continue
+        if part.get("type") == "text":
+            blocks.append({"type": "text", "text": str(part.get("text", ""))})
+        elif part.get("type") == "image_url":
+            url = part.get("image_url", {})
+            url = url.get("url", "") if isinstance(url, dict) else str(url)
+            match = _DATA_URL.match(url)
+            source = (
+                {"type": "base64", "media_type": match["media"], "data": match["data"]}
+                if match
+                else {"type": "url", "url": url}
+            )
+            blocks.append({"type": "image", "source": source})
+        else:
+            raise GatewayError(
+                f"content part {part.get('type')!r} cannot be sent to an Anthropic upstream",
+                status_code=400,
+                error_type="unsupported_content",
+            )
+    return blocks
+
+
+def _append(messages: list[dict[str, Any]], role: str, blocks: list[dict[str, Any]]) -> None:
+    if not blocks:
+        return
+    if messages and messages[-1]["role"] == role:
+        messages[-1]["content"].extend(blocks)
+    else:
+        messages.append({"role": role, "content": blocks})
+
+
+def _tool_choice(choice: Any) -> dict[str, Any] | None:
+    if choice in (None, "auto"):
+        return {"type": "auto"} if choice else None
+    if choice == "none":
+        return {"type": "none"}
+    if choice == "required":
+        return {"type": "any"}
+    if isinstance(choice, dict) and isinstance(choice.get("function"), dict):
+        return {"type": "tool", "name": choice["function"].get("name")}
+    raise GatewayError(
+        f"unsupported tool_choice {choice!r}", status_code=400, error_type="invalid_request"
+    )
+
+
+def to_anthropic(body: dict[str, Any]) -> dict[str, Any]:
+    """OpenAI chat request -> Anthropic Messages request."""
+    system: list[str] = []
+    messages: list[dict[str, Any]] = []
+    for message in body.get("messages") or []:
+        role = message.get("role")
+        if role in ("system", "developer"):
+            system.append(_text_of(message.get("content")))
+        elif role == "user":
+            _append(messages, "user", _anthropic_blocks(message.get("content")))
+        elif role == "assistant":
+            blocks = _anthropic_blocks(message.get("content") or "")
+            for call in message.get("tool_calls") or []:
+                fn = call.get("function") or {}
+                try:
+                    arguments = json.loads(fn.get("arguments") or "{}")
+                except json.JSONDecodeError:
+                    arguments = {}
+                blocks.append(
+                    {
+                        "type": "tool_use",
+                        "id": call.get("id"),
+                        "name": fn.get("name"),
+                        "input": arguments,
+                    }
+                )
+            _append(messages, "assistant", blocks)
+        elif role == "tool":
+            result = {
+                "type": "tool_result",
+                "tool_use_id": message.get("tool_call_id"),
+                "content": _text_of(message.get("content")),
+            }
+            _append(messages, "user", [result])
+        else:
+            raise GatewayError(
+                f"unsupported message role {role!r}",
+                status_code=400,
+                error_type="invalid_request",
+            )
+
+    out: dict[str, Any] = {
+        "model": body["model"],
+        "messages": messages,
+        "max_tokens": body.get("max_tokens")
+        or body.get("max_completion_tokens")
+        or ANTHROPIC_DEFAULT_MAX_TOKENS,
+    }
+    if system:
+        out["system"] = "\n\n".join(s for s in system if s)
+    for key in ("temperature", "top_p"):
+        if body.get(key) is not None:
+            out[key] = body[key]
+    stop = body.get("stop")
+    if stop:
+        out["stop_sequences"] = [stop] if isinstance(stop, str) else list(stop)
+    if body.get("stream"):
+        out["stream"] = True
+    tools = body.get("tools")
+    if tools:
+        out["tools"] = [
+            {
+                "name": t["function"]["name"],
+                "description": t["function"].get("description", ""),
+                "input_schema": t["function"].get("parameters")
+                or {"type": "object", "properties": {}},
+            }
+            for t in tools
+            if isinstance(t, dict) and t.get("type") == "function"
+        ]
+    choice = _tool_choice(body.get("tool_choice"))
+    if choice is not None:
+        out["tool_choice"] = choice
+    return out
+
+
+_STOP_REASONS = {
+    "end_turn": "stop",
+    "stop_sequence": "stop",
+    "pause_turn": "stop",
+    "max_tokens": "length",
+    "tool_use": "tool_calls",
+    "refusal": "content_filter",
+}
+
+
+def from_anthropic(message: dict[str, Any]) -> dict[str, Any]:
+    """Anthropic Messages response -> OpenAI chat completion."""
+    text: list[str] = []
+    calls: list[dict[str, Any]] = []
+    for block in message.get("content") or []:
+        if block.get("type") == "text":
+            text.append(block.get("text", ""))
+        elif block.get("type") == "tool_use":
+            calls.append(
+                {
+                    "id": block.get("id"),
+                    "type": "function",
+                    "function": {
+                        "name": block.get("name"),
+                        "arguments": json.dumps(block.get("input") or {}),
+                    },
+                }
+            )
+    answer: dict[str, Any] = {
+        "role": "assistant",
+        "content": "".join(text) if text or not calls else None,
+    }
+    if calls:
+        answer["tool_calls"] = calls
+    usage = message.get("usage") or {}
+    prompt, completion = int(usage.get("input_tokens", 0)), int(usage.get("output_tokens", 0))
+    return {
+        "id": message.get("id") or f"chatcmpl-{uuid.uuid4().hex}",
+        "object": "chat.completion",
+        "created": int(time.time()),
+        "model": message.get("model"),
+        "choices": [
+            {
+                "index": 0,
+                "message": answer,
+                "finish_reason": _STOP_REASONS.get(str(message.get("stop_reason")), "stop"),
+            }
+        ],
+        "usage": {
+            "prompt_tokens": prompt,
+            "completion_tokens": completion,
+            "total_tokens": prompt + completion,
+        },
+    }
+
+
+def _anthropic_request(upstream: Upstream, body: dict[str, Any]) -> OutboundRequest:
+    headers = {"Content-Type": "application/json", "anthropic-version": ANTHROPIC_VERSION}
+    if upstream.api_key:
+        headers["x-api-key"] = upstream.api_key
+    return OutboundRequest(f"{upstream.base_url.rstrip('/')}/messages", headers, to_anthropic(body))
+
+
+def build_outbound(upstream: Upstream, body: dict[str, Any]) -> OutboundRequest:
+    if upstream.kind == "anthropic":
+        return _anthropic_request(upstream, body)
+    return _openai_request(upstream, body)
+
+
+# ---------------------------------------------------------------------------
+# Forwarding
+# ---------------------------------------------------------------------------
+
+
+def _upstream_error(response: httpx.Response, upstream: Upstream) -> GatewayError:
+    try:
+        payload = response.json()
+        error = payload.get("error") if isinstance(payload, dict) else None
+        detail = error.get("message") if isinstance(error, dict) else None
+    except ValueError:
+        detail = None
+    detail = detail or f"HTTP {response.status_code}"
+    if response.status_code in (401, 403):
+        return GatewayError(
+            f"upstream {upstream.name!r} rejected the stored credentials: {detail}",
+            status_code=502,
+            error_type="upstream_auth_failed",
+        )
+    status = response.status_code if 400 <= response.status_code < 500 else 502
+    return GatewayError(
+        f"upstream {upstream.name!r}: {detail}", status_code=status, error_type="upstream_error"
+    )
+
+
+def _network_error(exc: httpx.HTTPError, upstream: Upstream) -> GatewayError:
+    if isinstance(exc, httpx.TimeoutException):
+        return GatewayError(
+            f"upstream {upstream.name!r} timed out", status_code=504, error_type="upstream_timeout"
+        )
+    return GatewayError(
+        f"upstream {upstream.name!r} is unreachable ({type(exc).__name__})",
+        status_code=502,
+        error_type="upstream_unreachable",
+    )
+
+
+async def complete(
+    upstream: Upstream, outbound: OutboundRequest, *, client: httpx.AsyncClient
+) -> dict[str, Any]:
+    try:
+        response = await client.post(outbound.url, json=outbound.body, headers=outbound.headers)
+    except httpx.HTTPError as exc:
+        raise _network_error(exc, upstream) from exc
+    if response.status_code >= 400:
+        raise _upstream_error(response, upstream)
+    payload = response.json()
+    return from_anthropic(payload) if upstream.kind == "anthropic" else payload
+
+
+async def open_stream(
+    upstream: Upstream, outbound: OutboundRequest, *, client: httpx.AsyncClient
+) -> httpx.Response:
+    """Send the streaming request and fail BEFORE any byte reaches the caller
+    when the provider answers with an error status."""
+    request = client.build_request(
+        "POST", outbound.url, json=outbound.body, headers=outbound.headers
+    )
+    try:
+        response = await client.send(request, stream=True)
+    except httpx.HTTPError as exc:
+        raise _network_error(exc, upstream) from exc
+    if response.status_code >= 400:
+        await response.aread()
+        await response.aclose()
+        raise _upstream_error(response, upstream)
+    return response
+
+
+async def _sse_events(response: httpx.Response) -> AsyncIterator[str]:
+    """``data:`` payloads of an SSE stream (multi-line data joined)."""
+    data: list[str] = []
+    async for line in response.aiter_lines():
+        if not line:
+            if data:
+                yield "\n".join(data)
+                data = []
+        elif line.startswith("data:"):
+            data.append(line[5:].lstrip())
+    if data:
+        yield "\n".join(data)
+
+
+async def _openai_chunks(response: httpx.Response) -> AsyncIterator[dict[str, Any]]:
+    async for data in _sse_events(response):
+        if data == "[DONE]":
+            return
+        try:
+            yield json.loads(data)
+        except json.JSONDecodeError:
+            continue
+
+
+async def _anthropic_chunks(response: httpx.Response, model: str) -> AsyncIterator[dict[str, Any]]:
+    """Anthropic stream events -> OpenAI ``chat.completion.chunk`` dicts."""
+    chunk_id = f"chatcmpl-{uuid.uuid4().hex}"
+    tool_index: dict[int, int] = {}
+
+    def chunk(delta: dict[str, Any], finish: str | None = None) -> dict[str, Any]:
+        return {
+            "id": chunk_id,
+            "object": "chat.completion.chunk",
+            "created": int(time.time()),
+            "model": model,
+            "choices": [{"index": 0, "delta": delta, "finish_reason": finish}],
+        }
+
+    async for data in _sse_events(response):
+        try:
+            event = json.loads(data)
+        except json.JSONDecodeError:
+            continue
+        kind = event.get("type")
+        if kind == "message_start":
+            yield chunk({"role": "assistant", "content": ""})
+        elif kind == "content_block_start":
+            block = event.get("content_block") or {}
+            if block.get("type") == "tool_use":
+                index = tool_index.setdefault(int(event.get("index", 0)), len(tool_index))
+                yield chunk(
+                    {
+                        "tool_calls": [
+                            {
+                                "index": index,
+                                "id": block.get("id"),
+                                "type": "function",
+                                "function": {"name": block.get("name"), "arguments": ""},
+                            }
+                        ]
+                    }
+                )
+        elif kind == "content_block_delta":
+            delta = event.get("delta") or {}
+            if delta.get("type") == "text_delta":
+                yield chunk({"content": delta.get("text", "")})
+            elif delta.get("type") == "input_json_delta":
+                index = tool_index.get(int(event.get("index", 0)), 0)
+                yield chunk(
+                    {
+                        "tool_calls": [
+                            {
+                                "index": index,
+                                "function": {"arguments": delta.get("partial_json", "")},
+                            }
+                        ]
+                    }
+                )
+        elif kind == "message_delta":
+            reason = (event.get("delta") or {}).get("stop_reason")
+            if reason:
+                yield chunk({}, _STOP_REASONS.get(reason, "stop"))
+        elif kind == "error":
+            error = event.get("error") or {}
+            raise GatewayError(
+                f"upstream stream error: {error.get('message', 'unknown')}",
+                status_code=502,
+                error_type="upstream_error",
+            )
+        elif kind == "message_stop":
+            return
+
+
+def _sse(payload: dict[str, Any]) -> bytes:
+    return f"data: {json.dumps(payload)}\n\n".encode()
+
+
+async def restored_stream(
+    upstream: Upstream,
+    response: httpx.Response,
+    *,
+    client: httpx.AsyncClient,
+    model: str,
+    placeholders: dict[str, str],
+    extension: dict[str, Any],
+    restore: bool = True,
+    on_done: Callable[[str], None] | None = None,
+) -> AsyncIterator[bytes]:
+    """Re-emit the provider stream as OpenAI SSE with placeholders restored."""
+    active = placeholders if restore else {}
+    content: dict[int, StreamRestorer] = {}
+    arguments: dict[tuple[int, int], StreamRestorer] = {}
+    outcome = "allow"
+    first = True
+
+    def flush_choice(index: int) -> tuple[str, list[dict[str, Any]]]:
+        text = content.pop(index).flush() if index in content else ""
+        calls: list[dict[str, Any]] = []
+        for key in [k for k in arguments if k[0] == index]:
+            rest = arguments.pop(key).flush()
+            if rest:
+                calls.append({"index": key[1], "function": {"arguments": rest}})
+        return text, calls
+
+    chunks = (
+        _anthropic_chunks(response, model)
+        if upstream.kind == "anthropic"
+        else _openai_chunks(response)
+    )
+    try:
+        async for chunk in chunks:
+            for choice in chunk.get("choices") or []:
+                index = int(choice.get("index", 0))
+                delta = choice.get("delta") or {}
+                if isinstance(delta.get("content"), str):
+                    restorer = content.setdefault(index, StreamRestorer(active))
+                    delta["content"] = restorer.feed(delta["content"])
+                for call in delta.get("tool_calls") or []:
+                    fn = call.get("function") or {}
+                    if isinstance(fn.get("arguments"), str):
+                        key = (index, int(call.get("index", 0)))
+                        restorer = arguments.setdefault(key, StreamRestorer(active))
+                        fn["arguments"] = restorer.feed(fn["arguments"])
+                if choice.get("finish_reason"):
+                    text, calls = flush_choice(index)
+                    if text:
+                        delta["content"] = (delta.get("content") or "") + text
+                    if calls:
+                        delta["tool_calls"] = [*(delta.get("tool_calls") or []), *calls]
+                choice["delta"] = delta
+            if first:
+                chunk["adbi_gateway"] = extension
+                first = False
+            yield _sse(chunk)
+        tail: list[dict[str, Any]] = []
+        for index in sorted({*content, *(k[0] for k in arguments)}):
+            text, calls = flush_choice(index)
+            rest: dict[str, Any] = {}
+            if text:
+                rest["content"] = text
+            if calls:
+                rest["tool_calls"] = calls
+            if rest:
+                tail.append({"index": index, "delta": rest, "finish_reason": None})
+        if tail or first:
+            final: dict[str, Any] = {
+                "object": "chat.completion.chunk",
+                "model": model,
+                "choices": tail,
+            }
+            if first:
+                final["adbi_gateway"] = extension
+            yield _sse(final)
+        yield b"data: [DONE]\n\n"
+    except GatewayError as exc:
+        outcome = "error"
+        yield _sse(exc.body())
+        yield b"data: [DONE]\n\n"
+    except httpx.HTTPError as exc:
+        outcome = "error"
+        yield _sse(_network_error(exc, upstream).body())
+        yield b"data: [DONE]\n\n"
+    finally:
+        await response.aclose()
+        await client.aclose()
+        if on_done is not None:
+            on_done(outcome)
+
+
+def extension(
+    upstream: Upstream, model: str, mask: MaskResult, guardrails: dict[str, Any] | None
+) -> dict[str, Any]:
+    """``adbi_gateway`` response extension: counts only, never values."""
+    ext: dict[str, Any] = {
+        "upstream": upstream.name,
+        "model": model,
+        "masked_counts": dict(sorted(mask.counts.items())),
+        "masked_total": sum(mask.counts.values()),
+    }
+    if guardrails is not None:
+        ext["guardrails"] = guardrails
+    return ext
+
+
+def input_text(messages: Sequence[dict[str, Any]]) -> str:
+    return "\n".join(_text_of(m.get("content")) for m in messages)
