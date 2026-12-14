@@ -1,1 +1,104 @@
-export const FR_RETENTION: Record<string, string> = {};
+export const FR_RETENTION: Record<string, string> = {
+  "Data retention": "Conservation des données",
+  "Retention rules, automatic purge and right-to-erasure requests.":
+    "Règles de conservation, purge automatique et demandes de droit à l'effacement.",
+  "Retention rules": "Règles de conservation",
+  "Erasure requests": "Demandes d'effacement",
+  "Review tasks": "Tâches de revue",
+  "Extraction results": "Résultats d'extraction",
+  "Batch jobs": "Traitements par lots",
+  "Agent runs": "Exécutions d'agents",
+  "Usage records": "Relevés d'utilisation",
+  "Benchmark artifacts": "Artefacts de benchmark",
+  "Workflow runs": "Exécutions de workflows",
+  "Search collections": "Collections de recherche",
+  "Audit events": "Événements d'audit",
+  "Anonymization vault": "Coffre d'anonymisation",
+  "Human review tasks, their corrections and OCR evidence.":
+    "Tâches de revue humaine, leurs corrections et preuves OCR.",
+  "Extraction outputs and the extraction audit log.":
+    "Sorties d'extraction et journal d'audit des extractions.",
+  "Batch extraction jobs, their items, input documents and result files.":
+    "Extractions par lots, leurs éléments, documents d'entrée et fichiers de résultats.",
+  "Captured agent conversations and their evaluator verdicts.":
+    "Conversations d'agents capturées et verdicts des évaluateurs.",
+  "Per-request usage ledger (tokens, latency, tool calls).":
+    "Registre d'utilisation par requête (jetons, latence, appels d'outils).",
+  "Benchmark runs and their stored artifacts (reports, predictions).":
+    "Exécutions de benchmark et artefacts stockés (rapports, prédictions).",
+  "Workflow run history with step inputs and outputs.":
+    "Historique des exécutions de workflows avec entrées et sorties des étapes.",
+  "Documents and chunks indexed into search collections.":
+    "Documents et fragments indexés dans les collections de recherche.",
+  "AI Security decision log (counts only, no content).":
+    "Journal des décisions AI Security (compteurs uniquement, aucun contenu).",
+  "Reversible anonymization mappings (encrypted, short-lived).":
+    "Correspondances d'anonymisation réversibles (chiffrées, de courte durée).",
+  Email: "E-mail",
+  Phone: "Téléphone",
+  "Full name": "Nom complet",
+  "Customer ID": "Identifiant client",
+  "Kept forever": "Conservé indéfiniment",
+  "Legal hold": "Conservation légale",
+  "Not available": "Indisponible",
+  "An operator key is required to change retention or erase data.":
+    "Une clé opérateur est requise pour modifier la conservation ou effacer des données.",
+  "Data class": "Classe de données",
+  Items: "Éléments",
+  "Oldest item": "Élément le plus ancien",
+  "{n} days": "{n} jours",
+  "Keep for": "Conserver",
+  Forever: "Indéfiniment",
+  "Last purge": "Dernière purge",
+  Never: "Jamais",
+  "Stored items": "Éléments stockés",
+  "Classes with a retention period": "Classes avec une durée de conservation",
+  "Legal holds": "Conservations légales",
+  "Purge complete: {n} items deleted.": "Purge terminée : {n} éléments supprimés.",
+  "data classes": "classes de données",
+  "Preview purge": "Aperçu de la purge",
+  "Save rules": "Enregistrer les règles",
+  "Unsaved changes. Save the rules before previewing a purge.":
+    "Modifications non enregistrées. Enregistrez les règles avant l'aperçu de la purge.",
+  "No data classes": "Aucune classe de données",
+  "A daily job applies these rules. Without a retention period data is kept forever; a legal hold always wins over the period.":
+    "Une tâche quotidienne applique ces règles. Sans durée de conservation, les données sont conservées indéfiniment ; une conservation légale prévaut toujours sur la durée.",
+  "Purge preview": "Aperçu de la purge",
+  "Nothing has been deleted yet.": "Rien n'a encore été supprimé.",
+  "Purge {n} items": "Purger {n} éléments",
+  "{n} older than {days} days": "{n} de plus de {days} jours",
+  Request: "Demande",
+  "Awaiting review": "En attente de revue",
+  Erased: "Effacé",
+  Identifiers: "Identifiants",
+  "Items found": "Éléments trouvés",
+  "Erased on": "Effacé le",
+  requests: "demandes",
+  "New erasure request": "Nouvelle demande d'effacement",
+  "No erasure requests yet": "Aucune demande d'effacement",
+  "Search every store for a data subject, review what was found, then erase it and keep the certificate.":
+    "Recherchez une personne dans tous les stockages, vérifiez ce qui a été trouvé, puis effacez-le et conservez le certificat.",
+  "Search all data": "Rechercher dans toutes les données",
+  "Erase {n} items": "Effacer {n} éléments",
+  "Download certificate": "Télécharger le certificat",
+  Done: "Terminé",
+  "Review findings": "Vérifier les résultats",
+  "Erasure certificate": "Certificat d'effacement",
+  "Right to erasure (GDPR art. 17)": "Droit à l'effacement (RGPD art. 17)",
+  "Enter what identifies the person. Emails and phone numbers are matched in normalized form; the values are only hashed, never stored.":
+    "Saisissez ce qui identifie la personne. Les e-mails et numéros de téléphone sont comparés sous forme normalisée ; les valeurs sont uniquement hachées, jamais stockées.",
+  "Identifier type": "Type d'identifiant",
+  "Identifier value": "Valeur de l'identifiant",
+  "Remove identifier": "Retirer l'identifiant",
+  "Add identifier": "Ajouter un identifiant",
+  "I understand that erasure is irreversible. Classes under a legal hold are kept.":
+    "Je comprends que l'effacement est irréversible. Les classes sous conservation légale sont conservées.",
+  Redact: "Masquer",
+  Delete: "Supprimer",
+  Certificate: "Certificat",
+  Issued: "Émis le",
+  Operator: "Opérateur",
+  "Items erased": "Éléments effacés",
+  "{erased} of {found} erased": "{erased} sur {found} effacés",
+  "Retained under legal hold: {classes}": "Conservé sous conservation légale : {classes}",
+};

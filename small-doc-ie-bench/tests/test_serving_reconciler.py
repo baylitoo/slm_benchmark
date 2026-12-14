@@ -823,6 +823,7 @@ def test_role_partition_is_disjoint_and_complete() -> None:
         "benchmark-run",
         "studio-runs-gc",
         "agent-run-evaluate",
+        "security-retention-purge",
     }
     assert serving_ids.isdisjoint(worker_ids)
     assert ids(fn.functions) == serving_ids | worker_ids

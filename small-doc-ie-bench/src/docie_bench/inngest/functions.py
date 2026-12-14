@@ -2447,12 +2447,15 @@ async def evaluate_agent_run_job(ctx: inngest.Context) -> dict[str, Any]:
 # Seed lives on `serving` too: it writes multi-GB blobs into the store the
 # serving service deploys from, and keeping every store/lifecycle writer on
 # the single replica keeps the write topology trivial.
+from docie_bench.platform.security.retention_functions import retention_functions  # noqa: E402
+
 worker_functions = [
     extract_document,
     batch_extract_job,
     run_benchmark_job,
     gc_studio_runs_job,
     evaluate_agent_run_job,
+    *retention_functions,
 ]
 
 serving_functions = [
