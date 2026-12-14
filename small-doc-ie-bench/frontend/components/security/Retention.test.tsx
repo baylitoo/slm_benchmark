@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Retention } from "@/components/security/Retention";
 import type {
@@ -7,14 +7,14 @@ import type {
   RetentionRules,
 } from "@/lib/api/security_retention";
 
-const getRetentionRules = vi.fn<() => Promise<RetentionRules>>();
+const getRetentionRules = vi.fn<(tenant?: string) => Promise<RetentionRules>>();
 const previewPurge = vi.fn<() => Promise<PurgeResult>>();
 const runPurge = vi.fn<() => Promise<PurgeResult>>();
 const listErasureRequests = vi.fn<() => Promise<ErasureRequest[]>>();
 
 vi.mock("@/lib/api/security_retention", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/api/security_retention")>()),
-  getRetentionRules: () => getRetentionRules(),
+  getRetentionRules: (tenant?: string) => getRetentionRules(tenant),
   previewPurge: () => previewPurge(),
   runPurge: () => runPurge(),
   listErasureRequests: () => listErasureRequests(),
@@ -108,6 +108,25 @@ describe("Retention", () => {
     fireEvent.click(screen.getByText("Purge 7 items"));
     expect(await screen.findByText("Purge complete: 7 items deleted.")).toBeInTheDocument();
     expect(runPurge).toHaveBeenCalledTimes(1);
+  });
+
+  it("ignores a late rules response for the previous tenant", async () => {
+    let resolveFirst: (r: RetentionRules) => void = () => undefined;
+    getRetentionRules.mockImplementation((tenant) =>
+      tenant === "globex"
+        ? Promise.resolve({ tenant_id: "globex", classes: [RULES.classes[0]] })
+        : new Promise((resolve) => {
+            resolveFirst = resolve;
+          }),
+    );
+    render(<Retention active />);
+    const input = screen.getByLabelText("Tenant");
+    fireEvent.change(input, { target: { value: "globex" } });
+    fireEvent.blur(input);
+    expect(await screen.findByText("Extraction results")).toBeInTheDocument();
+
+    await act(async () => resolveFirst(RULES));
+    expect(screen.queryByText("Agent runs")).not.toBeInTheDocument();
   });
 
   it("shows the erasure empty state", async () => {

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Download, Eraser, Plus, ShieldCheck, Trash2 } from "lucide-react";
 import { PageHeader } from "../patterns/PageHeader";
 import { ResultLine } from "../patterns/ResultLine";
@@ -171,17 +171,34 @@ function RulesPanel({ active, tenant }: { active: boolean; tenant?: string }) {
   const [previewing, setPreviewing] = useState(false);
   const [purging, setPurging] = useState(false);
   const [purged, setPurged] = useState<PurgeResult | null>(null);
+  // Responses for a tenant that is no longer selected are dropped, so rules
+  // shown (and saved) always belong to the current target.
+  const tenantRef = useRef(tenant);
 
   const load = useCallback(() => {
+    const requested = tenant;
     setLoading(true);
-    getRetentionRules(tenant)
+    getRetentionRules(requested)
       .then((r) => {
+        if (tenantRef.current !== requested) return;
         setRules(r);
         setDrafts(draftsFrom(r));
         setError(null);
       })
-      .catch((e: unknown) => setError(e))
-      .finally(() => setLoading(false));
+      .catch((e: unknown) => {
+        if (tenantRef.current === requested) setError(e);
+      })
+      .finally(() => {
+        if (tenantRef.current === requested) setLoading(false);
+      });
+  }, [tenant]);
+
+  useEffect(() => {
+    tenantRef.current = tenant;
+    setRules(null);
+    setDrafts({});
+    setPreview(null);
+    setPurged(null);
   }, [tenant]);
 
   useEffect(() => {
@@ -204,6 +221,7 @@ function RulesPanel({ active, tenant }: { active: boolean; tenant?: string }) {
 
   async function save() {
     if (!rules) return;
+    const target = tenant;
     setSaving(true);
     setActionError(null);
     try {
@@ -213,8 +231,9 @@ function RulesPanel({ active, tenant }: { active: boolean; tenant?: string }) {
           keep_days: drafts[c.name].keep === "forever" ? null : Number(drafts[c.name].keep),
           legal_hold: drafts[c.name].legal_hold,
         })),
-        tenant,
+        target,
       );
+      if (tenantRef.current !== target) return;
       setRules(next);
       setDrafts(draftsFrom(next));
     } catch (e) {
