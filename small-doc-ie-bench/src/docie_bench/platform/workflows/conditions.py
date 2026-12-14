@@ -14,9 +14,9 @@ Grammar (lowest to highest precedence)::
     value   := {{ path }} | "string" | 'string' | number | true | false | null
              | bare words | "[" value ("," value)* "]" | "(" or ")"
 
-A ``{{ path }}`` is one value with its own type: its content is never parsed,
-so a step output cannot change the shape of the condition. Bare words are a
-string (``allow``, ``purchase order``).
+A condition reads at least one ``{{ path }}``. A reference is one value with
+its own type: its content is never parsed, so a step output cannot change the
+shape of the condition. Bare words are a string (``allow``, ``purchase order``).
 
 Truthiness: ``null``, ``false``, ``0``, empty strings, lists and objects, and
 the strings ``false``, ``no``, ``off``, ``0``, ``null``, ``none`` are false.
@@ -213,7 +213,12 @@ def parse(text: str) -> Node:
         raise ConditionError("the condition is empty")
     if len(text) > _MAX_CHARS:
         raise ConditionError(f"the condition is longer than {_MAX_CHARS} characters")
-    return _Parser(_tokens(text)).parse()
+    node = _Parser(_tokens(text)).parse()
+    if not references(node):
+        raise ConditionError(
+            "the condition must reference a value, e.g. {{steps.check.output.verdict}} == allow"
+        )
+    return node
 
 
 def references(node: Node) -> list[str]:

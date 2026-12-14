@@ -12,7 +12,12 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, text
 
 from docie_bench.api import app
-from docie_bench.platform.workflows import conditions, run_store, step_runners
+from docie_bench.platform.workflows import (
+    conditions,
+    inngest_functions,
+    run_store,
+    step_runners,
+)
 from docie_bench.platform.workflows.contracts import WorkflowSpec
 from docie_bench.platform.workflows.dry_run import mask_secrets
 from docie_bench.platform.workflows.executor import execute
@@ -159,7 +164,7 @@ def test_condition_grammar(when: str, values: dict[str, Any], expected: bool) ->
 
 @pytest.mark.parametrize(
     "when",
-    ["", "{{v}} ==", "{{v}} == allow)", "{{ v", "{{v}} === x", "[{{v}}", "{{v}} and", "{{v}} = x"],
+    ["", "{{v}} ==", "{{v}} == allow)", "{{ v", "{{v}} === x", "[{{v}}", "{{v}} = x", "allow"],
 )
 def test_malformed_conditions_are_rejected(when: str) -> None:
     with pytest.raises(conditions.ConditionError):
@@ -353,6 +358,62 @@ def test_dry_run_never_calls_a_write_runner_and_stays_out_of_the_default_list(cl
     assert listed[0]["dry_run"] is False
     everything = http.get("/v1/workflows/runs", params={"include_dry_runs": "true"}).json()
     assert {r["id"] for r in everything} == {real["run_id"], started.json()["run_id"]}
+
+
+class _FakeCtx:
+    """An Inngest ``ctx``: steps run at once, a group runs its steps together
+    and hands the results back in reverse."""
+
+    def __init__(self, data: dict[str, Any]) -> None:
+        self.event = type("Event", (), {"data": data})()
+        self.step = self
+        self.group = self
+        self.step_ids: list[str] = []
+        self.groups: list[int] = []
+
+    async def run(self, step_id: str, fn: Any) -> Any:
+        self.step_ids.append(step_id)
+        return await fn()
+
+    async def parallel(self, callables: tuple[Any, ...]) -> tuple[Any, ...]:
+        self.groups.append(len(callables))
+        return tuple(reversed(await asyncio.gather(*(call() for call in callables))))
+
+
+def test_durable_job_groups_a_wave_and_keeps_the_dry_run_of_its_event(client) -> None:
+    _, recorder = client
+    spec = {
+        "name": "contract-review",
+        "steps": [
+            {"id": "extract", "kind": "extract", "needs": [], "params": {"prompt": "extract"}},
+            {"id": "left", "kind": "chat", "needs": ["extract"], "params": {"prompt": "left"}},
+            {"id": "right", "kind": "chat", "needs": ["extract"], "params": {"prompt": "right"}},
+            {
+                "id": "notify",
+                "kind": "http",
+                "needs": ["left", "right"],
+                "params": {"url": "https://hooks.example.com/in", "prompt": "notify"},
+            },
+        ],
+    }
+    ctx = _FakeCtx(
+        {"workflow": "contract-review", "spec": spec, "tenant_id": "acme", "dry_run": True}
+    )
+    handler: Any = inngest_functions.run_workflow_job._handler
+    result = asyncio.run(handler(ctx))
+    assert result["status"] == "succeeded"
+    assert ctx.step_ids == ["prepare", "step-extract", "step-left", "step-right"]
+    assert ctx.groups == [2]
+    run = run_store.get_run(result["run_id"])
+    assert run is not None
+    assert run.dry_run is True
+    assert _statuses(run) == {
+        "extract": "succeeded",
+        "left": "succeeded",
+        "right": "succeeded",
+        "notify": "skipped",
+    }
+    assert "notify" not in recorder.ran
 
 
 def test_a_run_table_created_before_dry_runs_gains_the_column(tmp_path: Path) -> None:

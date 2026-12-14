@@ -341,8 +341,9 @@ async def execute(
                 raws: Sequence[Any] = [await calls[0]()]
             else:
                 raws = await (run_batch or _together)(calls)
-            for step, raw in zip(to_run, raws, strict=True):
-                outcomes[step.id] = StepOutcome.model_validate(raw)
+            # Keyed by id: a batch may hand results back in another order.
+            for outcome in (StepOutcome.model_validate(raw) for raw in raws):
+                outcomes[outcome.id] = outcome
         wave = [outcomes[s.id] for s in ready if s.id in outcomes]
         settled.update({outcome.id: outcome for outcome in wave})
         run = run.model_copy(update={"steps": [*run.steps, *wave]})
