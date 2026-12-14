@@ -42,28 +42,31 @@ def list_products() -> list[ProductView]:
     return PRODUCTS
 
 
+# Order matters: modules with static paths under /v1/workflows (runs,
+# schedules, triggers, templates, connectors, steps) mount before the
+# definitions module, whose /v1/workflows/{name} would otherwise capture them.
 for _module in (
     parse_api,
     chunk_api,
     embed_api,
-    pii_api,
-    anonymize_api,
-    guardrails_api,
-    audit_api,
-    definitions_api,
-    runs_api,
-    schedules_api,
     search_api,
     classify_api,
     tables_api,
     transform_api,
+    pii_api,
+    anonymize_api,
+    guardrails_api,
+    audit_api,
     redact_api,
     gateway_api,
     policies_api,
     verify_api,
+    runs_api,
+    schedules_api,
     triggers_api,
     templates_api,
     connectors_api,
+    definitions_api,
     savings_api,
 ):
     platform_router.include_router(_module.router)

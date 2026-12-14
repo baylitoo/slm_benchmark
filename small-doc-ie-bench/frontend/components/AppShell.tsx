@@ -146,7 +146,7 @@ export function AppShell() {
                   {id === "fleet" && <Fleet active={active === "fleet"} />}
                   {id === "routing" && <Routing active={active === "routing"} />}
                   {id === "api-keys" && <ApiKeys active={active === "api-keys"} />}
-                  {id === "home" && <Home onNavigate={onNavigate} />}
+                  {id === "home" && <Home active={active === "home"} onNavigate={onNavigate} />}
                   {id === "documents" && (
                     <Documents active={active === "documents"} view={viewFor(id)} onNavigate={onNavigate} />
                   )}
