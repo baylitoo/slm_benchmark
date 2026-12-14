@@ -1,0 +1,13 @@
+From: Julien Bonnet <julien.bonnet@example.com>
+To: helpdesk@example.com
+Date: Wed, 04 Nov 2026 08:03:00 +0000
+Subject: Locked out of my account
+
+Hi team,
+
+Since this morning I cannot log in; the portal says my account is locked after a login from 203.0.113.19, which was not me.
+My username is julien.bonnet@example.com and my date of birth is 1981-12-13 if you need to verify.
+Please call me back on +33 6 39 98 85 36.
+
+Thanks,
+Julien Bonnet

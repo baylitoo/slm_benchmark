@@ -1,7 +1,15 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { CheckCircle2, Circle, CircleSlash, History, Loader2, XCircle } from "lucide-react";
+import {
+  CheckCircle2,
+  Circle,
+  CircleSlash,
+  History,
+  Loader2,
+  Minus,
+  XCircle,
+} from "lucide-react";
 import { cn } from "@/lib/cn";
 import { useI18n } from "@/lib/i18n";
 import { usePolling } from "@/lib/usePolling";
@@ -13,19 +21,21 @@ import {
   type WorkflowRun,
   type WorkflowRunStatus,
   type WorkflowStepResult,
+  type WorkflowStepStatus,
 } from "@/lib/api/workflow_runs";
-import { Alert, Badge, Button, Select, Sheet, TextInput, type BadgeTone } from "../ui";
+import { Alert, Badge, Button, Checkbox, Select, Sheet, TextInput, type BadgeTone } from "../ui";
 import { PageHeader } from "../patterns/PageHeader";
 import { Toolbar } from "../patterns/Toolbar";
 import { ResultLine } from "../patterns/ResultLine";
 import { Table, type Column } from "../patterns/Table";
 
-const STATUS_TONES: Record<WorkflowRunStatus, BadgeTone> = {
+const STATUS_TONES: Record<WorkflowStepStatus, BadgeTone> = {
   queued: "neutral",
   running: "info",
   succeeded: "ok",
   failed: "err",
   cancelled: "warn",
+  skipped: "neutral",
 };
 
 const STATUSES: WorkflowRunStatus[] = ["queued", "running", "succeeded", "failed", "cancelled"];
@@ -49,8 +59,13 @@ function formatWhen(value: string): string {
   return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
 }
 
-function StatusBadge({ status }: { status: WorkflowRunStatus }) {
+function StatusBadge({ status }: { status: WorkflowStepStatus }) {
   return <Badge tone={STATUS_TONES[status] ?? "neutral"}>{status}</Badge>;
+}
+
+function isSimulated(step: WorkflowStepResult): boolean {
+  const output = step.output as { simulated?: unknown } | null | undefined;
+  return step.status === "skipped" && output?.simulated === true;
 }
 
 export function Runs({ active }: { active: boolean }) {
@@ -58,16 +73,17 @@ export function Runs({ active }: { active: boolean }) {
   const [workflow, setWorkflow] = useState("");
   const [status, setStatus] = useState<WorkflowRunStatus | "">("");
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [includeDryRuns, setIncludeDryRuns] = useState(false);
 
   const runs = usePolling(
-    () => listWorkflowRuns({ workflow: workflow.trim() || undefined, status }),
+    () => listWorkflowRuns({ workflow: workflow.trim() || undefined, status, includeDryRuns }),
     4000,
     active,
   );
   const { refresh } = runs;
   useEffect(() => {
     refresh();
-  }, [workflow, status, refresh]);
+  }, [workflow, status, includeDryRuns, refresh]);
 
   const rows = runs.data ?? [];
   const running = rows.filter((r) => isActive(r.status)).length;
@@ -83,7 +99,12 @@ export function Runs({ active }: { active: boolean }) {
       {
         key: "workflow",
         header: "Workflow",
-        render: (r) => <span className="font-medium text-foreground">{r.workflow}</span>,
+        render: (r) => (
+          <span className="inline-flex items-center gap-2">
+            <span className="font-medium text-foreground">{r.workflow}</span>
+            {r.dry_run && <Badge tone="neutral">Test run</Badge>}
+          </span>
+        ),
         sortAccessor: (r) => r.workflow,
       },
       {
@@ -118,7 +139,7 @@ export function Runs({ active }: { active: boolean }) {
     [t],
   );
 
-  const filtered = Boolean(workflow || status);
+  const filtered = Boolean(workflow || status || includeDryRuns);
 
   return (
     <div>
@@ -130,6 +151,7 @@ export function Runs({ active }: { active: boolean }) {
         onReset={() => {
           setWorkflow("");
           setStatus("");
+          setIncludeDryRuns(false);
         }}
         resetDisabled={!filtered}
       >
@@ -153,6 +175,11 @@ export function Runs({ active }: { active: boolean }) {
             </option>
           ))}
         </Select>
+        <Checkbox
+          label="Include test runs"
+          checked={includeDryRuns}
+          onChange={(e) => setIncludeDryRuns(e.target.checked)}
+        />
         {running > 0 && (
           <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
             <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -256,6 +283,7 @@ function RunSheet({
               </p>
             </div>
             <div className="flex shrink-0 items-center gap-2">
+              {run.dry_run && <Badge tone="neutral">Test run</Badge>}
               <StatusBadge status={run.status} />
               {isActive(run.status) && (
                 <Button
@@ -313,35 +341,53 @@ function RunSheet({
   );
 }
 
-const STEP_ICONS: Record<WorkflowRunStatus, typeof Circle> = {
+const STEP_ICONS: Record<WorkflowStepStatus, typeof Circle> = {
   queued: Circle,
   running: Loader2,
   succeeded: CheckCircle2,
   failed: XCircle,
   cancelled: CircleSlash,
+  skipped: Minus,
 };
 
-const STEP_ICON_TONES: Record<WorkflowRunStatus, string> = {
+const STEP_ICON_TONES: Record<WorkflowStepStatus, string> = {
   queued: "text-muted-foreground",
   running: "text-accent animate-spin",
   succeeded: "text-emerald-600 dark:text-emerald-400",
   failed: "text-rose-600 dark:text-rose-400",
   cancelled: "text-amber-600 dark:text-amber-400",
+  skipped: "text-muted-foreground",
 };
 
 function StepItem({ step, last }: { step: WorkflowStepResult; last: boolean }) {
+  const { t } = useI18n();
   const Icon = STEP_ICONS[step.status] ?? Circle;
+  const simulated = isSimulated(step);
   return (
     <li className="relative flex gap-3 pb-4">
       {!last && <span className="absolute left-[9px] top-6 h-full w-px bg-border" aria-hidden />}
       <Icon className={cn("relative mt-0.5 h-5 w-5 shrink-0", STEP_ICON_TONES[step.status])} />
       <div className="min-w-0 flex-1 space-y-2">
         <div className="flex items-center justify-between gap-2">
-          <span className="font-mono text-sm text-foreground">{step.id}</span>
-          <span className="text-xs tabular-nums text-muted-foreground">
-            {formatDuration(step.started_at, step.finished_at)}
+          <span className="flex min-w-0 items-center gap-2">
+            <span className="truncate font-mono text-sm text-foreground">{step.id}</span>
+            {step.status === "skipped" && (
+              <Badge tone={simulated ? "info" : "neutral"}>
+                {simulated ? "simulated" : "skipped"}
+              </Badge>
+            )}
           </span>
+          {step.status !== "skipped" && (
+            <span className="text-xs tabular-nums text-muted-foreground">
+              {formatDuration(step.started_at, step.finished_at)}
+            </span>
+          )}
         </div>
+        {step.status === "skipped" && (
+          <p className="text-xs text-muted-foreground">
+            {step.reason ?? t("This step did not run.")}
+          </p>
+        )}
         {step.error && <Alert tone="err">{step.error}</Alert>}
         {step.output !== undefined && step.output !== null && (
           <JsonBlock label="Output" value={step.output} />

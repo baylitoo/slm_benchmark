@@ -29,6 +29,8 @@ class StartRunRequest(BaseModel):
     # A WorkflowSpec to run without saving it; wins over the saved definition.
     spec: dict[str, Any] | None = None
     trigger: Literal["manual", "api"] = "api"
+    # Steps that write outside the platform are simulated, not sent.
+    dry_run: bool = False
 
 
 class StartRunResponse(BaseModel):
@@ -73,7 +75,11 @@ async def start_run(
         )
     try:
         record = run_store.create_run(
-            workflow=name, inputs=payload.input, trigger=payload.trigger, tenant_id=tenant.tenant_id
+            workflow=name,
+            inputs=payload.input,
+            trigger=payload.trigger,
+            tenant_id=tenant.tenant_id,
+            dry_run=payload.dry_run,
         )
     except run_store.RunStoreUnavailableError as exc:
         raise _unavailable(exc) from exc
@@ -81,7 +87,12 @@ async def start_run(
     if _inngest_configured():
         from docie_bench.inngest.client import inngest_client
 
-        request = RunRequest(workflow=name, input=payload.input, trigger=payload.trigger)
+        request = RunRequest(
+            workflow=name,
+            input=payload.input,
+            trigger=payload.trigger,
+            dry_run=payload.dry_run,
+        )
         data = {
             **request.model_dump(mode="json"),
             "run_id": record.id,
@@ -106,10 +117,16 @@ def list_runs(
     workflow: str | None = None,
     status: RunStatus | None = None,
     limit: int = Query(100, ge=1, le=500),
+    include_dry_runs: bool = False,
 ) -> list[RunRecord]:
+    """Newest first; dry runs are left out unless ``include_dry_runs`` is true."""
     try:
         return run_store.list_runs(
-            tenant_id=_scope(tenant), workflow=workflow, status=status, limit=limit
+            tenant_id=_scope(tenant),
+            workflow=workflow,
+            status=status,
+            limit=limit,
+            include_dry_runs=include_dry_runs,
         )
     except run_store.RunStoreUnavailableError as exc:
         raise _unavailable(exc) from exc

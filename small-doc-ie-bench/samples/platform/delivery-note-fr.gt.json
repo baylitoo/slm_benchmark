@@ -1,0 +1,93 @@
+{
+  "id": "delivery-note-fr",
+  "document_type": "delivery_note",
+  "language": "fr",
+  "synthetic": true,
+  "seed": 723,
+  "file": "delivery-note-fr.pdf",
+  "fields": {
+    "delivery_note_number": "BL-2026-1306",
+    "ship_date": "2026-11-15",
+    "po_number": "BC-2026-2676",
+    "carrier": "Transports Exemple",
+    "receiver": "Mathis Moreau",
+    "lines": [
+      {
+        "description": "Frais de déplacement",
+        "ordered": 5,
+        "delivered": 5,
+        "backorder": 0
+      },
+      {
+        "description": "Formation sur site (journée)",
+        "ordered": 4,
+        "delivered": 4,
+        "backorder": 0
+      },
+      {
+        "description": "Ouvrage technique « Réseaux »",
+        "ordered": 6,
+        "delivered": 6,
+        "backorder": 0
+      }
+    ]
+  },
+  "tables": [
+    {
+      "columns": [
+        "Article",
+        "Commandé",
+        "Livré",
+        "Reliquat"
+      ],
+      "rows": [
+        [
+          "Frais de déplacement",
+          "5",
+          "5",
+          "0"
+        ],
+        [
+          "Formation sur site (journée)",
+          "4",
+          "4",
+          "0"
+        ],
+        [
+          "Ouvrage technique « Réseaux »",
+          "6",
+          "6",
+          "0"
+        ]
+      ]
+    }
+  ],
+  "pii": [
+    {
+      "type": "SIRET",
+      "value": "927 076 802 73256",
+      "start": 66,
+      "end": 83
+    },
+    {
+      "type": "PHONE",
+      "value": "01 99 00 21 75",
+      "start": 117,
+      "end": 131
+    },
+    {
+      "type": "EMAIL",
+      "value": "contact.delorme@example.fr",
+      "start": 134,
+      "end": 160
+    },
+    {
+      "type": "PERSON",
+      "value": "Mathis Moreau",
+      "start": 503,
+      "end": 516
+    }
+  ],
+  "text": "Groupe Delorme SAS\n34 allée des Peupliers, 33000 Bordeaux\nSIRET : 927 076 802 73256\nTVA intracom. FR52927076802\nTél. 01 99 00 21 75 - contact.delorme@example.fr\nBON DE LIVRAISON N° BL-2026-1306\nDate d'expédition : 15/11/2026\nRéférence commande : BC-2026-2676\nTransporteur : Transports Exemple\nLivré à\nSociété Lemaire SAS\n17 avenue des Acacias, 69003 Lyon\nArticle\nCommandé\nLivré\nReliquat\nFrais de déplacement\n5\n5\n0\nFormation sur site (journée)\n4\n4\n0\nOuvrage technique « Réseaux »\n6\n6\n0\nRéceptionné par : Mathis Moreau\nSignature : ____________________\nDocument fictif - toutes les données sont synthétiques.",
+  "page_count": 1
+}

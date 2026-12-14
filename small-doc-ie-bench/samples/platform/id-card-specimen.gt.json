@@ -1,0 +1,53 @@
+{
+  "id": "id-card-specimen",
+  "document_type": "id_card",
+  "language": "fr",
+  "synthetic": true,
+  "seed": 723,
+  "file": "id-card-specimen.png",
+  "fields": {
+    "last_name": "FOURNIER",
+    "first_names": "Lucas",
+    "sex": "M",
+    "date_of_birth": "1987-01-20",
+    "place_of_birth": "Nantes",
+    "document_number": "GCJ0ESS08",
+    "expiry_date": "2032-01-20",
+    "address": "8 avenue des Acacias, 44000 Nantes",
+    "specimen": true
+  },
+  "tables": [],
+  "pii": [
+    {
+      "type": "PERSON",
+      "value": "FOURNIER",
+      "start": 53,
+      "end": 61
+    },
+    {
+      "type": "PERSON",
+      "value": "Lucas",
+      "start": 74,
+      "end": 79
+    },
+    {
+      "type": "DATE_OF_BIRTH",
+      "value": "20/01/1987",
+      "start": 100,
+      "end": 110
+    },
+    {
+      "type": "ID_DOCUMENT_NUMBER",
+      "value": "GCJ0ESS08",
+      "start": 139,
+      "end": 148
+    },
+    {
+      "type": "ADDRESS",
+      "value": "8 avenue des Acacias, 44000 Nantes",
+      "start": 182,
+      "end": 216
+    }
+  ],
+  "text": "REPUBLIQUE FICTIVE - CARTE D'IDENTITE\nSPECIMEN\nNom : FOURNIER\nPrenom(s) : Lucas\nSexe : M\nNe(e) le : 20/01/1987\na : Nantes\nNo du document : GCJ0ESS08\nExpire le : 20/01/2032\nAdresse : 8 avenue des Acacias, 44000 Nantes\nSpecimen fictif - aucune valeur legale. Donnees synthetiques."
+}

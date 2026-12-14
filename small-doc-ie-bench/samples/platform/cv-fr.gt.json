@@ -1,0 +1,61 @@
+{
+  "id": "cv-fr",
+  "document_type": "cv",
+  "language": "fr",
+  "synthetic": true,
+  "seed": 723,
+  "file": "cv-fr.pdf",
+  "fields": {
+    "name": "Camille Rousseau",
+    "email": "camille.rousseau@example.fr",
+    "phone": "06 39 98 41 89",
+    "address": "53 rue des Tilleuls, 75011 Paris",
+    "date_of_birth": "1989-07-03",
+    "current_title": "Cheffe de projet data",
+    "skills": [
+      "Python",
+      "SQL",
+      "dbt",
+      "Power BI"
+    ],
+    "languages": [
+      "anglais",
+      "espagnol"
+    ]
+  },
+  "tables": [],
+  "pii": [
+    {
+      "type": "PERSON",
+      "value": "Camille Rousseau",
+      "start": 0,
+      "end": 16
+    },
+    {
+      "type": "ADDRESS",
+      "value": "53 rue des Tilleuls, 75011 Paris",
+      "start": 39,
+      "end": 71
+    },
+    {
+      "type": "PHONE",
+      "value": "06 39 98 41 89",
+      "start": 72,
+      "end": 86
+    },
+    {
+      "type": "EMAIL",
+      "value": "camille.rousseau@example.fr",
+      "start": 89,
+      "end": 116
+    },
+    {
+      "type": "DATE_OF_BIRTH",
+      "value": "03/07/1989",
+      "start": 124,
+      "end": 134
+    }
+  ],
+  "text": "Camille Rousseau\nCheffe de projet data\n53 rue des Tilleuls, 75011 Paris\n06 39 98 41 89 - camille.rousseau@example.fr\nNée le 03/07/1989\nlinkedin.example.com/in/camille-rousseau\nEXPÉRIENCE\n2022 - aujourd'hui\nResponsable data, Groupe Fictif Industries (Lyon)\nPilotage d'une équipe de 6 personnes ; mise en place d'une chaîne d'extraction documentaire.\n2018 - 2022\nAnalyste BI, Société Démo Services (Nantes)\nTableaux de bord financiers, automatisation du rapprochement des factures fournisseurs.\n2016 - 2018\nConsultant(e) junior, Cabinet Exemple Conseil (Paris)\nAudit de processus achats pour des clients de la distribution.\nFORMATION\n2016\nMaster Ingénierie des données, Université Exemple\n2014\nLicence Mathématiques appliquées\nCOMPÉTENCES\nPython, SQL, dbt, Power BI ; gestion de projet agile ; anglais courant (C1), espagnol (B2).\nDocument fictif - toutes les données sont synthétiques.",
+  "page_count": 1
+}

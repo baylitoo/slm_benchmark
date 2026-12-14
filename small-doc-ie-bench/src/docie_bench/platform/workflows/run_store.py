@@ -12,7 +12,8 @@ import threading
 import uuid
 from typing import Any
 
-from sqlalchemy import JSON, DateTime, String, Table, select, update
+from sqlalchemy import JSON, Boolean, DateTime, String, Table, select, update
+from sqlalchemy import inspect as sa_inspect
 from sqlalchemy import text as sa_text
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Mapped, Session, mapped_column
@@ -44,6 +45,8 @@ class WorkflowRunRow(Base):
     schedule_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
     input_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
     steps_json: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list)
+    # NULL on rows written before the column existed: not a dry run.
+    dry_run: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=False)
     created_at: Mapped[dt.datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, index=True
     )
@@ -77,6 +80,15 @@ def ensure_workflow_run_table(engine: Engine) -> None:
             connection.execute(CreateTable(table, if_not_exists=True))
             for index in table.indexes:
                 connection.execute(CreateIndex(index, if_not_exists=True))
+        # A table created before dry runs existed has no such column.
+        if engine.dialect.name == "postgresql":
+            connection.execute(
+                sa_text("ALTER TABLE workflow_runs ADD COLUMN IF NOT EXISTS dry_run BOOLEAN")
+            )
+        elif "dry_run" not in {
+            column["name"] for column in sa_inspect(connection).get_columns("workflow_runs")
+        }:
+            connection.execute(sa_text("ALTER TABLE workflow_runs ADD COLUMN dry_run BOOLEAN"))
 
 
 def _ready(session: Session | None) -> Session:
@@ -109,6 +121,7 @@ def _record(row: WorkflowRunRow) -> RunRecord:
         trigger=row.trigger,
         input=row.input_json or {},
         steps=[StepResult.model_validate(s) for s in row.steps_json or []],
+        dry_run=bool(row.dry_run),
         created_at=created,
         finished_at=_aware(row.finished_at),
     )
@@ -126,6 +139,7 @@ def create_run(
     tenant_id: str,
     schedule_id: str | None = None,
     run_id: str | None = None,
+    dry_run: bool = False,
 ) -> RunRecord:
     with session_scope() as raw:
         session = _ready(raw)
@@ -138,6 +152,7 @@ def create_run(
             schedule_id=schedule_id,
             input_json=inputs,
             steps_json=[],
+            dry_run=dry_run,
             created_at=utcnow(),
         )
         session.add(row)
@@ -162,6 +177,7 @@ def list_runs(
     workflow: str | None = None,
     status: str | None = None,
     limit: int = 100,
+    include_dry_runs: bool = True,
 ) -> list[RunRecord]:
     """Newest first."""
     with session_scope() as raw:
@@ -173,6 +189,8 @@ def list_runs(
             statement = statement.where(WorkflowRunRow.workflow == workflow)
         if status:
             statement = statement.where(WorkflowRunRow.status == status)
+        if not include_dry_runs:
+            statement = statement.where(WorkflowRunRow.dry_run.is_not(True))
         rows = session.execute(
             statement.order_by(WorkflowRunRow.created_at.desc(), WorkflowRunRow.id.desc()).limit(
                 limit

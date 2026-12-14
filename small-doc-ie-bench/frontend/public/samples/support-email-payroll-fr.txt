@@ -1,0 +1,15 @@
+From: Nicolas Chevalier <nicolas.chevalier@example.com>
+To: paie@example.fr
+Date: Tue, 03 Nov 2026 17:42:00 +0100
+Subject: Mise à jour de mon RIB pour la paie
+
+Bonjour le service paie,
+
+Suite à mon changement de banque, merci de verser mon salaire sur le compte suivant :
+IBAN FR76 3673 1309 2039 9387 8072 160
+
+Pour retrouver mon dossier : numéro de sécurité sociale 183125916418250, né le 03/12/1983.
+Mon téléphone : 01 99 00 03 13
+
+Cordialement,
+Nicolas Chevalier

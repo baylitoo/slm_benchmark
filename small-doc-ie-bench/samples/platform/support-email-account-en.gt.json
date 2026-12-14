@@ -1,0 +1,65 @@
+{
+  "id": "support-email-account-en",
+  "document_type": "email",
+  "language": "en",
+  "synthetic": true,
+  "seed": 723,
+  "file": "support-email-account-en.txt",
+  "fields": {
+    "category": "account_security",
+    "subject": "Locked out of my account",
+    "customer": "Julien Bonnet"
+  },
+  "tables": [],
+  "pii": [
+    {
+      "type": "PERSON",
+      "value": "Julien Bonnet",
+      "start": 6,
+      "end": 19
+    },
+    {
+      "type": "EMAIL",
+      "value": "julien.bonnet@example.com",
+      "start": 21,
+      "end": 46
+    },
+    {
+      "type": "EMAIL",
+      "value": "helpdesk@example.com",
+      "start": 52,
+      "end": 72
+    },
+    {
+      "type": "IP_ADDRESS",
+      "value": "203.0.113.19",
+      "start": 248,
+      "end": 260
+    },
+    {
+      "type": "EMAIL",
+      "value": "julien.bonnet@example.com",
+      "start": 295,
+      "end": 320
+    },
+    {
+      "type": "DATE_OF_BIRTH",
+      "value": "1981-12-13",
+      "start": 345,
+      "end": 355
+    },
+    {
+      "type": "PHONE",
+      "value": "+33 6 39 98 85 36",
+      "start": 402,
+      "end": 419
+    },
+    {
+      "type": "PERSON",
+      "value": "Julien Bonnet",
+      "start": 430,
+      "end": 443
+    }
+  ],
+  "text": "From: Julien Bonnet <julien.bonnet@example.com>\nTo: helpdesk@example.com\nDate: Wed, 04 Nov 2026 08:03:00 +0000\nSubject: Locked out of my account\n\nHi team,\n\nSince this morning I cannot log in; the portal says my account is locked after a login from 203.0.113.19, which was not me.\nMy username is julien.bonnet@example.com and my date of birth is 1981-12-13 if you need to verify.\nPlease call me back on +33 6 39 98 85 36.\n\nThanks,\nJulien Bonnet\n"
+}
