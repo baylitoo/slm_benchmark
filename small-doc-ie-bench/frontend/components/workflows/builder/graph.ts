@@ -776,7 +776,7 @@ export function setBranches(
     ...doc,
     steps: doc.steps.map((s) => {
       if (s.id === id) return { ...s, params: { ...s.params, branches } };
-      if (s.branch?.of === id && s.branch.name in renamed) {
+      if (s.branch?.of === id && Object.hasOwn(renamed, s.branch.name)) {
         return { ...s, branch: { of: id, name: renamed[s.branch.name] } };
       }
       return s;

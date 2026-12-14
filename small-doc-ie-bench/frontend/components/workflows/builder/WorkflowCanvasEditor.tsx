@@ -274,7 +274,10 @@ export function WorkflowCanvasEditor({
 
   // --- document edits, undo/redo -------------------------------------------------
 
-  const commit = useCallback((next: BuilderDoc, key?: string) => {
+  // While a proposal is previewed the workflow is frozen: only applying the
+  // proposal (commitNow) may change it.
+  const previewLock = useRef(false);
+  const commitNow = useCallback((next: BuilderDoc, key?: string) => {
     setHistory((h) => {
       if (next === h.present) return h;
       // With auto layout on, a change of structure re-tidies the whole graph.
@@ -293,6 +296,12 @@ export function WorkflowCanvasEditor({
     setServerProblems([]);
     setPendingDraft(null);
   }, []);
+  const commit = useCallback(
+    (next: BuilderDoc, key?: string) => {
+      if (!previewLock.current) commitNow(next, key);
+    },
+    [commitNow],
+  );
 
   const undo = useCallback(() => {
     coalesce.current = null;
@@ -328,6 +337,7 @@ export function WorkflowCanvasEditor({
   const [ownProposal, setOwnProposal] = useState<WorkflowDefinitionInput | null>(null);
   const proposal = previewSpec ?? ownProposal;
   const previewing = proposal !== null;
+  previewLock.current = previewing;
   const previewDoc = useMemo(
     () => (proposal ? { ...fromSpec(proposal), name: doc.name } : null),
     [proposal, doc.name],
@@ -342,12 +352,12 @@ export function WorkflowCanvasEditor({
   const applySpec = useCallback(
     (next: WorkflowDefinitionInput) => {
       const current = docRef.current;
-      commit({ ...fromSpec(next), name: current.name });
+      commitNow({ ...fromSpec(next), name: current.name });
       setOwnProposal(null);
       setSelection([]);
       setSelectedEdge(null);
     },
-    [commit],
+    [commitNow],
   );
   const applyPreview = useCallback(() => {
     if (!proposal) return;
@@ -1044,10 +1054,20 @@ export function WorkflowCanvasEditor({
                   {t("{count} items selected", { count: selection.length })}
                 </h2>
                 <div className="flex gap-2">
-                  <Button size="sm" variant="secondary" onClick={() => duplicate(selection)}>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    disabled={previewing}
+                    onClick={() => duplicate(selection)}
+                  >
                     Duplicate
                   </Button>
-                  <Button size="sm" variant="secondary" onClick={() => removeSelected(selection)}>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    disabled={previewing}
+                    onClick={() => removeSelected(selection)}
+                  >
                     Delete
                   </Button>
                 </div>

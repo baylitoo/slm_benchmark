@@ -23,7 +23,7 @@ Whether a ready step runs, in this order:
    when every dependency was skipped. Without ``needs`` the previous step only
    gives the order: the step runs even if that one was skipped.
 2. It is skipped when its params or its ``when`` read the output of a skipped
-   step.
+   step (a condition's branch expressions excepted: such a branch is false).
 3. ``when`` (see ``conditions``): false, or a reference that does not resolve,
    skips the step. A condition whose values cannot be compared fails it.
 4. In a dry run, a step that writes outside the platform is skipped with
@@ -282,7 +282,10 @@ def settle(
         return _skipped(step.id, f"a step it needs did not succeed ({_names(blocking)})")
 
     skipped = {sid for sid, outcome in settled.items() if outcome.status == SKIPPED}
-    texts = [*_strings(step.params), step.when or ""]
+    # A condition's branch expressions are exempt: one that reads a skipped
+    # step is false, and another branch or the default is taken.
+    params = {} if step.kind == "condition" else step.params
+    texts = [*_strings(params), step.when or ""]
     read = sorted({ref for text in texts for ref in _STEP_REF.findall(text)} & skipped)
     if read:
         return _skipped(step.id, f"it reads the output of skipped step {_names(read)}")

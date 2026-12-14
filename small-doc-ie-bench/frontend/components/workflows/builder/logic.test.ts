@@ -187,6 +187,42 @@ describe("condition branches", () => {
     expect(validateDoc(doc, TEST_CATALOG).filter((p) => p.level === "error")).toEqual([]);
   });
 
+  it("keeps the steps of a branch named like an object property when an expression is edited", () => {
+    const spec: WorkflowDefinitionInput = {
+      name: "routing",
+      description: "",
+      enabled: true,
+      steps: [
+        {
+          id: "choice",
+          kind: "condition",
+          needs: [],
+          params: { branches: [{ name: "constructor", when: "{{input.kind}} == a" }], default: "toString" },
+        },
+        {
+          id: "build",
+          kind: "chunk",
+          needs: ["choice"],
+          when: "{{steps.choice.output.branch}} == constructor",
+          params: {},
+        },
+        {
+          id: "print",
+          kind: "chunk",
+          needs: ["choice"],
+          when: "{{steps.choice.output.branch}} == toString",
+          params: {},
+        },
+      ],
+    };
+    const edited = setBranches(fromSpec(spec), "choice", [
+      { name: "constructor", when: "{{input.kind}} == b" },
+    ]);
+    const when = Object.fromEntries(toSpec(edited).steps.map((s) => [s.id, s.when]));
+    expect(when.build).toBe("{{steps.choice.output.branch}} == constructor");
+    expect(when.print).toBe("{{steps.choice.output.branch}} == toString");
+  });
+
   it("adds a step on a branch, never reading a condition's or a delay's output as data", () => {
     let doc = fromSpec({ ...ONBOARDING, steps: ONBOARDING.steps.slice(0, 2) });
     // Nothing chosen: the first branch that has no step yet.

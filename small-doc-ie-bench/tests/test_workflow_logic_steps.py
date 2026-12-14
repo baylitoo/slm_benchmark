@@ -94,6 +94,30 @@ def test_condition_never_lets_a_value_change_the_expression() -> None:
     assert "branch 'big'" in (failed.steps[0].error or "")
 
 
+def test_condition_after_a_skipped_step_still_picks_another_branch_or_the_default() -> None:
+    def joined(branches: list[dict[str, str]]) -> dict[str, Any]:
+        return _spec(
+            {"id": "a", "kind": "chat", "needs": [], "when": "{{input.deep}}",
+             "params": {"prompt": "a"}},
+            {"id": "b", "kind": "chat", "needs": [], "params": {"prompt": "b"}},
+            {"id": "route", "kind": "condition", "needs": ["a", "b"],
+             "params": {"branches": branches}},
+        )
+
+    from_a = {"name": "deep", "when": "{{steps.a.output.text}} == a"}
+    from_b = {"name": "quick", "when": "{{steps.b.output.text}} == b"}
+    run, _ = _run(joined([from_a, from_b]), {"deep": False})
+    assert [(s.id, s.status) for s in run.steps] == [
+        ("a", "skipped"),
+        ("b", "succeeded"),
+        ("route", "succeeded"),
+    ]
+    assert run.steps[2].output == {"branch": "quick"}
+
+    run, _ = _run(joined([from_a]), {"deep": False})
+    assert run.steps[2].output == {"branch": "else"}
+
+
 @pytest.mark.parametrize(
     ("text", "seconds"),
     [("30s", 30), ("15m", 900), ("2h", 7200), ("3d", 259200), ("1h 30m", 5400), ("0.5m", 30)],

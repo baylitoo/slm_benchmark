@@ -121,6 +121,10 @@ describe("proposal preview", () => {
     expect(screen.queryByText("Unsaved changes")).toBeNull();
     await user.click(screen.getByRole("button", { name: "Add step: Chunk text" }));
     expect(screen.queryByTestId("step-chunk")).toBeNull();
+    // Controls outside the canvas cannot change the workflow behind the proposal either.
+    await user.click(screen.getByRole("button", { name: "Sticky note" }));
+    await user.type(screen.getByLabelText("Workflow description"), " edited");
+    expect(screen.queryByLabelText("Note")).toBeNull();
 
     await user.click(within(banner).getByRole("button", { name: "Discard" }));
     await waitFor(() => expect(screen.queryByTestId("step-big_invoice")).toBeNull());
