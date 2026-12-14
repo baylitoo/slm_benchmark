@@ -330,6 +330,12 @@ def compile_plan(
         out.issues.append('"steps" must be a non-empty list of steps')
         raw_steps = []
     current_steps = {s.id: s for s in current.steps} if current else {}
+    current_values = {
+        v.strip().lower()
+        for s in current_steps.values()
+        for v in s.params.values()
+        if isinstance(v, str)
+    }
 
     # Pass 1: kinds and ids.
     staged: list[tuple[dict[str, Any], StepKindInfo, str]] = []
@@ -418,6 +424,7 @@ def compile_plan(
                 and isinstance(value, str)
                 and "{{" not in value
                 and value.strip().lower() not in mentioned
+                and value.strip().lower() not in current_values
             ):
                 out.fixes.append(f"step {step_id!r}: {name} {value!r} left for you to fill in")
                 continue

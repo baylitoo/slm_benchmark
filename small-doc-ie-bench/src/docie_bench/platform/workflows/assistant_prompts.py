@@ -174,13 +174,16 @@ def spec_to_plan(spec: WorkflowSpec, *, keep_long: bool = True) -> dict[str, Any
     (few-shot material: an inline schema shows as its document type)."""
     steps: list[dict[str, Any]] = []
     previous: str | None = None
+    previous_when = False
     for step in spec.steps:
         item: dict[str, Any] = {"id": step.id, "kind": step.kind}
         implicit = [previous] if previous is not None else []
-        if step.needs is not None and list(step.needs) != implicit:
-            item["after"] = list(step.needs)
-        elif previous is None:
-            item["after"] = []
+        needs = list(step.needs) if step.needs is not None else implicit
+        # Next to a conditional step an omitted "after" reads as a branch
+        # sibling or a join (compile_plan), so the order is spelled out.
+        if needs != implicit or previous is None or previous_when or step.when:
+            item["after"] = needs
+        previous_when = bool(step.when)
         if step.when:
             item["only_if"] = step.when
         item["params"] = {k: _short(v, keep_long) for k, v in step.params.items()}

@@ -69,17 +69,20 @@ const SUGGESTIONS = [
   "Chunk and embed contracts so they can be searched",
 ];
 
-function choiceKey(choice: AssistantModelChoice): string {
+export function choiceKey(choice: AssistantModelChoice): string {
   return choice.source === "local"
     ? `local:${choice.deployment ?? ""}`
     : `frontier:${choice.upstream}:${choice.model ?? ""}`;
 }
 
-function parseKey(key: string): AssistantModelChoice {
-  const [source, a, b] = key.split(":");
-  return source === "frontier"
-    ? { source: "frontier", upstream: a, model: b || null }
-    : { source: "local", deployment: a || null };
+/** Upstream names have no colon; deployment and model ids may (`qwen3:8b`). */
+export function parseKey(key: string): AssistantModelChoice {
+  const [source, ...rest] = key.split(":");
+  if (source === "frontier") {
+    const [upstream, ...model] = rest;
+    return { source: "frontier", upstream, model: model.join(":") || null };
+  }
+  return { source: "local", deployment: rest.join(":") || null };
 }
 
 function emptyProposal(): Proposal {

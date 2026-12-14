@@ -2,7 +2,7 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { AssistantEvent, AssistantSpec } from "@/lib/api/workflow_assistant";
-import { AssistantPanel } from "./AssistantPanel";
+import { AssistantPanel, choiceKey, parseKey } from "./AssistantPanel";
 import { TEST_CATALOG } from "./testing";
 
 const api = vi.hoisted(() => ({
@@ -103,5 +103,12 @@ describe("AssistantPanel", () => {
     await userEvent.click(screen.getByText("Parse a supplier invoice and extract its fields"));
     const link = await screen.findByRole("link", { name: /Open the Catalog/ });
     expect(link.getAttribute("href")).toBe("/deploy/catalog");
+  });
+
+  it("keeps colons in model ids through the picker value", () => {
+    const frontier = { source: "frontier" as const, upstream: "compatible", model: "qwen3:8b" };
+    expect(parseKey(choiceKey(frontier))).toEqual(frontier);
+    const local = { source: "local" as const, deployment: "lfm3:1.7b" };
+    expect(parseKey(choiceKey(local))).toEqual(local);
   });
 });

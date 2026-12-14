@@ -23,6 +23,7 @@ from docie_bench.platform.workflows.assistant import (
     compile_plan,
     evaluate,
 )
+from docie_bench.platform.workflows.contracts import WorkflowSpec
 from docie_bench.platform.workflows.templates import TEMPLATES, get_template
 
 KINDS = assistant_prompts.catalog()
@@ -171,6 +172,32 @@ def test_invented_names_and_urls_are_left_for_the_user() -> None:
     assert params["mail"]["connector"] == "finance-mail"
     todo = {(p.step, p.param, p.fixable) for p in evaluate(compiled.payload, KINDS)}
     assert {("send", "connector", "user"), ("hook", "url", "user")} <= todo
+
+
+def test_unchanged_conditional_chain_keeps_its_order_on_edit() -> None:
+    current = WorkflowSpec.model_validate({"name": "chain", "steps": [
+        {"id": "a", "kind": "parse", "params": {"document": "{{input.file}}"}},
+        {"id": "b", "kind": "guardrails", "needs": ["a"],
+         "when": "{{steps.a.output.page_count}} > 1", "params": {"input": "{{steps.a.output}}"}},
+        {"id": "c", "kind": "pii_detect", "needs": ["b"],
+         "when": "{{steps.a.output.page_count}} > 2", "params": {"input": "{{steps.a.output}}"}},
+    ]})
+    plan = assistant_prompts.spec_to_plan(current)
+    compiled = compile_plan(plan, KINDS, current, mentioned="")
+    assert [s["needs"] for s in compiled.payload["steps"]] == [[], ["a"], ["b"]]
+
+
+def test_unchanged_short_inline_schema_is_kept_on_edit() -> None:
+    schema = json.dumps({"document_type": "invoice", "fields": []})
+    current = WorkflowSpec.model_validate({"name": "inv", "steps": [
+        {"id": "extract", "kind": "extract",
+         "params": {"schema": schema, "input": "{{input.text}}"}},
+    ]})
+    plan = assistant_prompts.spec_to_plan(current)
+    assert plan["steps"][0]["params"]["schema"] == schema  # short: shown literally
+    mentioned = ("edit it " + current.model_dump_json()).lower()
+    compiled = compile_plan(plan, KINDS, current, mentioned=mentioned)
+    assert compiled.payload["steps"][0]["params"]["schema"] == schema
 
 
 def test_prompt_and_schema_come_from_the_live_catalog(monkeypatch: pytest.MonkeyPatch) -> None:
