@@ -44,7 +44,10 @@ class SourceIn(BaseModel):
 class VerifyRequest(BaseModel):
     answer: str = Field(min_length=1, max_length=50_000)
     sources: list[SourceIn] = Field(min_length=1, max_length=200)
-    model: str | None = Field(default=None, description="Chat deployment used as LLM judge.")
+    model: str | None = Field(
+        default=None,
+        description="Chat deployment used as LLM judge (the reranker when method is nli).",
+    )
     nli_model: str | None = Field(
         default=None, description="Reranker / cross-encoder deployment used for the nli check."
     )
@@ -75,6 +78,7 @@ class VerifyResponse(BaseModel):
     grounded_ratio: float
     counts: dict[str, int]
     methods: list[str]
+    warnings: list[str] = []
 
 
 class ExtractionVerifyRequest(BaseModel):
@@ -116,17 +120,21 @@ def _evidence(items: list[verification.Evidence]) -> list[EvidenceOut]:
 @router.post("/verify", response_model=VerifyResponse)
 async def verify(payload: VerifyRequest) -> VerifyResponse:
     """Split ``answer`` into claims and check each against ``sources``."""
-    if payload.method == "nli" and not payload.nli_model:
-        raise HTTPException(
-            status_code=400, detail="method 'nli' needs nli_model (a reranker deployment)"
-        )
-    if payload.method == "llm" and not payload.model:
+    judge_name, nli_name = payload.model, payload.nli_model
+    if payload.method == "nli":
+        # Explicit nli: ``model`` names the reranker when nli_model is absent.
+        judge_name, nli_name = None, nli_name or judge_name
+        if not nli_name:
+            raise HTTPException(
+                status_code=400, detail="method 'nli' needs a reranker deployment (nli_model)"
+            )
+    if payload.method == "llm" and not judge_name:
         raise HTTPException(status_code=400, detail="method 'llm' needs model (a chat deployment)")
     use_models = payload.method != "lexical"
-    judge = _resolve(payload.model) if use_models and payload.model else None
-    nli = _resolve(payload.nli_model) if use_models and payload.nli_model else None
+    judge = _resolve(judge_name) if use_models and judge_name else None
+    nli = _resolve(nli_name) if use_models and nli_name else None
     try:
-        claims = await verification.verify_answer(
+        claims, warnings = await verification.verify_answer(
             payload.answer,
             [(s.id, s.text) for s in payload.sources],
             method=payload.method,
@@ -155,6 +163,7 @@ async def verify(payload: VerifyRequest) -> VerifyResponse:
         grounded_ratio=verification.grounded_ratio(verdicts),
         counts={v: verdicts.count(v) for v in ("supported", "contradicted", "unsupported")},
         methods=sorted({c.method for c in claims}),
+        warnings=warnings,
     )
 
 

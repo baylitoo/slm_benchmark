@@ -67,6 +67,20 @@ def test_lexical_flags_a_changed_amount_as_contradicted() -> None:
     assert body["grounded_ratio"] == pytest.approx(1 / 3, abs=1e-3)
 
 
+@pytest.mark.parametrize(
+    "claim",
+    [
+        "Le paiement n'est pas attendu sous 30 jours.",  # negated wording
+        "La facture FA-2024-118 comporte 3 articles.",  # adds a figure, changes none
+    ],
+)
+def test_lexical_leaves_negation_and_added_figures_unsupported(claim: str) -> None:
+    response = TestClient(app).post(
+        "/v1/security/verify", json={"answer": claim, "sources": [SOURCE], "method": "lexical"}
+    )
+    assert [c["verdict"] for c in response.json()["claims"]] == ["unsupported"]
+
+
 def test_auto_escalates_only_undecided_claims(calls: list[tuple[str, dict]]) -> None:
     response = TestClient(app).post(
         "/v1/security/verify",
@@ -87,6 +101,16 @@ def test_auto_escalates_only_undecided_claims(calls: list[tuple[str, dict]]) -> 
     assert judged["evidence"][0]["quote"] == "Le paiement est attendu sous 30 jours."
 
 
+def test_explicit_nli_uses_model_as_the_reranker(calls: list[tuple[str, dict]]) -> None:
+    response = TestClient(app).post(
+        "/v1/security/verify",
+        json={"answer": ANSWER, "sources": [SOURCE], "method": "nli", "model": "bge-reranker"},
+    )
+    assert response.status_code == 200
+    assert {path for path, _ in calls} == {"/v1/rerank"}
+    assert {c["method"] for c in response.json()["claims"]} == {"nli"}
+
+
 def test_explicit_nli_without_model_is_rejected() -> None:
     response = TestClient(app).post(
         "/v1/security/verify", json={"answer": ANSWER, "sources": [SOURCE], "method": "nli"}
@@ -98,7 +122,12 @@ def test_extraction_grounds_plain_scalar_results() -> None:
     response = TestClient(app).post(
         "/v1/security/verify/extraction",
         json={
-            "result": {"invoice_number": "FA-2024-118", "total": 1250.0, "vendor": "Globex"},
+            "result": {
+                "invoice_number": "FA-2024-118",
+                "total": 1250.0,
+                "vat": 250.0,
+                "vendor": "Globex",
+            },
             "source_text": "Facture FA-2024-118\nAcme SARL\nTotal: 1 250,00 EUR",
         },
     )
@@ -107,4 +136,6 @@ def test_extraction_grounds_plain_scalar_results() -> None:
     assert fields["invoice_number"]["grounded"] is True
     assert fields["total"]["evidence"][0]["quote"] == "Total: 1 250,00 EUR"
     assert fields["vendor"]["grounded"] is False
-    assert response.json()["grounded_ratio"] == pytest.approx(2 / 3, abs=1e-3)
+    # 250 is a substring of "1 250,00" but not the same amount.
+    assert fields["vat"]["grounded"] is False
+    assert response.json()["grounded_ratio"] == pytest.approx(0.5)

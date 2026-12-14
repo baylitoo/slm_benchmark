@@ -36,13 +36,15 @@ export interface VerifyResult {
   grounded_ratio: number;
   counts: Record<ClaimVerdict, number>;
   methods: string[];
+  /** Escalations that failed under `auto` (the claim kept its cheaper verdict). */
+  warnings?: string[];
 }
 
 export interface VerifyRequest {
   answer: string;
   sources: VerifySource[];
   method?: VerifyMethod;
-  /** Chat deployment used as LLM judge. */
+  /** Chat deployment used as LLM judge (the reranker when method is "nli"). */
   model?: string;
   /** Reranker / cross-encoder deployment used for the nli check. */
   nli_model?: string;

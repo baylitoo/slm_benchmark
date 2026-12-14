@@ -23,7 +23,7 @@ import { cn } from "@/lib/cn";
 import { useI18n } from "@/lib/i18n";
 import { useAsync } from "@/lib/useAsync";
 import { getDeployments, getStore } from "@/lib/api/serving";
-import { modelPickerOptions, selectableDeployments } from "@/lib/api/helpers";
+import { isLiveDeployment, modelPickerOptions } from "@/lib/api/helpers";
 import {
   partitionVerifierDeployments,
   verifyAnswer,
@@ -100,7 +100,7 @@ function AnswerVerify() {
   const deployments = useAsync("verify-deployments", getDeployments);
   const store = useAsync("store", getStore);
   const { rerankers, judges } = useMemo(
-    () => partitionVerifierDeployments(selectableDeployments(deployments.data ?? []), store.data),
+    () => partitionVerifierDeployments((deployments.data ?? []).filter(isLiveDeployment), store.data),
     [deployments.data, store.data],
   );
   const judgeOptions = useMemo(() => modelPickerOptions(judges), [judges]);
@@ -265,6 +265,11 @@ function AnswerVerify() {
               <StatTile label="Contradicted" value={result.counts.contradicted} />
               <StatTile label="Unsupported" value={result.counts.unsupported} />
             </div>
+            {result.warnings?.map((w) => (
+              <Alert key={w} tone="warn">
+                {t("A model check failed; the cheaper verdict was kept: {error}", { error: w })}
+              </Alert>
+            ))}
             <Card title="Claims" subtitle="Click a claim to see its evidence.">
               {result.claims.length === 0 ? (
                 <EmptyState title="No claims found in the answer" />

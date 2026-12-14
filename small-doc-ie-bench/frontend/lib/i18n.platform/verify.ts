@@ -2,8 +2,6 @@ export const FR_VERIFY: Record<string, string> = {
   "Answer verification": "Vérification des réponses",
   "Check model answers against their sources and flag unsupported claims.":
     "Confrontez les réponses des modèles à leurs sources et signalez les affirmations non étayées.",
-  Answer: "Réponse",
-  Extraction: "Extraction",
   "Answer and sources": "Réponse et sources",
   "Paste the model answer and the passages it should rely on.":
     "Collez la réponse du modèle et les passages sur lesquels elle doit s'appuyer.",
@@ -32,6 +30,8 @@ export const FR_VERIFY: Record<string, string> = {
   Contradicted: "Contredite",
   Unsupported: "Non étayée",
   Claims: "Affirmations",
+  "A model check failed; the cheaper verdict was kept: {error}":
+    "Une vérification par modèle a échoué ; le verdict moins coûteux a été conservé : {error}",
   "Click a claim to see its evidence.": "Cliquez sur une affirmation pour voir ses preuves.",
   "No claims found in the answer": "Aucune affirmation trouvée dans la réponse",
   Evidence: "Preuves",
@@ -47,7 +47,6 @@ export const FR_VERIFY: Record<string, string> = {
   "{grounded} of {total} fields grounded": "{grounded} champs ancrés sur {total}",
   Field: "Champ",
   Value: "Valeur",
-  Status: "Statut",
   Confidence: "Confiance",
   "Not found": "Introuvable",
   "No values to check": "Aucune valeur à vérifier",

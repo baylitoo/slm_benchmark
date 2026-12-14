@@ -83,9 +83,9 @@ class ClaimResult:
 # ---------------------------------------------------------------------------
 
 _ABBREVIATIONS = {
-    "m", "mm", "mme", "mmes", "mlle", "dr", "pr", "me", "st", "ste", "mr", "mrs", "ms",
-    "etc", "cf", "ex", "p", "env", "art", "no", "n", "vs", "e.g", "i.e", "approx", "inc",
-    "ltd", "co", "fig", "vol", "jr", "sr",
+    "m", "mm", "mme", "mmes", "mlle", "dr", "pr", "st", "ste", "mr", "mrs", "ms",
+    "etc", "cf", "ex", "p", "env", "art", "n", "vs", "e.g", "i.e", "approx", "inc",
+    "ltd", "fig", "vol", "jr", "sr",
 }
 _BOUNDARY = re.compile(r"[.!?;]+[\"'»)\]]*(?=\s)|\n+")
 _BULLET = re.compile(r"^\s*(?:[-*•‣·]|\d+[.)])\s+")
@@ -243,13 +243,14 @@ def lexical_check(claim: ClaimResult, spans: list[Span]) -> None:
         return
     best_overlap, best, _, _ = ranked[0]
     claim.score = round(best_overlap, 4)
+    negated = _negated(claim.text)
 
     if claim_facts:
         holding = [
             (ov, span) for ov, span, d, n in ranked
             if claim_facts <= (d | n) and (ov >= TOPIC_OVERLAP or not claim_words)
         ]
-        if holding:
+        if holding and _negated(holding[0][1].text) == negated:
             ov, span = holding[0]
             _decide(claim, "supported", max(ov, 0.9) if claim_words else 1.0, [span])
             return
@@ -257,19 +258,29 @@ def lexical_check(claim: ClaimResult, spans: list[Span]) -> None:
         for ov, span, d, n in ranked:
             if ov < TOPIC_OVERLAP:
                 break
-            same_kind_differs = (claim_dates and d and not claim_dates <= d) or (
-                claim_numbers and n and not claim_numbers <= n
-            )
-            if same_kind_differs and not claim_facts <= everywhere:
+            # The span states a different figure of the same kind, not merely fewer.
+            date_differs = bool(claim_dates - d) and bool(d - claim_dates)
+            number_differs = bool(claim_numbers - n) and bool(n - claim_numbers)
+            if (date_differs or number_differs) and not claim_facts <= everywhere:
                 _decide(claim, "contradicted", ov, [span])
                 return
         claim.evidence = [_quote(best)] if best_overlap >= TOPIC_OVERLAP else []
         return
 
-    if best_overlap >= SUPPORT_OVERLAP:
+    if best_overlap >= SUPPORT_OVERLAP and _negated(best.text) == negated:
         _decide(claim, "supported", best_overlap, [best])
     elif best_overlap >= TOPIC_OVERLAP:
         claim.evidence = [_quote(best)]
+
+
+_NEGATION = re.compile(
+    r"\b(?:not|no|never|none|nor|cannot|without|ne|pas|jamais|aucun|aucune|ni|sans)\b|\bn'|n't\b"
+)
+
+
+def _negated(text: str) -> bool:
+    """Polarity only: a mismatch leaves the claim to a model instead of a word count."""
+    return bool(_NEGATION.search(_fold(text).replace("’", "'")))
 
 
 def _decide(claim: ClaimResult, verdict: Verdict, score: float, spans: list[Span]) -> None:
@@ -469,20 +480,29 @@ async def verify_answer(
     nli: ModelProfile | None = None,
     http_client: httpx.AsyncClient | None = None,
     nli_threshold: float = 0.5,
-) -> list[ClaimResult]:
+) -> tuple[list[ClaimResult], list[str]]:
+    """Claims with verdicts, plus warnings for escalations that failed under ``auto``."""
     claims = split_claims(answer)
     spans = source_spans(sources)
     source_text = dict(sources)
     for claim in claims:
         lexical_check(claim, spans)
+    warnings: list[str] = []
     if method == "lexical":
-        return claims
+        return claims, warnings
 
     semaphore = asyncio.Semaphore(LLM_CONCURRENCY)
 
     async def bounded(coro: Any) -> None:
         async with semaphore:
-            await coro
+            try:
+                await coro
+            except VerificationError as exc:
+                # Under auto a failed escalation keeps the cheaper verdict;
+                # an explicitly requested checker must not fail silently.
+                if method != "auto":
+                    raise
+                warnings.append(str(exc))
 
     if nli is not None and method in ("auto", "nli"):
         assert http_client is not None
@@ -504,7 +524,7 @@ async def verify_answer(
                 for c in pending
             )
         )
-    return claims
+    return claims, sorted(set(warnings))
 
 
 def grounded_ratio(verdicts: Sequence[str]) -> float:
@@ -543,7 +563,26 @@ def verify_extraction(
     grounded = ground_evidence({"root": _wrap(result)}, blocks, match_threshold=match_threshold)
     fields: list[FieldGrounding] = []
     _collect(grounded.get("root"), "", by_id, source_text, fields)
+    line_numbers = [(line, facts(line[0])[1]) for line in lines]
+    for f in fields:
+        if isinstance(f.value, (int, float)) and not isinstance(f.value, bool):
+            _ground_number(f, line_numbers)
     return fields
+
+
+def _ground_number(
+    f: FieldGrounding, line_numbers: list[tuple[tuple[str, int, int], set[str]]]
+) -> None:
+    """Numbers ground by value, not by substring: 250 is not in "1 250,00"."""
+    wanted = f"{float(f.value):.4f}".rstrip("0").rstrip(".")
+    match = next((line for line, numbers in line_numbers if wanted in numbers), None)
+    f.grounded = match is not None
+    f.confidence = 1.0 if match else 0.0
+    f.evidence = (
+        [Evidence(source_id="source", quote=match[0], start=match[1], end=match[2])]
+        if match
+        else []
+    )
 
 
 def _wrap(node: Any) -> Any:
