@@ -18,6 +18,7 @@ import { useI18n } from "@/lib/i18n";
 import { cn } from "@/lib/cn";
 import { useToast } from "../Toast";
 import { Alert, Badge, Button, Dialog, Field, IconButton, TextArea, TextInput } from "../ui";
+import { WorkflowPreviewButton, WorkflowPreviewDisclosure } from "./WorkflowTargetPreview";
 import { PageHeader } from "../patterns/PageHeader";
 import { Table, type Column } from "../patterns/Table";
 
@@ -151,7 +152,7 @@ export function Schedules({ active }: { active: boolean }) {
       key: "workflow",
       header: "Workflow",
       sortAccessor: (s) => s.workflow,
-      render: (s) => <span className="font-mono text-xs">{s.workflow}</span>,
+      render: (s) => <WorkflowPreviewButton name={s.workflow} />,
     },
     {
       key: "cron",
@@ -430,6 +431,7 @@ function ScheduleDialog({
               className="font-mono"
               onChange={(e) => set({ workflow: e.target.value })}
             />
+            <WorkflowPreviewDisclosure name={d.workflow} />
           </Field>
         </div>
 

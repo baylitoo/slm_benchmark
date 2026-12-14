@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 import base64
 import binascii
+import time
+from collections import Counter
 from typing import Literal
 
 import httpx
@@ -13,7 +15,8 @@ from pydantic import BaseModel, Field
 
 from docie_bench.agents.guard import GuardAnalysisError
 from docie_bench.llm.model_profiles import ModelProfile
-from docie_bench.platform.security import redaction
+from docie_bench.platform.security import detection, redaction
+from docie_bench.platform.security.audit_store import AuditDependency
 from docie_bench.platform.security.redaction import RedactionBox, RedactionReport
 
 router = APIRouter(prefix="/v1/security", tags=["AI Security"])
@@ -72,6 +75,21 @@ class RedactedPdfResponse(BaseModel):
     filename: str
     pdf_b64: str
     report: RedactionReport
+
+
+_AUDIT_TYPES = frozenset(
+    {
+        *detection.REGEX_TYPES,
+        *(kind for kind, _ in detection.MODEL_LABELS.values()),
+        redaction.CUSTOM_TYPE,
+    }
+)
+
+
+def _audit_counts(boxes: list[RedactionBox]) -> dict[str, int]:
+    """Box counts per known type. A box type can be caller-supplied text, so
+    anything else is counted as ``OTHER``."""
+    return dict(Counter(b.type if b.type in _AUDIT_TYPES else "OTHER" for b in boxes))
 
 
 def _http_client() -> httpx.AsyncClient:
@@ -146,16 +164,37 @@ async def _burn(raw: bytes, boxes: list[RedactionBox], filename: str) -> Redacte
     response_model=RedactPreviewResponse | RedactedPdfResponse,
     summary="Detect personal data in a PDF and redact it",
 )
-async def redact_pdf(payload: RedactPdfRequest) -> RedactPreviewResponse | RedactedPdfResponse:
+async def redact_pdf(
+    payload: RedactPdfRequest, audit: AuditDependency
+) -> RedactPreviewResponse | RedactedPdfResponse:
     """``mode=preview`` returns the detected boxes per page for review;
     ``mode=burn`` returns the redacted PDF. Content under a box is removed,
     not covered. The report lists types, boxes and counts, never values."""
+    started = time.perf_counter()
+    seen: dict[str, int] = {}
+    with audit.failing("redact.pdf"):
+        response, boxes = await _redact_pdf(payload, seen)
+    hit = "masked" if payload.mode == "burn" else "flagged"
+    audit(
+        "redact.pdf",
+        hit if boxes else "allowed",
+        entity_counts=_audit_counts(boxes),
+        latency_ms=(time.perf_counter() - started) * 1000,
+        input_chars=seen.get("chars"),
+    )
+    return response
+
+
+async def _redact_pdf(
+    payload: RedactPdfRequest, seen: dict[str, int]
+) -> tuple[RedactPreviewResponse | RedactedPdfResponse, list[RedactionBox]]:
     raw, _ = _decode_pdf(payload.content_b64)
     guard = _resolve_guard(payload.guard_model) if "model" in payload.analyzers else None
     try:
         pages = await asyncio.to_thread(redaction.read_pages, raw, ocr=payload.ocr)
     except Exception as exc:  # noqa: BLE001 - parser errors are input errors here
         raise HTTPException(status_code=400, detail=f"could not read the PDF: {exc}") from exc
+    seen["chars"] = sum(len(p.text) for p in pages)
     try:
         async with _http_client() as client:
             boxes = await redaction.detect(
@@ -170,8 +209,8 @@ async def redact_pdf(payload: RedactPdfRequest) -> RedactPreviewResponse | Redac
     except GuardAnalysisError as exc:
         raise HTTPException(status_code=502, detail=exc.message) from exc
     if payload.mode == "burn":
-        return await _burn(raw, boxes, payload.filename)
-    return RedactPreviewResponse(
+        return await _burn(raw, boxes, payload.filename), boxes
+    preview = RedactPreviewResponse(
         pages=[
             PagePreview(
                 page=p.page,
@@ -185,6 +224,7 @@ async def redact_pdf(payload: RedactPdfRequest) -> RedactPreviewResponse | Redac
         burn_method="redact" if redaction.pymupdf_available() else "rasterize",
         unread_pages=await asyncio.to_thread(redaction.unread_text_pages, raw, pages),
     )
+    return preview, boxes
 
 
 @router.post(
@@ -192,12 +232,23 @@ async def redact_pdf(payload: RedactPdfRequest) -> RedactPreviewResponse | Redac
     response_model=RedactedPdfResponse,
     summary="Redact a reviewed list of boxes out of a PDF",
 )
-async def apply_redaction(payload: ApplyRedactionRequest) -> RedactedPdfResponse:
+async def apply_redaction(
+    payload: ApplyRedactionRequest, audit: AuditDependency
+) -> RedactedPdfResponse:
     """Burn the boxes a reviewer kept (from ``mode=preview``, edited or not)."""
-    raw, page_count = _decode_pdf(payload.content_b64)
-    outside = sorted({b.page for b in payload.boxes if not 1 <= b.page <= page_count})
-    if outside:
-        raise HTTPException(
-            status_code=400, detail=f"boxes reference pages outside the PDF: {outside}"
-        )
-    return await _burn(raw, payload.boxes, payload.filename)
+    started = time.perf_counter()
+    with audit.failing("redact.pdf.apply"):
+        raw, page_count = _decode_pdf(payload.content_b64)
+        outside = sorted({b.page for b in payload.boxes if not 1 <= b.page <= page_count})
+        if outside:
+            raise HTTPException(
+                status_code=400, detail=f"boxes reference pages outside the PDF: {outside}"
+            )
+        response = await _burn(raw, payload.boxes, payload.filename)
+    audit(
+        "redact.pdf.apply",
+        "masked" if payload.boxes else "allowed",
+        entity_counts=_audit_counts(payload.boxes),
+        latency_ms=(time.perf_counter() - started) * 1000,
+    )
+    return response

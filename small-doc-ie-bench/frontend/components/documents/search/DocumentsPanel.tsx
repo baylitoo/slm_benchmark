@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { FileText, Trash2, Upload } from "lucide-react";
 import { Alert, Badge, Button, IconButton, type BadgeTone } from "@/components/ui";
 import { ResultLine } from "@/components/patterns/ResultLine";
+import { SamplePicker } from "@/components/patterns/SamplePicker";
 import { Table, type Column } from "@/components/patterns/Table";
 import { formatBytes } from "@/lib/api";
 import {
@@ -44,7 +45,7 @@ export function DocumentsPanel({
     setIndexing(now);
   }, [docs.data, indexing, onChanged]);
 
-  async function upload(files: FileList | null) {
+  async function upload(files: FileList | File[] | null) {
     if (!files || files.length === 0) return;
     setUploading(true);
     setError(null);
@@ -138,10 +139,13 @@ export function DocumentsPanel({
           aria-label={t("Upload documents")}
           onChange={(e) => void upload(e.target.files)}
         />
-        <Button size="sm" loading={uploading} onClick={() => input.current?.click()}>
-          <Upload className="h-4 w-4" />
-          {t("Upload documents")}
-        </Button>
+        <div className="flex items-center gap-2">
+          <SamplePicker use="search" disabled={uploading} onSelect={(file) => upload([file])} />
+          <Button size="sm" loading={uploading} onClick={() => input.current?.click()}>
+            <Upload className="h-4 w-4" />
+            {t("Upload documents")}
+          </Button>
+        </div>
       </div>
       {error && <Alert>{error}</Alert>}
       {rows && rows.length > 0 && (

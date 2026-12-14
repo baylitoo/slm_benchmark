@@ -340,7 +340,7 @@ def execute_request(request_id: str, *, tenant: str, actor: str | None) -> dict[
     )
     engine.record_audit(
         action="retention.erasure",
-        verdict="erased",
+        verdict="allowed",
         tenant_id=tenant,
         counts={line["name"]: line["erased"] for line in lines if line["erased"]},
         request_id=request_id,

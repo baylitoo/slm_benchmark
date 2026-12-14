@@ -161,6 +161,10 @@ class GuardrailOptions(BaseModel):
     checks: list[str] = Field(default_factory=lambda: ["prompt_injection", "jailbreak", "secrets"])
     thresholds: dict[str, dict[str, float]] | None = None
     denylist: list[str] = Field(default_factory=list)
+    model: str | None = Field(
+        default=None,
+        description="Classifier deployment scoring the checks on top of the heuristics.",
+    )
 
 
 class GatewayOptions(BaseModel):
@@ -192,6 +196,10 @@ class MaskResult:
     placeholders: dict[str, str] = field(default_factory=dict)
     counts: dict[str, int] = field(default_factory=dict)
     extras: dict[str, Any] = field(default_factory=dict)
+    # Entity type -> irreversible operator (mask, redact, hash) a policy sets;
+    # those values are rewritten for good, every other type gets a placeholder.
+    operators: dict[str, str] = field(default_factory=dict)
+    operator_counts: dict[str, int] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -206,7 +214,7 @@ class OutboundRequest:
 
 
 # ---------------------------------------------------------------------------
-# Detection (prefers platform.security.detection when merged; else agents.pii)
+# Detection (the shared platform.security.detection service; agents.pii without it)
 # ---------------------------------------------------------------------------
 
 AnalyzeFn = Callable[[str], Awaitable[list[pii.PiiEntity]]]
@@ -264,14 +272,50 @@ async def _mask_text(text: str, analyze: AnalyzeFn, result: MaskResult) -> str:
     found = await analyze(text)
     for entity in found:
         result.counts[entity.type] = result.counts.get(entity.type, 0) + 1
-    masked, _ = pii.anonymize(text, found, placeholders=result.placeholders)
+    if not result.operators:
+        for _ in found:
+            _count_operator(result, "placeholder")
+        masked, _ = pii.anonymize(text, found, placeholders=result.placeholders)
+        return masked
+    from docie_bench.platform.security.policy_engine import operator_replacement
+
+    # Irreversible operators rewrite in place; the rest keep their value at a
+    # shifted offset and get a placeholder below.
+    pieces: list[str] = []
+    kept: list[pii.PiiEntity] = []
+    cursor = length = 0
+    for entity in sorted(found, key=lambda e: e.start):
+        if entity.start < cursor:
+            continue
+        prefix = text[cursor : entity.start]
+        operator = result.operators.get(entity.type)
+        if operator:
+            replacement = operator_replacement(operator, entity)
+        else:
+            replacement = entity.value
+            start = length + len(prefix)
+            kept.append(pii.PiiEntity(entity.type, entity.value, start, start + len(replacement)))
+        _count_operator(result, operator or "placeholder")
+        pieces += [prefix, replacement]
+        length += len(prefix) + len(replacement)
+        cursor = entity.end
+    pieces.append(text[cursor:])
+    masked, _ = pii.anonymize("".join(pieces), kept, placeholders=result.placeholders)
     return masked
 
 
-async def mask_messages(messages: Sequence[dict[str, Any]], analyze: AnalyzeFn) -> MaskResult:
+def _count_operator(result: MaskResult, operator: str) -> None:
+    result.operator_counts[operator] = result.operator_counts.get(operator, 0) + 1
+
+
+async def mask_messages(
+    messages: Sequence[dict[str, Any]],
+    analyze: AnalyzeFn,
+    operators: dict[str, str] | None = None,
+) -> MaskResult:
     """Mask every message's text, assistant turns included: a client replays
     restored answers, so prior assistant text carries raw values too."""
-    result = MaskResult(messages=[])
+    result = MaskResult(messages=[], operators=dict(operators or {}))
     for message in messages:
         out = dict(message)
         content = message.get("content")
@@ -342,11 +386,16 @@ async def _mask_url(url: str, analyze: AnalyzeFn, result: MaskResult) -> str:
     return urlunsplit(parts._replace(query=urlencode(kept)))
 
 
-async def mask_request(body: dict[str, Any], analyze: AnalyzeFn) -> MaskResult:
+async def mask_request(
+    body: dict[str, Any], analyze: AnalyzeFn, operators: dict[str, str] | None = None
+) -> MaskResult:
     """Mask every textual field that leaves the platform: message text, tool
     call arguments, image URL query values, ``user``, ``metadata`` string
-    values, and tool/parameter descriptions. Image bytes are not inspected."""
-    result = await mask_messages(body.get("messages") or [], analyze)
+    values, and tool/parameter descriptions. Image bytes are not inspected.
+
+    ``operators`` maps an entity type to an irreversible operator (mask,
+    redact, hash): those values are rewritten and never restored."""
+    result = await mask_messages(body.get("messages") or [], analyze, operators)
     for message in result.messages:
         content = message.get("content")
         if not isinstance(content, list):
@@ -455,7 +504,7 @@ def guardrails_available() -> bool:
     return _optional("docie_bench.platform.security.guardrails") is not None
 
 
-def run_guardrails(text: str, options: GuardrailOptions) -> dict[str, Any]:
+def _heuristic_results(text: str, options: GuardrailOptions) -> tuple[Any, dict[str, Any]]:
     guardrails = _optional("docie_bench.platform.security.guardrails")
     if guardrails is None:
         raise GatewayError(
@@ -471,19 +520,129 @@ def run_guardrails(text: str, options: GuardrailOptions) -> dict[str, Any]:
             error_type="invalid_request",
         )
     results = guardrails.heuristic_checks(text, list(options.checks), denylist=options.denylist)
+    return guardrails, results
+
+
+def _guardrail_view(guardrails: Any, results: dict[str, Any], options: GuardrailOptions) -> Any:
     verdict = guardrails.apply_thresholds(results, options.thresholds)
     flagged = sorted(check for check, r in results.items() if r.verdict != "allow")
     return {"verdict": verdict, "flagged": flagged}
 
 
-async def enforce_policy(tenant: Any, text: str, model: str) -> None:
-    """Apply the caller's security policy (#735) when that module is present;
-    raises its HTTPException on a block."""
+def run_guardrails(text: str, options: GuardrailOptions) -> dict[str, Any]:
+    """The heuristic layer alone."""
+    guardrails, results = _heuristic_results(text, options)
+    view: dict[str, Any] = _guardrail_view(guardrails, results, options)
+    return view
+
+
+def guard_http_client() -> httpx.AsyncClient:
+    """Client for the classifier deployment (a seam so tests can mock it)."""
+    return httpx.AsyncClient()
+
+
+def _resolve_guard(selector: str) -> Any:
+    from docie_bench.serving.profile_resolver import resolve_extraction_profile
+
+    return resolve_extraction_profile(model_profile=selector)
+
+
+async def check_guardrails(text: str, options: GuardrailOptions) -> dict[str, Any]:
+    """Heuristics, raised by ``options.model`` (a classifier deployment) when set.
+
+    A classifier that cannot answer does not fail the request: the heuristic
+    verdict stands and ``model.error`` says why.
+    """
+    if not options.model:
+        return run_guardrails(text, options)
+    from docie_bench.platform import deployments
+
+    guardrails, results = _heuristic_results(text, options)
+    model: dict[str, Any] = {"name": options.model, "used": False, "error": None}
+    try:
+        profile = _resolve_guard(options.model)
+        async with guard_http_client() as client:
+            signals = await guardrails.classify_with_model(
+                text,
+                profile=profile,
+                http_client=client,
+                checks=list(options.checks),
+                kind=deployments.classifier_kind_for(options.model, model=profile.model),
+            )
+    except Exception as exc:  # noqa: BLE001 - resolver and guard raise unrelated types
+        model["error"] = str(exc)
+    else:
+        guardrails.merge_model(results, signals)
+        model["used"] = True
+    view: dict[str, Any] = _guardrail_view(guardrails, results, options)
+    view["model"] = model
+    return view
+
+
+def policy_operators(spec: Any) -> dict[str, str]:
+    """Entity type -> irreversible operator of a policy in PII ``anonymize``
+    mode. ``replace`` (the default) stays a restorable placeholder."""
+    if spec.pii.mode != "anonymize":
+        return {}
+    return {
+        kind: operator
+        for kind, operator in spec.pii.operators.items()
+        if operator in ("mask", "redact", "hash")
+    }
+
+
+@dataclass(frozen=True)
+class PolicyOutcome:
+    """The policy that governed a request and what it decided."""
+
+    decision: Any
+    spec: Any
+
+    def view(self) -> dict[str, Any]:
+        """Names and flags for the response extension; findings carry no input."""
+        return {
+            "name": self.decision.policy,
+            "action": self.decision.action,
+            "matched_by": self.decision.matched_by,
+            "findings": [f.name for f in self.decision.findings],
+            "retain_payloads": self.decision.retain_payloads,
+        }
+
+
+async def enforce_policy(tenant: Any, text: str, model: str) -> PolicyOutcome | None:
+    """Apply the caller's security policy when that module is present; raises
+    its HTTPException on a block. None when no policy governs the caller."""
     enforcement = _optional("docie_bench.platform.security.policy_enforcement")
     if enforcement is None:
-        return
+        return None
     enforcer = enforcement.enforce_policy("gateway")(tenant)
-    await enforcer.check(text, model=model)
+    decision = await enforcer.check(text, model=model)
+    if enforcer.policy is None:
+        return None
+    return PolicyOutcome(decision=decision, spec=enforcer.policy.spec)
+
+
+def apply_policy_masking(options: GatewayOptions, spec: Any) -> GatewayOptions:
+    """A policy in PII ``anonymize`` mode masks its types whatever the request
+    asked: the caller's ``adbi`` options cannot narrow it. The policy's guard
+    model is the ``model`` analyzer, whatever ``adbi.guard_model`` names.
+
+    Its irreversible per-type operators come from :func:`policy_operators`.
+    """
+    if spec.pii.mode != "anonymize":
+        return options
+    entity_types = options.entity_types
+    if entity_types is not None:
+        entity_types = (
+            sorted({*entity_types, *spec.pii.entities}) if spec.pii.entities else None
+        )
+    analyzers = options.analyzers if "regex" in options.analyzers else ["regex", *options.analyzers]
+    guard_model = spec.guard_model or options.guard_model
+    if guard_model and "model" not in analyzers:
+        analyzers = [*analyzers, "model"]
+    return options.model_copy(
+        update={"entity_types": entity_types, "analyzers": analyzers, "guard_model": guard_model}
+    )
 
 
 def audit(**fields: Any) -> None:
@@ -1113,6 +1272,7 @@ def extension(
     guardrails: dict[str, Any] | None,
     dropped_params: list[str] | None = None,
     timing: Timing | None = None,
+    policy: PolicyOutcome | None = None,
 ) -> dict[str, Any]:
     """``adbi_gateway`` response extension: counts and durations, never values."""
     ext: dict[str, Any] = {
@@ -1121,8 +1281,12 @@ def extension(
         "masked_counts": dict(sorted(mask.counts.items())),
         "masked_total": sum(mask.counts.values()),
     }
+    if mask.operators:
+        ext["masked_by_operator"] = dict(sorted(mask.operator_counts.items()))
     if guardrails is not None:
         ext["guardrails"] = guardrails
+    if policy is not None:
+        ext["policy"] = policy.view()
     if dropped_params:
         ext["dropped_params"] = dropped_params
     if timing is not None:

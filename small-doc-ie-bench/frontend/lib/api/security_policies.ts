@@ -13,7 +13,8 @@ export interface PolicySpec {
   enabled: boolean;
   priority: number;
   applies_to: { default: boolean; key_ids: string[]; labels: string[]; surfaces: string[] };
-  checks: { guardrail: string; action: CheckAction }[];
+  /** `min_verdict`: scored checks only; the guardrail verdict the rule fires from. */
+  checks: { guardrail: string; action: CheckAction; min_verdict?: CheckAction }[];
   pii: {
     mode: PiiMode;
     entities: string[];
@@ -24,6 +25,8 @@ export interface PolicySpec {
   max_input_chars: number | null;
   retain_payloads: boolean;
   guard_model: string | null;
+  /** Classifier deployment for prompt_injection / jailbreak; null = heuristics only. */
+  classifier_model?: string | null;
 }
 
 export interface PolicyView extends PolicySpec {

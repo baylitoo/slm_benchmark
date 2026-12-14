@@ -3,6 +3,7 @@
 import { useMemo, useState } from "react";
 import { Check, Copy, Download, FileUp, Table2 } from "lucide-react";
 import { PageHeader } from "../patterns/PageHeader";
+import { SamplePicker } from "../patterns/SamplePicker";
 import { Alert, Badge, Button, Card, Checkbox, EmptyState, Field, Select, TextInput } from "../ui";
 import { useI18n } from "@/lib/i18n";
 import { useAsync } from "@/lib/useAsync";
@@ -87,17 +88,26 @@ export function Tables({ active: _active }: { active: boolean }) {
         title="Tables"
         subtitle="Pull tables out of documents as clean CSV or JSON."
         actions={
-          result && result.tables.length > 0 ? (
-            <Button
-              variant="secondary"
-              onClick={() =>
-                download(`${stem}-tables.json`, JSON.stringify(result, null, 2), "application/json")
-              }
-            >
-              <Download className="h-4 w-4" />
-              {t("Download JSON")}
-            </Button>
-          ) : null
+          <>
+            <SamplePicker
+              use="tables"
+              onSelect={(picked) => {
+                setFile(picked);
+                setResult(null);
+              }}
+            />
+            {result && result.tables.length > 0 ? (
+              <Button
+                variant="secondary"
+                onClick={() =>
+                  download(`${stem}-tables.json`, JSON.stringify(result, null, 2), "application/json")
+                }
+              >
+                <Download className="h-4 w-4" />
+                {t("Download JSON")}
+              </Button>
+            ) : null}
+          </>
         }
       />
 

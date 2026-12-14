@@ -467,7 +467,7 @@ export function WorkflowCanvasEditor({
   const refreshHistory = useCallback(async (name: string | null) => {
     if (!name) return;
     try {
-      const runs = await listWorkflowRunsIfAvailable(name);
+      const runs = await listWorkflowRunsIfAvailable(name, { includeDryRuns: true });
       if (mounted.current) setRunHistory(runs ? runs.slice(0, 25) : null);
     } catch {
       // History is a convenience; the canvas works without it.

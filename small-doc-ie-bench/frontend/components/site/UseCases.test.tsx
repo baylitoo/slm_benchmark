@@ -61,9 +61,16 @@ describe("use-case pages", () => {
 describe("ROI page", () => {
   it("recomputes the estimate when an input changes", () => {
     render(<RoiRoute />);
-    expect(screen.getByText("Frontier API cost").nextSibling).toHaveTextContent("€750");
+    // Claude Opus 5.5 in EUR: (3000 * 3.70 + 400 * 18.48) / 1e6 = 0.018492 per document
+    expect(screen.getByText("Frontier API cost").nextSibling).toHaveTextContent("€925");
     fireEvent.change(screen.getByLabelText("Documents per month"), { target: { value: "100000" } });
-    expect(screen.getByText("Frontier API cost").nextSibling).toHaveTextContent("€1,500");
+    expect(screen.getByText("Frontier API cost").nextSibling).toHaveTextContent("€1,849");
+    expect(screen.getByText(/Reference list prices as of 2026-12-14/)).toBeInTheDocument();
+    // GPT-6.3 Astra: 8 / 40 USD -> 7.39 / 36.97 EUR, 0.036958 per document
+    fireEvent.change(screen.getByLabelText("Reference model"), { target: { value: "gpt-6.3-astra" } });
+    expect(screen.getByLabelText("Input tokens")).toHaveValue(7.39);
+    expect(screen.queryByRole("option", { name: /text-embedding/ })).not.toBeInTheDocument();
+    expect(screen.getByText("Frontier API cost").nextSibling).toHaveTextContent("€3,696");
     expect(screen.getByText(/not a quote/i)).toBeInTheDocument();
   });
 });

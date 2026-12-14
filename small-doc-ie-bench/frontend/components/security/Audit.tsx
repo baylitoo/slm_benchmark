@@ -23,7 +23,20 @@ import {
 
 const PAGE_SIZE = 25;
 const EXPORT_MAX = 5000;
-const ACTIONS = ["pii.detect", "anonymize", "deanonymize", "guardrails.check"];
+const ACTIONS = [
+  "pii.detect",
+  "anonymize",
+  "deanonymize",
+  "guardrails.check",
+  "redact.pdf",
+  "redact.pdf.apply",
+  "verify",
+  "verify.extraction",
+  "gateway.chat",
+  "policies.simulate",
+  "retention.purge",
+  "retention.erasure",
+];
 const VERDICTS = ["allowed", "flagged", "masked", "blocked", "error"];
 const WINDOW_MS: Record<AuditWindow, number> = {
   "1h": 3_600_000,

@@ -54,6 +54,13 @@
     color-scheme: dark;
   }
 
+  /* Each font family is two subset files; the stack names both before any
+     fallback. Not theme tokens, so they live outside the :root/.dark pair. */
+  html {
+    --font-sans: var(--font-plex-sans), var(--font-plex-sans-ext);
+    --font-mono: var(--font-plex-mono), var(--font-plex-mono-ext);
+  }
+
   * {
     @apply border-border;
   }

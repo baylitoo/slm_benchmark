@@ -1,8 +1,9 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { FileText, Scissors } from "lucide-react";
+import { Scissors } from "lucide-react";
 import { PageHeader } from "../patterns/PageHeader";
+import { readSampleText, SamplePicker, type BuiltInSample } from "../patterns/SamplePicker";
 import { StatTile } from "../patterns/StatTile";
 import {
   Alert,
@@ -33,6 +34,8 @@ import {
 
 type InputKind = "text" | "markdown";
 
+const isTextSample = (sample: { kind: string }) => sample.kind === "text";
+
 export const SAMPLE_MARKDOWN = `# Master Services Agreement
 
 This agreement is made between ACME GmbH (the "Provider") and Northwind SAS (the "Client"). It takes effect on 1 March 2026.
@@ -57,6 +60,16 @@ Each party keeps the other party's confidential information secret. This obligat
 
 Either party may terminate with 90 days' written notice. The Client may terminate immediately for a material breach that is not cured within 30 days.
 `;
+
+const BUILT_IN_SAMPLES: BuiltInSample[] = [
+  {
+    id: "master-services-agreement",
+    title: "Master services agreement (markdown)",
+    text: SAMPLE_MARKDOWN,
+    filename: "master-services-agreement.md",
+    mime: "text/markdown",
+  },
+];
 
 const SIZE_KEYS = new Set(["size", "overlap", "max_size", "target_size"]);
 
@@ -136,9 +149,10 @@ export function Chunk({ active }: { active: boolean }) {
     }
   }
 
-  function loadSample() {
-    setInputKind("markdown");
-    setSource(SAMPLE_MARKDOWN);
+  async function loadSample(file: File) {
+    const text = await readSampleText(file);
+    setInputKind(file.type === "text/markdown" ? "markdown" : "text");
+    setSource(text);
     setResult(null);
     setError(null);
   }
@@ -160,10 +174,11 @@ export function Chunk({ active }: { active: boolean }) {
         title="Chunk"
         subtitle="Split parsed documents into retrieval-ready chunks."
         actions={
-          <Button variant="secondary" size="sm" onClick={loadSample}>
-            <FileText className="h-4 w-4" />
-            {t("Load sample")}
-          </Button>
+          <SamplePicker
+            filter={isTextSample}
+            builtIn={BUILT_IN_SAMPLES}
+            onSelect={loadSample}
+          />
         }
       />
       <div className="grid gap-5 xl:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
@@ -186,7 +201,7 @@ export function Chunk({ active }: { active: boolean }) {
               rows={14}
               value={source}
               onChange={(e) => setSource(e.target.value)}
-              placeholder="Paste text or markdown, or load the sample."
+              placeholder="Paste text or markdown, or try a sample."
               className="font-mono text-xs"
             />
             <p className="mt-1.5 text-xs tabular-nums text-muted-foreground">

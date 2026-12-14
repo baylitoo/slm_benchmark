@@ -69,7 +69,10 @@ describe("Chunk", () => {
     renderChunk();
 
     await screen.findByDisplayValue("2000");
-    await user.click(screen.getByRole("button", { name: /Load sample/ }));
+    await user.click(screen.getByRole("button", { name: /Try a sample/ }));
+    expect(screen.getByRole("menuitem", { name: /E-mail support/ })).toBeInTheDocument();
+    await user.click(screen.getByRole("menuitem", { name: /Master services agreement/ }));
+    await screen.findByDisplayValue(/# Master Services Agreement/);
     await user.click(screen.getByRole("button", { name: /Chunk document/ }));
 
     await waitFor(() => expect(chunkApi.chunkDocument).toHaveBeenCalled());

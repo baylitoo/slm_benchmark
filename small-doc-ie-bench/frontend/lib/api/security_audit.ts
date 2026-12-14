@@ -11,6 +11,8 @@ export interface AuditEvent {
   entity_counts: Record<string, number>;
   latency_ms: number | null;
   input_chars: number | null;
+  /** Gateway calls only: what the gateway added, without the provider round trip. */
+  overhead_ms?: number | null;
   request_id: string | null;
   node_id: string | null;
 }
@@ -64,6 +66,7 @@ const CSV_COLUMNS = [
   "verdict",
   "entities",
   "latency_ms",
+  "overhead_ms",
   "input_chars",
   "api_key_id",
   "request_id",
@@ -89,6 +92,7 @@ export function auditEventsToCsv(events: AuditEvent[]): string {
         e.verdict,
         entities,
         e.latency_ms,
+        e.overhead_ms,
         e.input_chars,
         e.api_key_id,
         e.request_id,

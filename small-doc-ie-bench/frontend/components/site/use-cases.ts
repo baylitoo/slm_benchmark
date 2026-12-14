@@ -76,7 +76,7 @@ export const USE_CASE_PAGES: UseCaseContent[] = [
         problem: "Structured invoices must be read and checked against EN 16931 before booking.",
         trigger: { label: "Webhook", detail: "from your PA / PDP" },
         steps: [
-          { label: "Read e-invoice", detail: "/v1/documents/einvoice" },
+          { label: "Read e-invoice", detail: "/v1/documents/einvoice/parse" },
           { label: "EN 16931 rules", detail: "validation report" },
         ],
         connector: { label: "ERP or review", detail: "connector" },
@@ -96,7 +96,7 @@ export const USE_CASE_PAGES: UseCaseContent[] = [
     endpoints: [
       "/v1/documents/parse",
       "/v1/extract/file",
-      "/v1/documents/einvoice",
+      "/v1/documents/einvoice/parse",
       "/v1/documents/tables",
       "/v1/workflows/triggers",
       "/v1/workflows/connectors",
@@ -292,7 +292,7 @@ export const USE_CASE_PAGES: UseCaseContent[] = [
         problem: "Every stored trace of a data subject must be found and purged.",
         trigger: { label: "DPO request", detail: "subject id" },
         steps: [
-          { label: "Erasure request", detail: "/v1/security/retention" },
+          { label: "Erasure request", detail: "/v1/security/erasure" },
           { label: "Purge + log", detail: "/v1/security/audit" },
         ],
         connector: { label: "Email", detail: "confirmation" },
@@ -301,7 +301,7 @@ export const USE_CASE_PAGES: UseCaseContent[] = [
         title: "Retention enforcement",
         problem: "Stored documents and logs must be purged once their period ends.",
         trigger: { label: "Nightly schedule", detail: "cron" },
-        steps: [{ label: "Apply rules", detail: "/v1/security/retention" }],
+        steps: [{ label: "Apply rules", detail: "/v1/security/retention/purge" }],
         connector: { label: "Audit export", detail: "S3" },
       },
       {
@@ -316,7 +316,7 @@ export const USE_CASE_PAGES: UseCaseContent[] = [
       },
     ],
     products: ["security", "workflows"],
-    endpoints: ["/v1/security/retention", "/v1/security/audit", "/v1/security/policies", "/v1/security/anonymize"],
+    endpoints: ["/v1/security/erasure", "/v1/security/retention/rules", "/v1/security/retention/purge", "/v1/security/audit", "/v1/security/policies", "/v1/security/anonymize"],
     metrics: [
       { title: "Erasure requests", body: "Requests received, completed, and the records purged for each." },
       { title: "Retention purges", body: "Items purged per rule and per run." },

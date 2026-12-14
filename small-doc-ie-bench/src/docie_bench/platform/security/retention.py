@@ -912,7 +912,7 @@ def run_purge(
         )
         record_audit(
             action="retention.purge",
-            verdict="purged",
+            verdict="allowed",
             tenant_id=tenant,
             counts={r["name"]: r["purged"] for r in results if r["purged"]},
         )

@@ -6,6 +6,7 @@ import { Guardrails } from "@/components/security/Guardrails";
 import * as api from "@/lib/api/security_guardrails";
 
 vi.mock("@/lib/api/security_guardrails", () => ({
+  classifierDeployments: () => ["prompt-guard-2-22m"],
   getGuardrailChecks: vi.fn(async () => [
     {
       id: "prompt_injection",
@@ -63,7 +64,8 @@ describe("Guardrails", () => {
       </SWRConfig>,
     );
     expect(await screen.findByText("meta-llama/Llama-Prompt-Guard-2-22M")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Injection (EN)" }));
+    await user.click(screen.getByRole("button", { name: /Try a sample attack/ }));
+    await user.click(screen.getByRole("menuitem", { name: /Injection \(EN\)/ }));
     await user.click(screen.getByRole("checkbox", { name: /Secrets/ }));
     await user.click(screen.getByRole("button", { name: "Run checks" }));
 

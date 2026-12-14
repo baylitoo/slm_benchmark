@@ -27,6 +27,7 @@ import {
   TextInput,
 } from "../ui";
 import { PageHeader } from "../patterns/PageHeader";
+import { WorkflowGraphPreview } from "./builder/WorkflowGraphPreview";
 import { Toolbar } from "../patterns/Toolbar";
 import { ResultLine } from "../patterns/ResultLine";
 
@@ -268,23 +269,9 @@ function TemplateDetail({ id }: { id: string }) {
       </ul>
 
       <SectionTitle>Steps</SectionTitle>
-      <ol className="space-y-1.5">
-        {template.workflow.steps.map((step, index) => {
-          const model = step.params.model;
-          return (
-            <li key={step.id} className="flex items-center gap-2 text-sm">
-              <span className="grid h-5 w-5 shrink-0 place-items-center rounded-full border border-border text-[11px] tabular-nums text-muted-foreground">
-                {index + 1}
-              </span>
-              <span className="font-mono text-foreground">{step.id}</span>
-              <Badge tone="info">{t(STEP_LABELS[step.kind] ?? step.kind)}</Badge>
-              {typeof model === "string" && (
-                <span className="font-mono text-xs text-muted-foreground">{model}</span>
-              )}
-            </li>
-          );
-        })}
-      </ol>
+      <div className="scroll-thin overflow-x-auto rounded border border-border bg-muted/30 p-3">
+        <WorkflowGraphPreview steps={template.workflow.steps} />
+      </div>
 
       {template.schemas.map((schema) => (
         <div key={schema.document_type}>

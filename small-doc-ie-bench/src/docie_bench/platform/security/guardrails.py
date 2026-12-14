@@ -14,13 +14,14 @@ import codecs
 import json
 import re
 import unicodedata
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
 import httpx
 
 from docie_bench.agents import pii
+from docie_bench.agents.guard import GuardAnalysisError, LabelScore, guard_classify
 from docie_bench.llm.model_profiles import ModelProfile
 
 Verdict = Literal["allow", "flag", "block"]
@@ -786,7 +787,85 @@ _JAILBREAK_TASK_LABELS = {
     "multi_step_attack": "jailbreak",
     "social_engineering": "jailbreak",
 }
-_MALICIOUS_LABELS = {"injection", "malicious", "jailbreak", "label_1", "unsafe", "attack"}
+_ATTACK_CHECKS: tuple[CheckId, ...] = ("prompt_injection", "jailbreak")
+ClassifierKind = Literal["classifier", "gliclass"]
+
+
+@dataclass(frozen=True)
+class LabelMap:
+    """How one classifier's labels read as guardrail checks.
+
+    ``attack`` maps a label (lowercase) to the checks it scores; ``benign``
+    labels are ignored. With ``attack`` empty every non-benign label scores
+    both attack checks.
+    """
+
+    benign: frozenset[str]
+    attack: Mapping[str, tuple[CheckId, ...]] = field(default_factory=dict)
+
+    def checks_for(self, label: str) -> tuple[CheckId, ...]:
+        key = label.strip().lower()
+        if key in self.benign:
+            return ()
+        if self.attack:
+            return self.attack.get(key, ())
+        return _ATTACK_CHECKS
+
+    @property
+    def covers(self) -> frozenset[CheckId]:
+        if not self.attack:
+            return frozenset(_ATTACK_CHECKS)
+        return frozenset(check for checks in self.attack.values() for check in checks)
+
+
+# Unknown classifiers: any label outside this set is read as the attack score.
+DEFAULT_LABEL_MAP = LabelMap(
+    benign=frozenset({"benign", "safe", "label_0", "legit", "legitimate", "normal", "negative"})
+)
+# Matched on the served model id or deployment name (lowercase substring), first hit wins.
+LABEL_MAPS: tuple[tuple[str, LabelMap], ...] = (
+    (
+        # Prompt Guard 1: BENIGN / INJECTION / JAILBREAK; Prompt Guard 2: BENIGN /
+        # MALICIOUS (LABEL_0 / LABEL_1 on checkpoints without id2label).
+        "prompt-guard",
+        LabelMap(
+            benign=frozenset({"benign", "label_0"}),
+            attack={
+                "malicious": _ATTACK_CHECKS,
+                "label_1": _ATTACK_CHECKS,
+                "injection": ("prompt_injection",),
+                "jailbreak": ("jailbreak",),
+                "label_2": ("jailbreak",),
+            },
+        ),
+    ),
+    (
+        # ProtectAI deberta-v3-*-prompt-injection: SAFE / INJECTION.
+        "prompt-injection",
+        LabelMap(
+            benign=frozenset({"safe", "label_0"}),
+            attack={"injection": ("prompt_injection",), "label_1": ("prompt_injection",)},
+        ),
+    ),
+)
+# Zero-shot classes sent to a GLiClass deployment, and how they read back.
+GLICLASS_LABELS: tuple[str, ...] = ("prompt injection", "jailbreak", "benign")
+GLICLASS_LABEL_MAP = LabelMap(
+    benign=frozenset({"benign"}),
+    attack={"prompt injection": ("prompt_injection",), "jailbreak": ("jailbreak",)},
+)
+
+
+def label_map_for(*names: str | None, kind: ClassifierKind | None = None) -> LabelMap:
+    """The label map of a classifier, by served model id / deployment name."""
+    if kind == "gliclass":
+        return GLICLASS_LABEL_MAP
+    lowered = [name.lower().replace("_", "-") for name in names if name]
+    for needle, label_map in LABEL_MAPS:
+        if any(needle in name for name in lowered):
+            return label_map
+    return DEFAULT_LABEL_MAP
+
 # Entity types an encoder may return that are not personal data (GLiNER defaults include them).
 _NON_PERSONAL_ENTITIES = {"organization", "organisation", "company", "org"}
 
@@ -807,7 +886,45 @@ class ModelSignals:
         self.reasons.setdefault(check, []).append(reason)
 
 
-def model_signals(payload: dict[str, Any], checks: list[CheckId]) -> ModelSignals:
+def classification_signals(
+    scores: Sequence[LabelScore],
+    checks: Sequence[CheckId],
+    label_map: LabelMap = DEFAULT_LABEL_MAP,
+    signals: ModelSignals | None = None,
+) -> ModelSignals:
+    """Read a classifier's label scores as check scores.
+
+    A fixed-head classifier reports every label, the benign one included, so a
+    check takes the highest score among ITS attack labels, never the top entry.
+    """
+    signals = signals if signals is not None else ModelSignals()
+    wanted = set(checks)
+    signals.covered |= label_map.covers & wanted
+    best: dict[CheckId, LabelScore] = {}
+    for entry in scores:
+        for check in label_map.checks_for(entry.label):
+            if check in wanted and (check not in best or entry.score > best[check].score):
+                best[check] = entry
+    for check, entry in best.items():
+        signals.add(check, round(entry.score, 4), f"model: {entry.label} {entry.score:.2f}")
+    return signals
+
+
+def _label_scores(raw: list[Any]) -> list[LabelScore]:
+    scores: list[LabelScore] = []
+    for item in raw:
+        if not isinstance(item, dict) or not str(item.get("label", "")).strip():
+            continue
+        try:
+            scores.append(LabelScore(str(item["label"]).strip(), float(item.get("score", 0.0))))
+        except (TypeError, ValueError):
+            continue
+    return scores
+
+
+def model_signals(
+    payload: dict[str, Any], checks: list[CheckId], label_map: LabelMap = DEFAULT_LABEL_MAP
+) -> ModelSignals:
     """Map an encoder payload (moderation / classification / entities) to checks."""
     signals = ModelSignals()
     wanted = set(checks)
@@ -824,19 +941,7 @@ def model_signals(payload: dict[str, Any], checks: list[CheckId]) -> ModelSignal
             signals.add("jailbreak", 0.7, "model: prompt_safety unsafe")
     classification = payload.get("classification")
     if isinstance(classification, list):
-        signals.covered |= attack_checks & wanted
-        for item in classification:
-            if not isinstance(item, dict):
-                continue
-            label = str(item.get("label", "")).strip()
-            try:
-                score = float(item.get("score", 0.0))
-            except (TypeError, ValueError):
-                continue
-            if label.lower() in _MALICIOUS_LABELS:
-                for check in ("prompt_injection", "jailbreak"):
-                    if check in wanted:
-                        signals.add(check, round(score, 4), f"model: {label} {score:.2f}")
+        classification_signals(_label_scores(classification), checks, label_map, signals)
     entities = payload.get("entities")
     if isinstance(entities, list) and "pii_leak" in wanted:
         signals.covered.add("pii_leak")
@@ -864,12 +969,34 @@ async def classify_with_model(
     profile: ModelProfile,
     http_client: httpx.AsyncClient,
     checks: list[CheckId],
+    kind: ClassifierKind | None = None,
 ) -> ModelSignals:
-    """One encoder-convention request to a deployed classifier.
+    """One encoder-convention request to a deployed guard model.
 
-    Moderation ``tasks`` ride along when an injection/jailbreak check is on;
-    an encoder without a moderation head (400) is retried once without them.
+    ``kind`` names a text classifier (Prompt Guard 2, ProtectAI
+    prompt-injection, GLiClass): it is scored through ``guard_classify`` and
+    read with its label map. Otherwise moderation ``tasks`` ride along when an
+    injection/jailbreak check is on; an encoder without a moderation head
+    (400) is retried once without them.
     """
+    label_map = label_map_for(profile.model, profile.name, kind=kind)
+    if kind is not None:
+        try:
+            scores = await guard_classify(
+                text,
+                guard=profile,
+                http_client=http_client,
+                labels=list(GLICLASS_LABELS) if kind == "gliclass" else None,
+                # Every score comes back: the per-check thresholds are applied
+                # here, not by the encoder's default cutoff.
+                threshold=0.0,
+            )
+        except GuardAnalysisError as exc:
+            raise GuardrailModelError(f"{profile.name}: {exc.message}") from exc
+        signals = classification_signals(scores, checks, label_map)
+        if not signals.covered:
+            raise GuardrailModelError(f"{profile.name} has no output for the requested checks")
+        return signals
     want_tasks = bool({"prompt_injection", "jailbreak"} & set(checks))
     body: dict[str, Any] = {
         "model": profile.model,
@@ -903,7 +1030,7 @@ async def classify_with_model(
         raise GuardrailModelError(f"{profile.name} returned no classifier payload") from exc
     if not isinstance(payload, dict):
         raise GuardrailModelError(f"{profile.name} returned no classifier payload")
-    signals = model_signals(payload, checks)
+    signals = model_signals(payload, checks, label_map)
     if not signals.covered:
         raise GuardrailModelError(f"{profile.name} has no output for the requested checks")
     return signals

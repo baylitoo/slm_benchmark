@@ -53,6 +53,7 @@ import {
   TextInput,
 } from "../ui";
 import { PageHeader } from "../patterns/PageHeader";
+import { WorkflowPreviewButton, WorkflowPreviewDisclosure } from "./WorkflowTargetPreview";
 import { ResultLine } from "../patterns/ResultLine";
 import { Table, type Column } from "../patterns/Table";
 import { Toolbar } from "../patterns/Toolbar";
@@ -425,6 +426,7 @@ function CreateDialog({
               onChange={(e) => set("workflow", e.target.value)}
               placeholder="invoice-intake"
             />
+            <WorkflowPreviewDisclosure name={draft.workflow} />
           </Field>
         </div>
 
@@ -855,7 +857,7 @@ export function Triggers({ active }: { active: boolean }) {
       key: "workflow",
       header: "Workflow",
       sortAccessor: (row) => row.workflow,
-      render: (row) => <code className="font-mono text-xs">{row.workflow}</code>,
+      render: (row) => <WorkflowPreviewButton name={row.workflow} />,
     },
     {
       key: "source",

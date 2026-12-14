@@ -31,6 +31,8 @@ import { FR_BATCH } from "./batch";
 import { FR_RETENTION } from "./retention";
 import { FR_EINVOICE } from "./einvoice";
 import { FR_WORKFLOW_ASSISTANT } from "./workflowAssistant";
+import { FR_RECOMMENDATIONS } from "./recommendations";
+import { FR_WIRING } from "./wiring";
 
 export const FR_PLATFORM: Record<string, string> = {
   ...FR_SHELL,
@@ -66,4 +68,6 @@ export const FR_PLATFORM: Record<string, string> = {
   ...FR_CONNECTORS,
   ...FR_SAVINGS,
   ...FR_WORKFLOW_ASSISTANT,
+  ...FR_RECOMMENDATIONS,
+  ...FR_WIRING,
 };

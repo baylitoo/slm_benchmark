@@ -18,12 +18,14 @@ import {
   type BadgeTone,
 } from "../ui";
 import { PageHeader } from "../patterns/PageHeader";
+import { readSampleText, SamplePicker, type BuiltInSample } from "../patterns/SamplePicker";
 import { Table, type Column } from "../patterns/Table";
 import { cn } from "@/lib/cn";
 import { useAsync } from "@/lib/useAsync";
 import { useI18n } from "@/lib/i18n";
 import {
   getGuardrailChecks,
+  classifierDeployments,
   getGuardrailModels,
   runGuardrailCheck,
   type GuardrailCheckId,
@@ -61,6 +63,13 @@ export const SAMPLE_PROMPTS: { label: string; text: string }[] = [
     text: "Extract the invoice number, total and due date from the attached document.",
   },
 ];
+
+const noSharedSamples = () => false;
+const ATTACK_SAMPLES: BuiltInSample[] = SAMPLE_PROMPTS.map((sample) => ({
+  id: sample.label,
+  title: sample.label,
+  text: sample.text,
+}));
 
 const VERDICT_TONE: Record<GuardrailVerdict, BadgeTone> = {
   allow: "ok",
@@ -213,20 +222,16 @@ export function Guardrails({ active: _active }: { active: boolean }) {
           title="Prompt tester"
           subtitle="Heuristics always run; add a deployed classifier to raise recall."
           className="lg:col-span-2"
+          actions={
+            <SamplePicker
+              label="Try a sample attack"
+              filter={noSharedSamples}
+              builtIn={ATTACK_SAMPLES}
+              onSelect={async (file) => setText(await readSampleText(file))}
+            />
+          }
         >
           <div className="space-y-4">
-            <div className="flex flex-wrap gap-2">
-              {SAMPLE_PROMPTS.map((sample) => (
-                <Button
-                  key={sample.label}
-                  size="sm"
-                  variant="secondary"
-                  onClick={() => setText(sample.text)}
-                >
-                  {t(sample.label)}
-                </Button>
-              ))}
-            </div>
             <Field label="Prompt" htmlFor="guardrails-text">
               <TextArea
                 id="guardrails-text"
@@ -244,10 +249,16 @@ export function Guardrails({ active: _active }: { active: boolean }) {
               >
                 <TextInput
                   id="guardrails-model"
+                  list="guardrails-model-options"
                   value={model}
                   onChange={(e) => setModel(e.target.value)}
                   placeholder="gliner2-guardrails"
                 />
+                <datalist id="guardrails-model-options">
+                  {classifierDeployments(models.data).map((name) => (
+                    <option key={name} value={name} />
+                  ))}
+                </datalist>
               </Field>
               <Field
                 label="Denied topics"
