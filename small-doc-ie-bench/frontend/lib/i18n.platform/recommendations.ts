@@ -9,12 +9,12 @@ export const FR_RECOMMENDATIONS: Record<string, string> = {
     "GLiNER plus léger, affiné pour les données personnelles.",
   "PII spans plus safety, toxicity and jailbreak moderation in one checkpoint.":
     "Données personnelles et modération (sécurité, toxicité, jailbreak) dans un seul modèle.",
-  "Prompt-injection classifier. Serve with `docie encoder --backend classifier`.":
-    "Classifieur d'injection de prompt. À servir avec `docie encoder --backend classifier`.",
-  "Multilingual prompt-injection classifier. Serve with `docie encoder --backend classifier`.":
-    "Classifieur multilingue d'injection de prompt. À servir avec `docie encoder --backend classifier`.",
-  "English prompt-injection classifier. Serve with `docie encoder --backend classifier`.":
-    "Classifieur d'injection de prompt (anglais). À servir avec `docie encoder --backend classifier`.",
+  "Prompt-injection classifier (encoder_classifier family).":
+    "Classifieur d'injection de prompt (famille encoder_classifier).",
+  "Multilingual prompt-injection classifier (encoder_classifier family).":
+    "Classifieur multilingue d'injection de prompt (famille encoder_classifier).",
+  "English prompt-injection classifier (encoder_classifier family).":
+    "Classifieur d'injection de prompt (anglais, famille encoder_classifier).",
   "Zero-shot labels. Needs the gliclass package on the serving node.":
     "Étiquettes zero-shot. Nécessite le paquet gliclass sur le nœud de service.",
   "Zero-shot labels, long context. Needs the gliclass package on the serving node.":

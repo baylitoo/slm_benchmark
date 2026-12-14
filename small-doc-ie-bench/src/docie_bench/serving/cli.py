@@ -494,11 +494,16 @@ def create_app(
         port: int = typer.Option(8090, min=1, max=65535, help="Port for the encoder endpoint."),
         model: str = typer.Option(
             "urchade/gliner_multi_pii-v1",
-            help="Encoder model id (GLiNER or GLiNER2 checkpoint; zero-shot labels).",
+            help="Encoder model id (GLiNER/GLiNER2/GLiFormer checkpoint or text classifier).",
         ),
         backend: str = typer.Option(
             "auto",
-            help="auto | gliner | gliner2 (auto picks GLiNER2 for GLiNER2 model ids).",
+            help=(
+                "auto | gliner | gliner2 | gliformer | classifier | gliclass. auto picks "
+                "from the model id and, for a local snapshot, its config.json. classifier "
+                "serves a *ForSequenceClassification checkpoint (Prompt Guard 2, "
+                "prompt-injection DeBERTa); gliclass a GLiClass zero-shot classifier."
+            ),
         ),
         threshold: float = typer.Option(0.5, min=0.0, max=1.0, help="Default min confidence."),
     ) -> None:

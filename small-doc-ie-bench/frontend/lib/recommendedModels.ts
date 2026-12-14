@@ -25,11 +25,9 @@ export const RECOMMENDED_USES: { value: RecommendedUse; label: string }[] = [
 /**
  * How the model reaches a deployment today.
  * - `store`: Seed from the Catalog, deploy from Models.
- * - `encoder`: served by `docie encoder` (classifier backends); no store
- *   family routes it yet, so Seed stays off.
  * - `unavailable`: no runtime in the platform yet.
  */
-export type RecommendedServing = "store" | "encoder" | "unavailable";
+export type RecommendedServing = "store" | "unavailable";
 
 export interface RecommendedModel {
   id: string;
@@ -76,47 +74,52 @@ export const RECOMMENDED_MODELS: RecommendedModel[] = [
   },
   {
     id: "meta-llama/Llama-Prompt-Guard-2-22M",
+    family: "encoder_classifier",
     uses: ["guardrails"],
     params: "71M",
     license: "llama4",
     gated: true,
-    serving: "encoder",
-    note: "Prompt-injection classifier. Serve with `docie encoder --backend classifier`.",
+    serving: "store",
+    note: "Prompt-injection classifier (encoder_classifier family).",
   },
   {
     id: "meta-llama/Llama-Prompt-Guard-2-86M",
+    family: "encoder_classifier",
     uses: ["guardrails"],
     params: "279M",
     license: "llama4",
     gated: true,
-    serving: "encoder",
-    note: "Multilingual prompt-injection classifier. Serve with `docie encoder --backend classifier`.",
+    serving: "store",
+    note: "Multilingual prompt-injection classifier (encoder_classifier family).",
   },
   {
     id: "protectai/deberta-v3-base-prompt-injection-v2",
+    family: "encoder_classifier",
     uses: ["guardrails"],
     params: "184M",
     license: "apache-2.0",
     gated: false,
-    serving: "encoder",
-    note: "English prompt-injection classifier. Serve with `docie encoder --backend classifier`.",
+    serving: "store",
+    note: "English prompt-injection classifier (encoder_classifier family).",
   },
   {
     id: "knowledgator/gliclass-edge-v3.0",
+    family: "encoder_gliclass",
     uses: ["classification"],
     params: "33M",
     license: "apache-2.0",
     gated: false,
-    serving: "encoder",
+    serving: "store",
     note: "Zero-shot labels. Needs the gliclass package on the serving node.",
   },
   {
     id: "knowledgator/gliclass-modern-base-v3.0",
+    family: "encoder_gliclass",
     uses: ["classification"],
     params: "151M",
     license: "apache-2.0",
     gated: false,
-    serving: "encoder",
+    serving: "store",
     note: "Zero-shot labels, long context. Needs the gliclass package on the serving node.",
   },
   {

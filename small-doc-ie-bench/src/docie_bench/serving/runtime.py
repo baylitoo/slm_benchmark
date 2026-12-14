@@ -1024,6 +1024,17 @@ class RemoteRuntime(RuntimeAdapter):
         return self._health_get(f"{self.endpoint(spec)}/models", timeout, headers)
 
 
+def _encoder_backend_arg(extra_args: tuple[str, ...]) -> str:
+    """The ``--backend`` value in an encoder launch, ``auto`` when absent."""
+    args = list(extra_args)
+    for index, arg in enumerate(args):
+        if arg == "--backend" and index + 1 < len(args):
+            return args[index + 1].strip().lower()
+        if arg.startswith("--backend="):
+            return arg.split("=", 1)[1].strip().lower()
+    return "auto"
+
+
 class EncoderRuntime(RuntimeAdapter):
     """Launch ``docie encoder`` — the OpenAI-compatible shim over a
     token-classification model (see ``docie_bench.encoders.server``).
@@ -1055,21 +1066,37 @@ class EncoderRuntime(RuntimeAdapter):
 
     def probe(self, spec: RuntimeLaunchSpec) -> RuntimeCapabilities:
         capabilities = super().probe(spec)
-        # Either analyzer library will do (the server auto-picks gliner2 for
-        # GLiNER2 model ids). Fail the deploy at probe time with the
-        # actionable reason, not after a spawn whose child dies on ImportError.
-        if (
+        # Fail the deploy at probe time with the actionable reason, not after a
+        # spawn whose child dies on ImportError. Text classifiers need only
+        # transformers (plus gliclass for GLiClass); every other backend needs
+        # one of the GLiNER libraries (the server auto-picks gliner2 by id).
+        backend = _encoder_backend_arg(spec.extra_args)
+        missing: str | None = None
+        if backend in {"classifier", "sequence_classification"}:
+            if importlib.util.find_spec("transformers") is None:
+                missing = (
+                    "transformers is not installed on the serving node "
+                    "(pip install 'small-doc-ie-bench[encoders]')"
+                )
+        elif backend == "gliclass":
+            if importlib.util.find_spec("gliclass") is None:
+                missing = (
+                    "the gliclass package is not installed on the serving node "
+                    "(pip install gliclass)"
+                )
+        elif (
             importlib.util.find_spec("gliner") is None
             and importlib.util.find_spec("gliner2") is None
         ):
+            missing = (
+                "the 'encoders' extra is not installed on the serving node "
+                "(pip install 'small-doc-ie-bench[encoders]')"
+            )
+        if missing:
             return replace(
                 capabilities,
                 compatible=False,
-                reasons=(
-                    *capabilities.reasons,
-                    "the 'encoders' extra is not installed on the serving node "
-                    "(pip install 'small-doc-ie-bench[encoders]')",
-                ),
+                reasons=(*capabilities.reasons, missing),
             )
         return capabilities
 

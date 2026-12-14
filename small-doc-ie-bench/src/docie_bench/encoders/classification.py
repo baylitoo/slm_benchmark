@@ -47,6 +47,23 @@ def _count_tokens_with(tokenizer: Any) -> Callable[[str], int]:
     return count
 
 
+def chunks_for_window(text: str, count_tokens: Callable[[str], int], budget: int) -> list[str]:
+    """``split_for_window``, then halve any piece still over the budget.
+
+    The line splitter cuts on whitespace only, so a whitespace-free span (a
+    Chinese paragraph, a base64 blob) can come back larger than the window, and
+    the pipeline's truncation would drop its tail unscored.
+    """
+
+    def fit(piece: str) -> list[str]:
+        if len(piece) <= 1 or count_tokens(piece) <= budget:
+            return [piece]
+        middle = len(piece) // 2
+        return [*fit(piece[:middle]), *fit(piece[middle:])]
+
+    return [part for piece in split_for_window(text, count_tokens, budget) for part in fit(piece)]
+
+
 def _flatten_scores(raw: Any) -> list[dict[str, Any]]:
     """A transformers pipeline answers ``[{...}]`` or ``[[{...}]]`` per input."""
     if isinstance(raw, dict):
@@ -107,7 +124,7 @@ class SequenceClassificationBackend:
         self, text: str, labels: list[str] | None, threshold: float
     ) -> list[dict[str, Any]]:
         del labels, threshold  # the head's labels are fixed; all are reported
-        chunks = split_for_window(text, self.count_tokens, self.input_window)
+        chunks = chunks_for_window(text, self.count_tokens, self.input_window)
         return max_scores(
             [
                 _flatten_scores(self._classifier(chunk, top_k=None, truncation=True))
@@ -152,7 +169,7 @@ class GliclassBackend:
         # The labels are encoded alongside the text, so they share its window.
         label_cost = sum(self.count_tokens(label) + 1 for label in labels)
         budget = max(1, self.input_window - label_cost)
-        chunks = split_for_window(text, self.count_tokens, budget)
+        chunks = chunks_for_window(text, self.count_tokens, budget)
         return max_scores(
             [
                 _flatten_scores(self._classifier(chunk, labels, threshold=threshold))

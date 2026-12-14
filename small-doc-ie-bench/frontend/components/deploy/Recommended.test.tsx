@@ -68,10 +68,10 @@ describe("Catalog recommendations", () => {
     expect(within(other).queryByText("PII")).toBeNull();
   });
 
-  it("a use chip lists the curated models and blocks seeding without a store path", async () => {
+  it("a use chip lists the curated models and lets classifiers be seeded", async () => {
     vi.mocked(api.searchCatalog).mockImplementation(async (params) =>
       params?.query === "protectai/deberta-v3-base-prompt-injection-v2"
-        ? [card("protectai/deberta-v3-base-prompt-injection-v2", { family: "decision" })]
+        ? [card("protectai/deberta-v3-base-prompt-injection-v2", { family: "encoder_classifier" })]
         : [],
     );
     renderCatalog();
@@ -80,7 +80,7 @@ describe("Catalog recommendations", () => {
     const guard = (await screen.findByText("meta-llama/Llama-Prompt-Guard-2-86M")).closest("tr")!;
     expect(within(guard).getByText("gated")).toBeTruthy();
     expect(within(guard).getByText("llama4")).toBeTruthy();
-    expect(within(guard).getByRole("button", { name: /Seed/ })).toHaveProperty("disabled", true);
+    expect(within(guard).getByRole("button", { name: /Seed/ })).toHaveProperty("disabled", false);
 
     const gliner2 = screen.getByText("fastino/GLiNER2-Guardrails-PII-Multi").closest("tr")!;
     expect(within(gliner2).getByRole("button", { name: /Seed/ })).toHaveProperty("disabled", false);
@@ -89,5 +89,16 @@ describe("Catalog recommendations", () => {
         expect.objectContaining({ query: "meta-llama/Llama-Prompt-Guard-2-22M", gguf_only: false }),
       ),
     );
+  });
+
+  it("keeps Seed off for page-image retrievers with no runtime", async () => {
+    vi.mocked(api.searchCatalog).mockResolvedValue([]);
+    renderCatalog();
+    await userEvent.click(screen.getByRole("button", { name: "Embedding" }));
+
+    const colqwen = (await screen.findByText("vidore/colqwen2.5-v0.2")).closest("tr")!;
+    expect(within(colqwen).getByRole("button", { name: /Seed/ })).toHaveProperty("disabled", true);
+    const colsmol = screen.getByText("vidore/colSmol-256M").closest("tr")!;
+    expect(within(colsmol).getByRole("button", { name: /Seed/ })).toHaveProperty("disabled", true);
   });
 });

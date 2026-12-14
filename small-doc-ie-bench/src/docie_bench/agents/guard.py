@@ -8,6 +8,10 @@ so a GLiNER deployment on this CPU server is addressed exactly like an SLM.
 Everything returned here feeds the SAME placeholder/anonymize machinery as the
 regex analyzer — the guard only changes *what gets found*, never what happens
 to it.
+
+Text-classifier encoders (Prompt Guard, GLiClass) answer label scores instead;
+:func:`guard_classify` reads those for guardrails, and :func:`guard_analyze`
+refuses them so a PII guard never reads a classifier as "no PII found".
 """
 
 from __future__ import annotations
@@ -28,6 +32,14 @@ class GuardResult:
 
     entities: list[PiiEntity]
     moderation: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class LabelScore:
+    """One label of a text classifier's answer (Prompt Guard, GLiClass)."""
+
+    label: str
+    score: float
 
 
 def moderation_flags(moderation: dict[str, Any]) -> list[str]:
@@ -82,6 +94,11 @@ def _parse_entities(payload: dict[str, Any], text: str) -> list[PiiEntity]:
     """
     raw = payload.get("entities")
     if not isinstance(raw, list):
+        if isinstance(payload.get("classification"), list):
+            raise GuardAnalysisError(
+                "guard model is a text classifier (it returns label scores, not PII "
+                "spans); point guard_model at a PII encoder such as GLiNER"
+            )
         raise GuardAnalysisError("guard response has no 'entities' list")
 
     scored: list[tuple[float, PiiEntity]] = []
@@ -121,6 +138,28 @@ def _parse_entities(payload: dict[str, Any], text: str) -> list[PiiEntity]:
     return kept
 
 
+def _parse_classification(payload: dict[str, Any]) -> list[LabelScore]:
+    raw = payload.get("classification")
+    if not isinstance(raw, list):
+        if isinstance(payload.get("entities"), list):
+            raise GuardAnalysisError(
+                "guard model is an entity analyzer (it returns PII spans, not label "
+                "scores); point it at a text classifier such as Prompt Guard"
+            )
+        raise GuardAnalysisError("guard response has no 'classification' list")
+    scores: list[LabelScore] = []
+    for item in raw:
+        if not isinstance(item, dict) or not str(item.get("label", "")).strip():
+            continue
+        try:
+            score = float(item.get("score", 0.0))
+        except (TypeError, ValueError):
+            continue
+        scores.append(LabelScore(str(item["label"]).strip(), score))
+    scores.sort(key=lambda entry: -entry.score)
+    return scores
+
+
 async def guard_analyze(
     text: str,
     *,
@@ -136,6 +175,47 @@ async def guard_analyze(
     along in the same single-pass request; verdicts come back in
     :attr:`GuardResult.moderation`.
     """
+    payload = await _guard_payload(
+        text, guard=guard, http_client=http_client, labels=labels,
+        threshold=threshold, tasks=tasks,
+    )
+    moderation = payload.get("moderation")
+    return GuardResult(
+        entities=_parse_entities(payload, text),
+        moderation=moderation if isinstance(moderation, dict) else {},
+    )
+
+
+async def guard_classify(
+    text: str,
+    *,
+    guard: ModelProfile,
+    http_client: httpx.AsyncClient,
+    labels: list[str] | None = None,
+    threshold: float | None = None,
+) -> list[LabelScore]:
+    """Score one text with a text-classifier encoder, highest score first.
+
+    Fixed-head classifiers report every head label (``labels`` is ignored);
+    zero-shot GLiClass needs ``labels``. Past the model window each label keeps
+    its highest score across chunks, so threshold the label of interest
+    (``MALICIOUS``, ``INJECTION``) instead of reading the first entry.
+    """
+    payload = await _guard_payload(
+        text, guard=guard, http_client=http_client, labels=labels, threshold=threshold
+    )
+    return _parse_classification(payload)
+
+
+async def _guard_payload(
+    text: str,
+    *,
+    guard: ModelProfile,
+    http_client: httpx.AsyncClient,
+    labels: list[str] | None = None,
+    threshold: float | None = None,
+    tasks: list[str] | None = None,
+) -> dict[str, Any]:
     body: dict[str, Any] = {
         "model": guard.model,
         "messages": [{"role": "user", "content": text}],
@@ -185,8 +265,4 @@ async def guard_analyze(
             ) from exc
     if not isinstance(payload, dict):
         raise GuardAnalysisError("guard encoder entities payload is not a JSON object")
-    moderation = payload.get("moderation")
-    return GuardResult(
-        entities=_parse_entities(payload, text),
-        moderation=moderation if isinstance(moderation, dict) else {},
-    )
+    return payload

@@ -111,7 +111,8 @@ class FamilyContract:
     # An analyzer (encoder) family: a transformers/safetensors checkpoint served
     # by the ENCODER runtime (docie encoder), NOT llama.cpp. Stored as a
     # directory snapshot rather than a single GGUF, and typed "encoder".
-    # ``encoder_backend`` selects the analyzer library (gliner | gliner2); it is
+    # ``encoder_backend`` selects the analyzer library (gliner | gliner2 |
+    # gliformer | classifier | gliclass); it is
     # the store-driven replacement for the server's name-based auto-detection.
     analyzer: bool = False
     encoder_backend: str | None = None
@@ -572,6 +573,29 @@ FAMILIES: dict[str, FamilyContract] = {
         prompt_profile="strict_extraction_v1",
         analyzer=True,
         encoder_backend="gliner2",
+        ollama_faithful=False,
+    ),
+    # Text classifiers on the same encoder runtime, answering
+    # {"classification": [{label, score}]} instead of entity spans:
+    # *ForSequenceClassification checkpoints (Prompt Guard 2, ProtectAI's
+    # prompt-injection DeBERTa; needs transformers) and GLiClass zero-shot
+    # classifiers (needs the gliclass package).
+    "encoder_classifier": FamilyContract(
+        name="encoder_classifier",
+        template_delivery=TemplateDelivery.OPENAI_JSON_SCHEMA,
+        response_format_style="none",
+        prompt_profile="strict_extraction_v1",
+        analyzer=True,
+        encoder_backend="classifier",
+        ollama_faithful=False,
+    ),
+    "encoder_gliclass": FamilyContract(
+        name="encoder_gliclass",
+        template_delivery=TemplateDelivery.OPENAI_JSON_SCHEMA,
+        response_format_style="none",
+        prompt_profile="strict_extraction_v1",
+        analyzer=True,
+        encoder_backend="gliclass",
         ollama_faithful=False,
     ),
     # Transformers / AutoModel LAST-RESORT family. A safetensors snapshot served
