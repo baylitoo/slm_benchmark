@@ -41,6 +41,7 @@ from docie_bench.inngest.realtime import (
     publish,
 )
 from docie_bench.llm.model_profiles import ModelProfile
+from docie_bench.platform.workflows.scheduler import workflow_schedules_tick_job
 from docie_bench.serving.paths import model_store_root, serving_home
 from docie_bench.serving.placement_resolver import STORE_PROFILE_PREFIX
 from docie_bench.serving.profile_resolver import resolve_extraction_profile
@@ -2460,6 +2461,7 @@ worker_functions = [
     run_benchmark_job,
     gc_studio_runs_job,
     evaluate_agent_run_job,
+    workflow_schedules_tick_job,
     *retention_functions,
 ]
 
