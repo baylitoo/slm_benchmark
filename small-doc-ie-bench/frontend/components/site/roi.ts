@@ -12,7 +12,7 @@ export interface ReferencePrice {
 export const REFERENCE_PRICES = {
   asOf: "2026-12-14",
   usdPerEur: 1.082,
-  defaultId: "gpt-5.4-mini",
+  defaultId: "claude-opus-5.5",
   models: [
     { id: "gpt-6.3-astra", label: "GPT-6.3 Astra", provider: "OpenAI", inputUsd: 8.0, outputUsd: 40.0 },
     { id: "gpt-5.4-mini", label: "GPT-5.4 mini", provider: "OpenAI", inputUsd: 0.75, outputUsd: 4.5 },

@@ -5,7 +5,13 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Schedules } from "@/components/workflows/Schedules";
 import { ToastProvider } from "@/components/Toast";
 import * as api from "@/lib/api/workflow_schedules";
+import * as workflowsApi from "@/lib/api/workflows";
 import type { WorkflowSchedule } from "@/lib/api/workflow_schedules";
+
+vi.mock("@/lib/api/workflows", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/api/workflows")>();
+  return { ...actual, getWorkflowDefinition: vi.fn() };
+});
 
 vi.mock("@/lib/api/workflow_schedules", () => ({
   listWorkflowSchedules: vi.fn(),
@@ -100,5 +106,29 @@ describe("Schedules", () => {
         }),
       ),
     );
+  });
+
+  it("draws the target workflow only when its name is opened", async () => {
+    const user = userEvent.setup();
+    vi.mocked(workflowsApi.getWorkflowDefinition).mockResolvedValue({
+      name: "invoice-intake",
+      description: "",
+      enabled: true,
+      version: 1,
+      created_at: null,
+      updated_at: null,
+      steps: [
+        { id: "parse", kind: "parse", params: {} },
+        { id: "extract", kind: "extract", params: {} },
+      ],
+    });
+    renderPage();
+    await screen.findByText("Weekday intake");
+    expect(workflowsApi.getWorkflowDefinition).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole("button", { name: "Preview workflow invoice-intake" }));
+    expect(await screen.findByRole("img", { name: "Workflow graph: parse, extract" })).toBeInTheDocument();
+    expect(workflowsApi.getWorkflowDefinition).toHaveBeenCalledTimes(1);
+    expect(workflowsApi.getWorkflowDefinition).toHaveBeenCalledWith("invoice-intake");
   });
 });

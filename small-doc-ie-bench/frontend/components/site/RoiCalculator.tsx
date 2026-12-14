@@ -134,7 +134,7 @@ export function RoiCalculator() {
                   onChange={(e) => pickReference(e.target.value)}
                   className="mt-1.5 h-10 w-full rounded-lg border border-input bg-background px-3 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 >
-                  {REFERENCE_PRICES.models.map((m) => (
+                  {REFERENCE_PRICES.models.filter((m) => m.outputUsd > 0).map((m) => (
                     <option key={m.id} value={m.id}>
                       {m.provider} {m.label}
                     </option>

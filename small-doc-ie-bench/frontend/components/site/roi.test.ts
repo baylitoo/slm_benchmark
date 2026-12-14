@@ -54,10 +54,11 @@ describe("computeRoi", () => {
   });
 
   it("defaults use the price book's reference model, converted to EUR", () => {
-    // gpt-5.4-mini: 0.75 / 4.50 USD per 1M tokens at 1.082 USD per EUR
-    expect(REFERENCE_PRICES.defaultId).toBe("gpt-5.4-mini");
+    // claude-opus-5.5: 4 / 20 USD per 1M tokens at 1.082 USD per EUR
+    expect(REFERENCE_PRICES.defaultId).toBe("claude-opus-5.5");
+    expect(referencePriceEur("claude-opus-5.5")).toEqual({ input: 3.7, output: 18.48 });
     expect(referencePriceEur("gpt-5.4-mini")).toEqual({ input: 0.69, output: 4.16 });
-    expect(DEFAULT_INPUTS).toEqual({ ...base, inputPricePerMillion: 0.69, outputPricePerMillion: 4.16 });
+    expect(DEFAULT_INPUTS).toEqual({ ...base, inputPricePerMillion: 3.7, outputPricePerMillion: 18.48 });
     expect(referencePriceEur("unknown")).toBeNull();
   });
 });
