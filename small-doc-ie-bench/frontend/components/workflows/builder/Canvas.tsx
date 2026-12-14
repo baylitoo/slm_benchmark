@@ -83,6 +83,8 @@ interface QuickAddTarget {
 }
 
 interface CanvasActions {
+  /** Nothing on the canvas can be changed (a proposal is being previewed). */
+  readOnly: boolean;
   rename: (from: string, to: string) => void;
   quickAdd: (target: QuickAddTarget) => void;
   editCondition: (stepId: string) => void;
@@ -130,6 +132,7 @@ function AddAfterButton({
 }) {
   const actions = useContext(ActionsContext);
   const { t } = useI18n();
+  if (actions?.readOnly) return null;
   return (
     <button
       type="button"
@@ -174,7 +177,7 @@ function StepNode({ id, data, selected }: NodeProps<Node<StepNodeData>>) {
         errorCount={data.errors}
         warningCount={data.warnings}
         run={data.run}
-        onRename={(next) => actions?.rename(id, next)}
+        onRename={actions?.readOnly ? undefined : (next) => actions?.rename(id, next)}
       >
         {condition && (
           <ul className="wf-divider flex flex-col py-[5px]" aria-label={data.title}>
@@ -349,6 +352,7 @@ function FlowEdge({
       <EdgeLabelRenderer>
         <button
           type="button"
+          hidden={actions?.readOnly}
           aria-label={t("Insert a step between {source} and {target}", {
             source: source === START ? t("Start") : source,
             target,
@@ -451,6 +455,8 @@ export interface CanvasProps {
   focusNode?: { id: string; tick: number } | null;
   /** What starts the workflow; a manual start when absent. */
   trigger?: TriggerInfo;
+  /** Show the graph without letting it be edited: no drag, link, add, rename or delete. */
+  readOnly?: boolean;
 }
 
 type AnyNode = Node<StepNodeData> | Node<StartNodeData> | Node<NoteNodeData>;
@@ -473,6 +479,7 @@ function CanvasInner({
   canRedo,
   focusNode,
   trigger = MANUAL_TRIGGER,
+  readOnly = false,
 }: CanvasProps) {
   const { t } = useI18n();
   const flow = useReactFlow();
@@ -574,12 +581,17 @@ function CanvasInner({
         .filter((e) => e.source === step.id)
         .map((e) => {
           const from = effective(step.id).y + (branchOffset(step, e.branch) ?? NODE_H / 2);
-          return { id: e.id, from, up: centre(e.target) < from - 0.5, flat: Math.abs(centre(e.target) - from) <= 0.5 };
+          const to = centre(e.target);
+          return { id: e.id, from, up: to < from - 0.5, flat: Math.abs(to - from) <= 0.5 };
         })
         .filter((e) => !e.flat);
+      // Links leaving one row share their run; rows are told apart.
       for (const up of [true, false]) {
-        const group = out.filter((e) => e.up === up).sort((a, b) => (up ? a.from - b.from : b.from - a.from));
-        group.forEach((e, k) => bends.set(e.id, (k - (group.length - 1) / 2) * 12));
+        const group = out.filter((e) => e.up === up);
+        const rows = [...new Set(group.map((e) => e.from))].sort((a, b) => (up ? a - b : b - a));
+        for (const e of group) {
+          bends.set(e.id, (rows.indexOf(e.from) - (rows.length - 1) / 2) * 12);
+        }
       }
     }
     const labelled = new Set<string>();
@@ -630,6 +642,7 @@ function CanvasInner({
 
   const actions = useMemo<CanvasActions>(
     () => ({
+      readOnly,
       rename: onRename,
       quickAdd: setQuickAdd,
       editCondition: onEditCondition,
@@ -645,7 +658,7 @@ function CanvasInner({
         commit({ ...current, notes: current.notes.filter((n) => n.id !== id) });
       },
     }),
-    [onRename, onEditCondition, commit],
+    [onRename, onEditCondition, commit, readOnly],
   );
 
   function pinAll(): Record<string, XY> {
@@ -683,7 +696,7 @@ function CanvasInner({
 
   function onDrop(event: DragEvent) {
     const kind = event.dataTransfer.getData(STEP_DRAG_TYPE) as WorkflowStepKind;
-    if (!kind) return;
+    if (!kind || readOnly) return;
     event.preventDefault();
     const hit =
       typeof document.elementsFromPoint === "function"
@@ -823,6 +836,8 @@ function CanvasInner({
               }
               commit({ ...current, positions, notes });
             }}
+            nodesDraggable={!readOnly}
+            nodesConnectable={!readOnly}
             onPaneClick={() => onSelect([], null)}
             onEdgeMouseEnter={(_, edge) => setHoveredEdge(edge.id)}
             onEdgeMouseLeave={() => setHoveredEdge(null)}
@@ -842,7 +857,8 @@ function CanvasInner({
           <div
             role="toolbar"
             aria-label={t("Edit")}
-            className="wf-controls absolute left-3 top-3 z-10 items-center"
+            hidden={readOnly}
+            className={cn("wf-controls absolute left-3 top-3 z-10 items-center", readOnly && "!hidden")}
           >
             <ToolButton label="Undo" onClick={onUndo} disabled={!canUndo}>
               <Undo2 className="h-3.5 w-3.5" />

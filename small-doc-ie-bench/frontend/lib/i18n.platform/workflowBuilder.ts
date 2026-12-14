@@ -411,4 +411,9 @@ export const FR_WORKFLOW_BUILDER: Record<string, string> = {
   "“{step}” needs a duration such as 30s, 15m, 2h or 3d.":
     "« {step} » a besoin d'une durée comme 30s, 15m, 2h ou 3d.",
   "Skipped: its branch was not taken.": "Ignorée : sa branche n'a pas été prise.",
+  "Previewing a proposal": "Aperçu d'une proposition",
+  "The canvas shows the proposed workflow. Nothing is changed until you apply it.":
+    "Le canevas montre le workflow proposé. Rien n'est modifié tant que vous ne l'appliquez pas.",
+  Apply: "Appliquer",
+  Assistant: "Assistant",
 };

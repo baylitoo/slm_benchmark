@@ -168,7 +168,7 @@
   --wf-node: 255 255 255;
   --wf-node-border: 226 223 215;
   --wf-node-hover: 205 201 192;
-  --wf-divider: 236 234 228;
+  --wf-divider: 232 229 222;
   --wf-chip: 244 243 239;
   --wf-text: 28 27 25;
   --wf-muted: 122 118 110;
@@ -191,7 +191,7 @@
   --wf-node: 28 27 25; /* #1c1b19 */
   --wf-node-border: 48 46 42;
   --wf-node-hover: 74 71 65;
-  --wf-divider: 42 40 37;
+  --wf-divider: 50 48 44;
   --wf-chip: 38 36 33;
   --wf-text: 245 244 241;
   --wf-muted: 146 142 134;

@@ -184,7 +184,7 @@ export function NodeHeader({
   }
 
   return (
-    <div className="flex shrink-0 items-center gap-2.5 px-3" style={{ height: NODE_H - 2 }}>
+    <div className="flex shrink-0 items-center gap-2 px-2.5" style={{ height: NODE_H - 2 }}>
       <IconTile icon={icon} tone={tone} />
       <div className="min-w-0 flex-1">
         {editing ? (

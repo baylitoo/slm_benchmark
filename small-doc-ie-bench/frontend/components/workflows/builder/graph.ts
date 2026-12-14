@@ -1147,7 +1147,7 @@ export function stepPath(
 
 // --- Node geometry on the canvas (the layout needs it before anything renders)
 
-export const NODE_W = 192;
+export const NODE_W = 208;
 export const NODE_H = 48;
 export const BRANCH_ROW_H = 26;
 const BRANCH_PAD = 5;
