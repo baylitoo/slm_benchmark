@@ -6,6 +6,7 @@ import tempfile
 from pathlib import Path
 from typing import Annotated, Literal
 
+import httpx
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel
@@ -72,6 +73,8 @@ async def extract_document_tables(
         )
     except TableError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=502, detail=f"Vision model call failed: {exc}") from exc
     except RuntimeError as exc:
         # A served model that is not deployed, or a missing optional OCR engine.
         raise HTTPException(status_code=503, detail=str(exc)) from exc

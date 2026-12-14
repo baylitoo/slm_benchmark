@@ -246,25 +246,27 @@ function TableCard({ index, table, stem }: { index: number; table: ExtractedTabl
             {t("Confidence")} {Math.round(table.confidence * 100)}%
           </Badge>
           <Badge>{t(STRATEGY_LABELS[table.strategy])}</Badge>
-          <Button size="sm" variant="secondary" onClick={() => void copy("csv")}>
-            {copied === "csv" ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
-            {t("Copy CSV")}
-          </Button>
-          <Button size="sm" variant="secondary" onClick={() => void copy("md")}>
-            {copied === "md" ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
-            {t("Copy markdown")}
-          </Button>
-          <Button
-            size="sm"
-            variant="secondary"
-            onClick={() => download(`${stem}-table-${index}.csv`, tableToCsv(table), "text/csv")}
-          >
-            <Download className="h-4 w-4" />
-            {t("Download CSV")}
-          </Button>
         </div>
       }
     >
+      <div className="mb-3 flex flex-wrap gap-2">
+        <Button size="sm" variant="secondary" onClick={() => void copy("csv")}>
+          {copied === "csv" ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
+          {t("Copy CSV")}
+        </Button>
+        <Button size="sm" variant="secondary" onClick={() => void copy("md")}>
+          {copied === "md" ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
+          {t("Copy markdown")}
+        </Button>
+        <Button
+          size="sm"
+          variant="secondary"
+          onClick={() => download(`${stem}-table-${index}.csv`, tableToCsv(table), "text/csv")}
+        >
+          <Download className="h-4 w-4" />
+          {t("Download CSV")}
+        </Button>
+      </div>
       <div className="overflow-x-auto rounded-md border border-border">
         <table className="w-full border-collapse text-sm">
           <thead>

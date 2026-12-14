@@ -32,8 +32,12 @@ OCR_LAYOUT_BACKENDS = ("paddleocr", "liteparse")
 #: Gap between two boxes on one line, in line heights, above which they are
 #: separate cells rather than words of one cell.
 CELL_GAP_FACTOR = 0.9
-#: Vertical gap between two rows, in line heights, that ends a table.
-ROW_BREAK_FACTOR = 1.6
+#: Vertical gap, in line heights, that ends a table: between two multi-cell
+#: rows (tables are often airy), and next to a single-cell (wrapped) line.
+ROW_BREAK_FACTOR = 3.0
+WRAP_BREAK_FACTOR = 1.6
+#: Median words per cell above which a region is two columns of prose.
+PROSE_WORDS_PER_CELL = 5
 
 
 class TableError(ValueError):
@@ -161,9 +165,8 @@ def _regions(
 
     for line in lines:
         previous = pending or (current[-1] if current else None)
-        if previous is not None and line[0].y0 - max(s.y1 for s in previous) > unit * (
-            ROW_BREAK_FACTOR
-        ):
+        limit = ROW_BREAK_FACTOR if len(line) >= 2 and pending is None else WRAP_BREAK_FACTOR
+        if previous is not None and line[0].y0 - max(s.y1 for s in previous) > unit * limit:
             close()
             pending = None
         if len(line) >= 2:
@@ -202,6 +205,9 @@ def _table_from_region(
             continue
         grid.append(cells)
     if len(grid) < 2:
+        return None
+    words = [len(c.split()) for row in grid for c in row if c]
+    if statistics.median(words) > PROSE_WORDS_PER_CELL:
         return None
     width = len(anchors)
     fill = statistics.fmean(sum(1 for c in row if c) / width for row in grid)
@@ -516,7 +522,7 @@ def parse_pages(spec: str | None) -> list[int] | None:
 
 def liteparse_boxes(path: Path, *, pages: list[int] | None, ocr: bool) -> list[Box]:
     """Word boxes from liteparse (top-left origin, PDF points)."""
-    from liteparse import LiteParse
+    from liteparse import LiteParse, ParseError
 
     parser = LiteParse(
         ocr_enabled=ocr,
@@ -524,7 +530,10 @@ def liteparse_boxes(path: Path, *, pages: list[int] | None, ocr: bool) -> list[B
         emit_word_boxes=True,
         target_pages=",".join(str(p) for p in pages) if pages else None,
     )
-    result = parser.parse(path)
+    try:
+        result = parser.parse(path)
+    except ParseError as exc:
+        raise TableError(f"Could not read the PDF: {exc}") from exc
     boxes: list[Box] = []
     for page in result.pages:
         for item in page.text_items:

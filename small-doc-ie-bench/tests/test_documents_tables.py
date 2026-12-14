@@ -62,6 +62,55 @@ def test_a_wrapped_cell_joins_the_row_above() -> None:
     assert len(table.rows) == 2
 
 
+def test_airy_rows_stay_one_table_and_two_column_prose_is_not_a_table() -> None:
+    boxes: list[Box] = []
+    for i, row in enumerate([["Item", "Qty"], ["Blue", "2"], ["Red", "15"]]):
+        boxes += _row(1, 100 + 30 * i, [(72, row[0]), (300, row[1])])
+    [table] = detect_tables(boxes)
+    assert len(table.rows) == 2
+
+    prose: list[Box] = []
+    for i in range(6):
+        prose += _row(2, 100 + 14 * i, [(72, f"left column prose sentence number {i}")])
+        prose += _row(2, 100 + 14 * i, [(320, f"right column prose sentence number {i}")])
+    assert detect_tables(prose) == []
+
+
+def test_ocr_layout_clusters_backend_boxes(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    from docie_bench.schemas.common import BoundingBox, OCRBlock
+
+    scale = 150 / 72  # pixel-space boxes, as PaddleOCR returns them
+    blocks = [
+        OCRBlock(
+            id=f"b{i}",
+            text=b.text,
+            page=b.page,
+            bbox=BoundingBox(x0=b.x0 * scale, y0=b.y0 * scale, x1=b.x1 * scale, y1=b.y1 * scale),
+            source="paddleocr",
+        )
+        for i, b in enumerate(_invoice_page())
+    ]
+
+    class _Backend:
+        def __init__(self, out: list[OCRBlock]) -> None:
+            self.out = out
+
+        def extract(self, _path: Path) -> list[OCRBlock]:
+            return self.out
+
+    monkeypatch.setattr("docie_bench.ocr.factory.get_ocr_backend", lambda _n: _Backend(blocks))
+    doc = tmp_path / "scan.png"
+    doc.write_bytes(b"x")
+    [table] = tables_mod.extract_tables(doc, strategy="ocr_layout", ocr_backend="paddleocr")
+    assert table.header == ["Item", "Unit price", "Qty", "Total"]
+    assert table.strategy == "ocr_layout"
+
+    no_geometry = [blk.model_copy(update={"bbox": None}) for blk in blocks]
+    monkeypatch.setattr("docie_bench.ocr.factory.get_ocr_backend", lambda _n: _Backend(no_geometry))
+    with pytest.raises(tables_mod.TableError):
+        tables_mod.extract_tables(doc, strategy="ocr_layout", ocr_backend="paddleocr")
+
+
 def test_same_header_on_the_next_page_merges() -> None:
     tables = detect_tables(_invoice_page(1) + _invoice_page(2))
     [merged] = merge_continued(tables)
@@ -135,9 +184,24 @@ def test_api_returns_tables_csv_and_strategies(monkeypatch: pytest.MonkeyPatch) 
     bad = client.post("/v1/documents/tables", files={"file": pdf}, data={"pages": "x"})
     assert bad.status_code == 422
 
-    names = {s["name"]: s for s in client.get("/v1/documents/tables/strategies").json()}
-    assert names["geometry"]["available"] is True
+    monkeypatch.undo()
+    unreadable = client.post("/v1/documents/tables", files={"file": pdf})
+    assert unreadable.status_code == 422
+    assert "Could not read the PDF" in unreadable.json()["detail"]
+
+
+def test_strategies_report_an_undeployed_vision_model(monkeypatch: pytest.MonkeyPatch) -> None:
+    from docie_bench.platform.documents.table_vlm import TableVLMBackend
+
+    def unresolvable(self: TableVLMBackend) -> None:
+        raise RuntimeError("no live deployment of 'minicpm-ocr-1.0'")
+
+    monkeypatch.setattr(TableVLMBackend, "resolve", unresolvable)
+    names = {s["name"]: s for s in TestClient(app).get("/v1/documents/tables/strategies").json()}
     assert set(names) == {"geometry", "ocr_layout", "vlm"}
+    assert names["geometry"]["available"] is True
+    assert names["vlm"]["available"] is False
+    assert "no live deployment" in names["vlm"]["detail"]
 
 
 def test_vlm_strategy_parses_the_model_answer(
