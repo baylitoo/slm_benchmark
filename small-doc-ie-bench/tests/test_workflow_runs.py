@@ -251,3 +251,33 @@ def test_a_globex_run_never_resolves_acme_resources(
     assert final is not None
     assert final.status == "succeeded", final.steps[0].error
     assert seen == ["globex"]
+
+
+def test_tenant_guard_honours_on_behalf_of_only_for_operator_keys(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from fastapi import Depends, FastAPI
+
+    from docie_bench import security
+
+    manager = security.TenantQuotaManager(
+        api_keys={"ops-key": "ops"},
+        auth_required=True,
+        requests_per_window=100,
+        window_seconds=60,
+        max_concurrent=10,
+        issued_key_lookup=lambda key: ("beta", "key_1") if key == "beta-key" else None,
+    )
+    monkeypatch.setattr(security, "get_quota_manager", lambda: manager)
+    probe = FastAPI()
+
+    @probe.get("/whoami", dependencies=[])
+    def whoami(tenant: Any = Depends(security.tenant_guard)) -> dict[str, Any]:  # noqa: B008
+        return {"tenant": tenant.tenant_id, "operator": tenant.operator}
+
+    http = TestClient(probe)
+    header = {security.ON_BEHALF_OF_HEADER: "acme"}
+    as_ops = http.get("/whoami", headers={"x-api-key": "ops-key", **header}).json()
+    as_beta = http.get("/whoami", headers={"x-api-key": "beta-key", **header}).json()
+    assert as_ops == {"tenant": "acme", "operator": False}
+    assert as_beta == {"tenant": "beta", "operator": False}

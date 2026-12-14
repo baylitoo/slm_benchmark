@@ -220,11 +220,14 @@ class Document:
 
 def is_document_ref(value: Any) -> bool:
     if isinstance(value, list):
-        return bool(value) and is_document_ref(value[0])
+        return bool(value) and isinstance(value[0], dict) and is_document_ref(value[0])
     if isinstance(value, dict):
         return "content_b64" in value or isinstance(value.get("relkey"), str)
     if isinstance(value, str):
-        return value.strip().startswith(("data:", ARTIFACT_PREFIX, "http://", "https://"))
+        ref = value.strip()
+        return not any(c.isspace() for c in ref) and ref.startswith(
+            ("data:", ARTIFACT_PREFIX, "http://", "https://")
+        )
     return False
 
 
