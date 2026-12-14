@@ -38,4 +38,6 @@ export const FR_SHELL: Record<string, string> = {
   "Savings": "Économies",
   "API reference": "Référence API",
   "Getting started": "Bien démarrer",
+  "Batch jobs": "Traitements par lots",
+  "Data retention": "Conservation des données",
 };

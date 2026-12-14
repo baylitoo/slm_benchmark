@@ -58,6 +58,8 @@ import {
   PiggyBank,
   BookOpen,
   Rocket,
+  Layers3,
+  Timer,
   type LucideIcon,
 } from "lucide-react";
 import type { ProductId } from "@/lib/products";
@@ -119,6 +121,7 @@ export const NAV_GROUPS: NavGroup[] = [
       { id: "documents", label: "Classify & Split", icon: Tags, view: "classify" },
       { id: "documents", label: "Tables", icon: Table2, view: "tables" },
       { id: "documents", label: "Transform", icon: Languages, view: "transform" },
+      { id: "documents", label: "Batch jobs", icon: Layers3, view: "batch" },
     ],
   },
   {
@@ -133,6 +136,7 @@ export const NAV_GROUPS: NavGroup[] = [
       { id: "security", label: "Privacy gateway", icon: Route, view: "gateway" },
       { id: "security", label: "Answer verification", icon: BadgeCheck, view: "verify" },
       { id: "security", label: "Policies", icon: ShieldCheck, view: "policies" },
+      { id: "security", label: "Data retention", icon: Timer, view: "retention" },
       { id: "security", label: "Audit log", icon: ScrollText, view: "audit" },
     ],
   },

@@ -8,6 +8,7 @@ import { Redact } from "./Redact";
 import { Gateway } from "./Gateway";
 import { Policies } from "./Policies";
 import { Verify } from "./Verify";
+import { Retention } from "./Retention";
 import { Overview } from "./Overview";
 import type { OnNavigate } from "../shell/types";
 
@@ -29,5 +30,6 @@ export function Security({
   if (view === "gateway") return <Gateway active={active} />;
   if (view === "policies") return <Policies active={active} />;
   if (view === "verify") return <Verify active={active} />;
+  if (view === "retention") return <Retention active={active} />;
   return <Overview active={active} onNavigate={onNavigate} />;
 }
