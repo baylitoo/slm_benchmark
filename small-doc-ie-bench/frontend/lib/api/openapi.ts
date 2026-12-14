@@ -639,9 +639,36 @@ export function fillPath(path: string, values: Record<string, string>): string {
   });
 }
 
-function queryString(query: Record<string, string>): string {
+function isArraySchema(s: SchemaObject | undefined): boolean {
+  if (!s) return false;
+  return s.type === "array" || Boolean((s.anyOf ?? s.oneOf)?.some((v) => v.type === "array"));
+}
+
+/** Query values with array parameters split ("a, b" or `["a","b"]`) so they repeat on the wire. */
+export function queryValues(op: ApiOperation, query: Record<string, string>): Record<string, string | string[]> {
+  const arrays = new Set(op.parameters.filter((p) => p.in === "query" && isArraySchema(p.schema)).map((p) => p.name));
+  const out: Record<string, string | string[]> = {};
+  for (const [k, v] of Object.entries(nonEmpty(query))) {
+    if (!arrays.has(k)) {
+      out[k] = v;
+      continue;
+    }
+    let items: unknown = null;
+    if (v.trim().startsWith("[")) {
+      try {
+        items = JSON.parse(v);
+      } catch {
+        items = null;
+      }
+    }
+    out[k] = (Array.isArray(items) ? items.map(String) : v.split(",")).map((x) => x.trim()).filter(Boolean);
+  }
+  return out;
+}
+
+function queryString(op: ApiOperation, query: Record<string, string>): string {
   const params = new URLSearchParams();
-  for (const [k, v] of Object.entries(query)) if (v !== "") params.append(k, v);
+  for (const [k, v] of Object.entries(queryValues(op, query))) for (const item of [v].flat()) params.append(k, item);
   const s = params.toString();
   return s ? `?${s}` : "";
 }
@@ -652,7 +679,7 @@ function shellQuote(s: string): string {
 
 export function curlSnippet(input: SnippetInput): string {
   const { op } = input;
-  const url = `${input.baseUrl}${fillPath(op.path, input.pathParams)}${queryString(input.query)}`;
+  const url = `${input.baseUrl}${fillPath(op.path, input.pathParams)}${queryString(op, input.query)}`;
   const lines = [`curl -X ${op.method} ${shellQuote(url)}`, `  -H "X-API-Key: $ADBI_API_KEY"`];
   if (op.bodyType?.startsWith("multipart/")) {
     for (const f of input.files) lines.push(`  -F ${shellQuote(`${f}=@${PLACEHOLDER_FILE}`)}`);
@@ -705,7 +732,10 @@ export function pythonSnippet(input: SnippetInput): string {
       args.push(...pyKwargs(input.body, 4));
     if (sdk.input === "query") {
       const typed = Object.fromEntries(
-        Object.entries(nonEmpty(input.query)).map(([k, v]) => [k, /^-?\d+(\.\d+)?$/.test(v) ? Number(v) : v]),
+        Object.entries(queryValues(op, input.query)).map(([k, v]) => [
+          k,
+          typeof v === "string" && /^-?\d+(\.\d+)?$/.test(v) ? Number(v) : v,
+        ]),
       );
       args.push(...pyKwargs(typed, 4));
     }
@@ -726,7 +756,7 @@ export function pythonSnippet(input: SnippetInput): string {
   }
   const url = `${input.baseUrl}${fillPath(op.path, input.pathParams)}`;
   const args = [JSON.stringify(url), `headers={"X-API-Key": os.environ["ADBI_API_KEY"]}`];
-  const q = nonEmpty(input.query);
+  const q = queryValues(op, input.query);
   if (Object.keys(q).length > 0) args.push(`params=${pyLiteral(q, 4)}`);
   if (op.bodyType?.startsWith("multipart/")) {
     if (input.files.length > 0)
@@ -744,7 +774,10 @@ export function pythonSnippet(input: SnippetInput): string {
     "",
     `response = ${pyCall(`httpx.${op.method === "GET" ? "get" : op.method.toLowerCase()}`, args)}`,
     "response.raise_for_status()",
-    "print(response.json())",
+    'if response.headers.get("content-type", "").startswith("application/json"):',
+    "    print(response.json())",
+    "else:",
+    "    print(response.text)",
   ].join("\n");
 }
 
@@ -761,7 +794,8 @@ export function typescriptSnippet(input: SnippetInput): string {
     if (sdk.input === "file") lines.push('import { openAsBlob } from "node:fs";');
     lines.push("", `const adbi = new AdbiClient({ baseUrl: ${JSON.stringify(input.baseUrl)}, apiKey: process.env.ADBI_API_KEY });`, "");
     if (sdk.input === "body" && input.body !== null) args.push(tsLiteral(input.body));
-    if (sdk.input === "query" && Object.keys(nonEmpty(input.query)).length > 0) args.push(tsLiteral(nonEmpty(input.query)));
+    const q = queryValues(op, input.query);
+    if (sdk.input === "query" && Object.keys(q).length > 0) args.push(tsLiteral(q));
     if (sdk.input === "file") {
       lines.push(`const file = await openAsBlob(${JSON.stringify(PLACEHOLDER_FILE)});`);
       args.unshift("file");
@@ -771,7 +805,7 @@ export function typescriptSnippet(input: SnippetInput): string {
     lines.push(`const result = await ${sdk.call}(${args.join(", ")});`, "console.log(result);");
     return lines.join("\n");
   }
-  const url = `${input.baseUrl}${fillPath(op.path, input.pathParams)}${queryString(input.query)}`;
+  const url = `${input.baseUrl}${fillPath(op.path, input.pathParams)}${queryString(op, input.query)}`;
   const lines: string[] = [];
   const init = [`  method: ${JSON.stringify(op.method)},`];
   if (op.bodyType?.startsWith("multipart/")) {
@@ -793,7 +827,8 @@ export function typescriptSnippet(input: SnippetInput): string {
     ...init,
     "});",
     "if (!response.ok) throw new Error(`HTTP ${response.status}: ${await response.text()}`);",
-    "console.log(await response.json());",
+    'const contentType = response.headers.get("content-type") ?? "";',
+    'console.log(contentType.includes("application/json") ? await response.json() : await response.text());',
   );
   return lines.join("\n");
 }
@@ -834,7 +869,7 @@ export function buildTryRequest(
     if (p.required && (p.in === "path" || p.in === "query") && !v?.trim())
       throw new TryRequestError(`Missing required parameter: ${p.name}`);
   }
-  const url = `${baseUrl}${fillPath(op.path, inputs.pathParams)}${queryString(inputs.query)}`;
+  const url = `${baseUrl}${fillPath(op.path, inputs.pathParams)}${queryString(op, inputs.query)}`;
   const headers: Record<string, string> = { Accept: "application/json, text/event-stream", ...auth };
   const init: RequestInit = { method: op.method, headers };
   if (op.bodyType?.startsWith("multipart/") || op.bodyType === "application/x-www-form-urlencoded") {

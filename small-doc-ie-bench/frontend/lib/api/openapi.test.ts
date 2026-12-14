@@ -252,6 +252,43 @@ describe("snippets", () => {
   });
 });
 
+describe("array query parameters and non-JSON responses", () => {
+  const [token] = listOperations({
+    paths: {
+      "/v1/studio/realtime-token": {
+        get: {
+          parameters: [
+            {
+              name: "topics",
+              in: "query",
+              schema: { anyOf: [{ type: "array", items: { type: "string" } }, { type: "null" }] },
+            },
+          ],
+          responses: {},
+        },
+      },
+    },
+  } as unknown as OpenApiDoc);
+
+  it("repeats array query parameters in Try it and every snippet", () => {
+    const query = { topics: "status, result" };
+    const { url } = buildTryRequest(token, { ...emptyInputs, query }, "http://api", {});
+    expect(url).toBe("http://api/v1/studio/realtime-token?topics=status&topics=result");
+    const json = buildTryRequest(token, { ...emptyInputs, query: { topics: '["status","result"]' } }, "http://api", {});
+    expect(json.url).toBe(url);
+    const input = { ...snippetInput(token), body: null, query };
+    expect(curlSnippet(input)).toContain("?topics=status&topics=result");
+    expect(typescriptSnippet(input)).toContain("?topics=status&topics=result");
+    expect(pythonSnippet(input)).toContain('"topics": [\n            "status",\n            "result",\n        ],');
+  });
+
+  it("prints non-JSON responses as text in the fallback snippets", () => {
+    const input = { ...snippetInput(token), body: null };
+    expect(pythonSnippet(input)).toContain("print(response.text)");
+    expect(typescriptSnippet(input)).toContain("await response.text()");
+  });
+});
+
 describe("try it", () => {
   it("builds a JSON request with the stored credential", () => {
     const pii = op("POST /v1/security/pii/detect");
