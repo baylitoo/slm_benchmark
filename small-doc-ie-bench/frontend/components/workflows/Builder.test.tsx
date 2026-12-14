@@ -52,6 +52,13 @@ const CATALOG: StepKindInfo[] = [
       input,
     ],
   },
+  {
+    kind: "guardrails",
+    label: "Guardrails",
+    category: "security",
+    description: "",
+    params: [{ name: "checks", type: "string_list", required: false, default: [], help: "", options: [] }],
+  },
 ] as StepKindInfo[];
 
 function renderBuilder() {
@@ -123,5 +130,25 @@ describe("Builder", () => {
     await user.click(screen.getByRole("button", { name: "Save" }));
     expect(await screen.findByText("{{steps.chunk}} does not name an earlier step")).toBeInTheDocument();
     expect(api.createWorkflowDefinition).not.toHaveBeenCalled();
+  });
+
+  it("keeps list params editable across commas", async () => {
+    const user = userEvent.setup();
+    renderBuilder();
+
+    const button = await screen.findByRole("button", { name: "New workflow" });
+    await waitFor(() => expect(button).toBeEnabled());
+    await user.click(button);
+    await user.type(screen.getByLabelText(/Name/), "screen-input");
+    await user.selectOptions(screen.getByLabelText("Add a step"), "guardrails");
+    await user.click(screen.getByRole("button", { name: "Add step" }));
+    await user.type(screen.getByLabelText("checks"), "prompt_injection, jailbreak");
+    expect(screen.getByLabelText("checks")).toHaveValue("prompt_injection, jailbreak");
+
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(api.createWorkflowDefinition).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(api.createWorkflowDefinition).mock.calls[0][0].steps[0].params).toEqual({
+      checks: ["prompt_injection", "jailbreak"],
+    });
   });
 });

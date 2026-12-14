@@ -74,6 +74,18 @@ def test_store_round_trip_bumps_version(db) -> None:
     assert store.list_workflows() == []
 
 
+def test_store_creates_its_table_lazily(db) -> None:
+    from sqlalchemy import text
+
+    from docie_bench.storage import db as storage
+
+    assert storage._engine is not None
+    with storage._engine.begin() as connection:
+        connection.execute(text("DROP TABLE workflow_definitions"))
+    store._ensured.clear()
+    assert store.list_workflows() == []
+
+
 def test_validation_flags_forward_refs_duplicates_and_params() -> None:
     _, ok = validate_workflow(_invoice())
     assert ok.valid, ok.errors

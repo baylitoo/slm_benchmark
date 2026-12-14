@@ -1,10 +1,40 @@
 "use client";
 
+import { useState } from "react";
 import { ArrowDown, ArrowUp, Trash2 } from "lucide-react";
 import type { StepKindInfo, StepParamInfo, WorkflowStep } from "@/lib/api/workflows";
 import { useI18n } from "@/lib/i18n";
 import { Badge, Checkbox, Field, IconButton, Select, TextArea, TextInput } from "../../ui";
 import { stepOutputRef } from "./model";
+
+/** Comma-separated list; keeps the raw text so a trailing comma survives typing. */
+function ListInput({
+  id,
+  value,
+  onChange,
+}: {
+  id: string;
+  value: unknown;
+  onChange: (value: string[]) => void;
+}) {
+  const [text, setText] = useState(Array.isArray(value) ? value.join(", ") : "");
+  return (
+    <TextInput
+      id={id}
+      placeholder="comma, separated"
+      value={text}
+      onChange={(e) => {
+        setText(e.target.value);
+        onChange(
+          e.target.value
+            .split(",")
+            .map((s) => s.trim())
+            .filter(Boolean),
+        );
+      }}
+    />
+  );
+}
 
 function ParamInput({
   param,
@@ -48,21 +78,7 @@ function ParamInput({
         </Select>
       );
     case "string_list":
-      return (
-        <TextInput
-          id={id}
-          placeholder="comma, separated"
-          value={Array.isArray(value) ? value.join(", ") : ""}
-          onChange={(e) =>
-            onChange(
-              e.target.value
-                .split(",")
-                .map((s) => s.trim())
-                .filter(Boolean),
-            )
-          }
-        />
-      );
+      return <ListInput key={id} id={id} value={value} onChange={onChange} />;
     case "text":
       return (
         <TextArea

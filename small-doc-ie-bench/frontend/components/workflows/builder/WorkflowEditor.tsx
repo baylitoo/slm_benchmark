@@ -81,7 +81,7 @@ export function WorkflowEditor({
       const next = {
         ...EMPTY_WORKFLOW,
         ...parsed,
-        name: isNew ? parsed.name ?? "" : spec.name,
+        name: saved ? spec.name : (parsed.name ?? ""),
         steps: Array.isArray(parsed.steps) ? parsed.steps : [],
       };
       update(next);
