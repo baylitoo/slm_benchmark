@@ -114,7 +114,9 @@ export function Audit({ active }: { active: boolean }) {
         setError(null);
       })
       .catch((e: unknown) => {
-        if (!cancelled) setError(e);
+        if (cancelled) return;
+        setPage(null);
+        setError(e);
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -305,7 +307,8 @@ export function Audit({ active }: { active: boolean }) {
             onPrev={() => setCursors((c) => (c.length > 1 ? c.slice(0, -1) : c))}
             onNext={() => {
               const next = page?.next_cursor;
-              if (next != null) setCursors((c) => [...c, next]);
+              if (loading || next == null) return;
+              setCursors((c) => (c.includes(next) ? c : [...c, next]));
             }}
           />
         }

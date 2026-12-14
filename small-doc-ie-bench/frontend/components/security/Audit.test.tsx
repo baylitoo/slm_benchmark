@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Audit } from "@/components/security/Audit";
 import { auditEventsToCsv, type AuditPage, type AuditSummary } from "@/lib/api/security_audit";
@@ -56,5 +56,28 @@ describe("Audit", () => {
     expect(await screen.findByText("EMAIL 2, PHONE 1")).toBeInTheDocument();
     expect(screen.getByText("14 ms")).toBeInTheDocument();
     expect(auditEventsToCsv([EVENT]).split("\r\n")[1]).toContain('"EMAIL:2 PHONE:1"');
+  });
+
+  it("advances one page per loaded cursor even when Next is clicked twice", async () => {
+    listAuditEvents.mockResolvedValueOnce({ events: [EVENT], next_cursor: 7, total: 75 });
+    listAuditEvents.mockReturnValue(new Promise(() => {}));
+    getAuditSummary.mockResolvedValue(SUMMARY);
+    render(<Audit active />);
+    await screen.findByText("EMAIL 2, PHONE 1");
+    const next = screen.getByLabelText("Next page");
+    fireEvent.click(next);
+    fireEvent.click(next);
+    expect(screen.getByText("Page 2 of 3")).toBeInTheDocument();
+  });
+
+  it("drops the previous rows when a refresh fails", async () => {
+    listAuditEvents.mockResolvedValueOnce({ events: [EVENT], next_cursor: null, total: 1 });
+    listAuditEvents.mockRejectedValueOnce(new Error("audit store down"));
+    getAuditSummary.mockResolvedValue(SUMMARY);
+    render(<Audit active />);
+    await screen.findByText("EMAIL 2, PHONE 1");
+    fireEvent.click(screen.getByText("Fetch"));
+    expect(await screen.findByText("audit store down")).toBeInTheDocument();
+    expect(screen.queryByText("EMAIL 2, PHONE 1")).not.toBeInTheDocument();
   });
 });
