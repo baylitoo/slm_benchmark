@@ -13,7 +13,7 @@ export function LanguageToggle() {
       onClick={toggleLocale}
       aria-label={t(nextLabel)}
       title={t(nextLabel)}
-      className="inline-flex h-9 items-center gap-1.5 rounded-md border border-border bg-card px-2.5 text-xs font-semibold text-muted-foreground transition hover:bg-muted hover:text-foreground"
+      className="inline-flex h-8 items-center gap-1.5 rounded px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
     >
       <Languages className="h-4 w-4" aria-hidden />
       <span>{locale === "en" ? "FR" : "EN"}</span>

@@ -9,6 +9,7 @@ export default defineConfig({
   resolve: {
     alias: {
       "@": path.resolve(import.meta.dirname, "."),
+      "lucide-react": path.resolve(import.meta.dirname, "lib/icons/index.tsx"),
     },
   },
   test: {
