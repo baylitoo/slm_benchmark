@@ -170,7 +170,7 @@ async def _model_spans(
     *,
     guard: ModelProfile,
     labels: list[str],
-    min_score: float,
+    min_score: float | None,
     transport: httpx.AsyncBaseTransport | None,
 ) -> list[PiiSpan]:
     from docie_bench.agents.guard import GuardAnalysisError
@@ -202,17 +202,23 @@ async def _model_spans(
                 guard=guard,
                 http_client=client,
                 labels=labels,
-                threshold=min_score if min_score > 0 else None,
+                threshold=min_score,
             )
         except GuardAnalysisError as exc:
             raise DetectionError(exc.message, status_code=502) from exc
 
-    scores: dict[tuple[str, str], float] = {}
+    # Keyed by the validated span (same rule as guard._parse_entities) so repeated
+    # values keep their own score.
+    scores: dict[tuple[str, str, int], float] = {}
     for payload in payloads:
         for item in payload.get("entities") or []:
             if not isinstance(item, dict):
                 continue
-            key = (_placeholder_type(str(item.get("type", ""))), str(item.get("value", "")))
+            value = str(item.get("value", ""))
+            start = item.get("start")
+            if not isinstance(start, int) or text[start : start + len(value)] != value:
+                start = text.find(value)
+            key = (_placeholder_type(str(item.get("type", ""))), value, start)
             try:
                 score = float(item.get("score", 0.0))
             except (TypeError, ValueError):
@@ -225,7 +231,7 @@ async def _model_spans(
             start=e.start,
             end=e.end,
             text=e.value,
-            score=scores.get((e.type, e.value), 0.0),
+            score=scores.get((e.type, e.value, e.start), 0.0),
             analyzer="model",
         )
         for e in result.entities
@@ -238,7 +244,7 @@ async def detect_async(
     entity_types: Sequence[str] | None = None,
     analyzers: Sequence[str] = ("regex",),
     guard_model: str | ModelProfile | None = None,
-    min_score: float = 0.0,
+    min_score: float | None = None,
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> list[PiiSpan]:
     """Detect PII in ``text``; see :func:`detect`. ``transport`` is a test seam."""
@@ -258,7 +264,7 @@ async def detect_async(
             )
     wanted = set(entity_types) if entity_types is not None else None
     return merge_spans(
-        s for s in spans if s.score >= min_score and (wanted is None or s.type in wanted)
+        s for s in spans if s.score >= (min_score or 0.0) and (wanted is None or s.type in wanted)
     )
 
 
@@ -268,7 +274,7 @@ def detect(
     entity_types: Sequence[str] | None = None,
     analyzers: Sequence[str] = ("regex",),
     guard_model: str | ModelProfile | None = None,
-    min_score: float = 0.0,
+    min_score: float | None = None,
 ) -> list[PiiSpan]:
     """Detect PII spans in ``text`` (sync).
 
@@ -281,7 +287,8 @@ def detect(
     if "model" not in analyzers:
         if "regex" not in analyzers:
             return []
-        return merge_spans(s for s in detect_regex(text, entity_types) if s.score >= min_score)
+        floor = min_score or 0.0
+        return merge_spans(s for s in detect_regex(text, entity_types) if s.score >= floor)
     coro = detect_async(
         text,
         entity_types=entity_types,

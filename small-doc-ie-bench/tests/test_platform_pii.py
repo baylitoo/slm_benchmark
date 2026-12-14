@@ -167,3 +167,34 @@ def test_sync_detect_and_entities_and_models_listing(monkeypatch) -> None:  # ty
     app.include_router(pii_api.router)
     entities = TestClient(app).get("/v1/security/pii/entities").json()
     assert [a["id"] for a in entities["analyzers"]] == ["regex", "model"]
+
+
+def test_zero_min_score_reaches_encoder_and_repeated_values_keep_own_scores() -> None:
+    import asyncio
+
+    text = "Marie a appelé. Marie a payé."
+    calls: list[dict[str, object]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(json.loads(request.content))
+        payload = {
+            "entities": [
+                {"type": "person", "value": "Marie", "start": 0, "end": 5, "score": 0.60},
+                {"type": "person", "value": "Marie", "start": 16, "end": 21, "score": 0.95},
+            ]
+        }
+        return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps(payload)}}],
+                                          "docie_encoder": payload})
+
+    guard = ModelProfile(
+        name="gliner-multi-pii", base_url="http://encoder:8090/v1", api_key="x",
+        model="gliner-multi-pii",
+    )
+    spans = asyncio.run(
+        detection.detect_async(
+            text, analyzers=["model"], guard_model=guard, min_score=0.0,
+            transport=httpx.MockTransport(handler),
+        )
+    )
+    assert calls[0]["threshold"] == 0.0
+    assert [(s.start, s.score) for s in spans] == [(0, 0.60), (16, 0.95)]

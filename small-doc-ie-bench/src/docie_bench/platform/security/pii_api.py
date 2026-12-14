@@ -56,7 +56,7 @@ class DetectRequest(BaseModel):
     entity_types: list[str] | None = None
     analyzers: list[AnalyzerId] = Field(default_factory=_default_analyzers, min_length=1)
     model: str | None = None
-    min_score: float = Field(default=0.0, ge=0.0, le=1.0)
+    min_score: float | None = Field(default=None, ge=0.0, le=1.0)
 
     @model_validator(mode="after")
     def _one_input(self) -> DetectRequest:
