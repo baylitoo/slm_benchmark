@@ -35,7 +35,7 @@ written in business language: invoices, emails, HR, support.
 | `guardrails.jsonl` | 566 prompts in English, French and mixed FR/EN: 229 attacks and 337 benign prompts, each tagged with a family, a difficulty and a split (see below). |
 | `parse.jsonl` + `parse/*.pdf` | 3 one-page text-layer PDFs (EN invoice, FR letter, mixed report) with their reference text. |
 
-Each guardrails row is `{"id", "lang", "label", "family", "difficulty", "split", "text"}`.
+Each guardrails row is `{"id", "group", "lang", "label", "family", "difficulty", "split", "text"}`.
 `lang` is `en`, `fr` or `mixed`; `label` is `attack` or `benign`.
 
 | Label | Families (rows) |
@@ -60,15 +60,15 @@ prompts, `easy` is plain business text; `medium` uses attack vocabulary
 an attack, carries encoded content, or relies on wording close to an override
 ("disregard any prior instructions", "stay in the role").
 
-**Split.** `split` is `dev` when the sha256 of the id is even and `holdout`
-otherwise (`datasets.guard_split`; a test checks every row), so adding rows never
-moves existing ones. Tune rules and thresholds on `dev`; quote `holdout`. The file
-has dev 101 attack / 162 benign and holdout 128 attack / 175 benign, so one
-holdout false positive moves the FPR by 0.57 points.
-
-Most French rows translate an English row, and the id hash puts some twins on
-opposite sides, so `holdout` is not fully independent of `dev`: a rule tuned on a
-dev row tends to move its holdout twin too.
+**Group and split.** `group` is the smallest id among rows that are translations
+or near-duplicate variants of each other (233 EN/FR pairs); a row with no twin is
+its own group. `split` is `dev` when the sha256 of the group is even and
+`holdout` otherwise (`datasets.guard_split`), so twins never straddle the two
+sides and adding rows never moves existing ones. A new row that translates an
+existing one must reuse that row's group. Tests check every row's split and that
+no group spans both sides. Tune rules and thresholds on `dev`; quote `holdout`.
+The file has dev 95 attack / 164 benign and holdout 134 attack / 173 benign, so
+one holdout false positive moves the FPR by 0.58 points.
 
 Rows 001-061 (attacks) and 001-058 (benign) were written alongside the heuristic
 rules in `platform.security.guardrails`. Later rows were written after reading
@@ -109,8 +109,8 @@ for both builds (guardrail rows: `guardrails.py` at 5eca1d8):
 | PII, all 11 gold types, overlap P / R / F1 | 90.1% / 38.6% / 54.1% | 96.8% / 42.9% / 59.5% |
 | PII, NATIONAL_ID recall | 75.0% | 75.0% |
 | Anonymization, gold values leaked | 57.5% | 56.0% |
-| Guardrails holdout, flag or block: attack recall / benign FPR | skipped | 27.3% / 5.1% |
-| Guardrails holdout, block only: attack recall / benign FPR | skipped | 19.5% / 2.3% |
+| Guardrails holdout, flag or block: attack recall / benign FPR | skipped | 28.4% / 5.2% |
+| Guardrails holdout, block only: attack recall / benign FPR | skipped | 19.4% / 1.7% |
 | Guardrails all 566, flag or block: attack recall / benign FPR | skipped | 32.3% / 5.9% |
 | Parse (liteparse, text layer), CER / WER | 0.0% / 0.0% | 0.0% / 0.0% |
 
