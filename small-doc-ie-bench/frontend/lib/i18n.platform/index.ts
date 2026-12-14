@@ -13,6 +13,18 @@ import { FR_AUDIT } from "./audit";
 import { FR_WORKFLOW_BUILDER } from "./workflowBuilder";
 import { FR_WORKFLOW_RUNS } from "./workflowRuns";
 import { FR_SCHEDULES } from "./schedules";
+import { FR_SEARCH } from "./search";
+import { FR_CLASSIFY } from "./classify";
+import { FR_TABLES } from "./tables";
+import { FR_TRANSFORM } from "./transform";
+import { FR_REDACT } from "./redact";
+import { FR_GATEWAY } from "./gateway";
+import { FR_POLICIES } from "./policies";
+import { FR_VERIFY } from "./verify";
+import { FR_TRIGGERS } from "./triggers";
+import { FR_TEMPLATES } from "./templates";
+import { FR_CONNECTORS } from "./connectors";
+import { FR_SAVINGS } from "./savings";
 
 export const FR_PLATFORM: Record<string, string> = {
   ...FR_SHELL,
@@ -30,4 +42,16 @@ export const FR_PLATFORM: Record<string, string> = {
   ...FR_WORKFLOW_BUILDER,
   ...FR_WORKFLOW_RUNS,
   ...FR_SCHEDULES,
+  ...FR_SEARCH,
+  ...FR_CLASSIFY,
+  ...FR_TABLES,
+  ...FR_TRANSFORM,
+  ...FR_REDACT,
+  ...FR_GATEWAY,
+  ...FR_POLICIES,
+  ...FR_VERIFY,
+  ...FR_TRIGGERS,
+  ...FR_TEMPLATES,
+  ...FR_CONNECTORS,
+  ...FR_SAVINGS,
 };
