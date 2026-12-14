@@ -1,1 +1,52 @@
-export const FR_API_REFERENCE: Record<string, string> = {};
+export const FR_API_REFERENCE: Record<string, string> = {
+  "Every platform endpoint by product, with examples you can run.":
+    "Tous les points d’accès de la plateforme par produit, avec des exemples exécutables.",
+  "OpenAPI JSON": "OpenAPI JSON",
+  "Couldn't load the API description": "Impossible de charger la description de l’API",
+  "The server did not answer.": "Le serveur n’a pas répondu.",
+  "No endpoints": "Aucun point d’accès",
+  "This server's API description lists no operations.":
+    "La description de l’API de ce serveur ne liste aucune opération.",
+  "Core": "Socle",
+  "Endpoints": "Points d’accès",
+  "Search endpoints": "Rechercher un point d’accès",
+  "No endpoint matches this search.": "Aucun point d’accès ne correspond à cette recherche.",
+  "Deprecated": "Obsolète",
+  "Authenticate with the": "Authentifiez-vous avec l’en-tête",
+  "header.": ".",
+  "This endpoint also accepts": "Ce point d’accès accepte aussi",
+  ", so stock OpenAI clients work unchanged.": ", les clients OpenAI standard fonctionnent donc tels quels.",
+  "Parameters": "Paramètres",
+  "Location": "Emplacement",
+  "Description": "Description",
+  "Field": "Champ",
+  "Required": "Obligatoire",
+  "Request body": "Corps de la requête",
+  "No success response is documented.": "Aucune réponse de succès n’est documentée.",
+  "Any JSON value.": "Toute valeur JSON.",
+  "Expand {name}": "Déplier {name}",
+  "Collapse {name}": "Replier {name}",
+  "Examples": "Exemples",
+  "{lang} example": "Exemple {lang}",
+  "Uses the adbi_platform SDK.": "Utilise le SDK adbi_platform.",
+  "Uses the @adbi/platform SDK.": "Utilise le SDK @adbi/platform.",
+  "No SDK helper for this endpoint yet; plain httpx.":
+    "Pas encore de méthode SDK pour ce point d’accès ; httpx direct.",
+  "No SDK helper for this endpoint yet; plain fetch.":
+    "Pas encore de méthode SDK pour ce point d’accès ; fetch direct.",
+  "Export ADBI_API_KEY in your shell first.": "Exportez d’abord ADBI_API_KEY dans votre terminal.",
+  "Sends a live request to this server with your stored API key.":
+    "Envoie une vraie requête à ce serveur avec votre clé API enregistrée.",
+  "Requests are sent without an API key; set one from the key icon in the top bar.":
+    "Les requêtes partent sans clé API ; définissez-en une via l’icône de clé dans la barre du haut.",
+  "Path parameter": "Paramètre de chemin",
+  "Query parameter": "Paramètre de requête",
+  "Request body (JSON)": "Corps de la requête (JSON)",
+  "Send request": "Envoyer la requête",
+  "Stop": "Arrêter",
+  "Network error": "Erreur réseau",
+  "Streaming…": "Diffusion en cours…",
+  "Stream complete": "Flux terminé",
+  "Response body": "Corps de la réponse",
+  "(empty body)": "(corps vide)",
+};

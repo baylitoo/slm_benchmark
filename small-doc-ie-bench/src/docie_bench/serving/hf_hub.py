@@ -715,6 +715,7 @@ async def search_models(
             pipeline_tag=str(pipe) if pipe else None,
             base_model=_extract_base_model(card_data),
             library_name=str(item["library_name"]) if item.get("library_name") else None,
+            architectures=_extract_architectures(item),
         )
         params_count = _param_count(item.get("safetensors"))
         cards.append(
@@ -947,6 +948,7 @@ async def inspect_repo(
     has_mmproj = any(g.is_mmproj for g in ggufs)
 
     architecture = _extract_architecture(payload)
+    architectures = _extract_architectures(payload)
     # Custom-code detection: a safetensors checkpoint with an `auto_map` (or an
     # explicit `trust_remote_code`) in its config executes the repo's own Python
     # on the serving node. Only relevant to the transformers last resort (a GGUF
@@ -955,9 +957,11 @@ async def inspect_repo(
     # fallback to avoid a second round-trip.
     needs_trust_remote_code = False
     if has_safetensors and (architecture is None or not has_gguf):
-        config_arch, cfg_trust = await _config_details(repo, client)
+        config_arch, cfg_trust, config_archs = await _config_details(repo, client)
         if architecture is None:
             architecture = config_arch
+        if not architectures:
+            architectures = config_archs
         # Trust only matters for the transformers path (no GGUF); a GGUF is
         # served by llama.cpp, which never imports repo code.
         if not has_gguf:
@@ -992,6 +996,7 @@ async def inspect_repo(
         library_name=str(payload["library_name"]) if payload.get("library_name") else None,
         gguf_decision_type=decision_type,
         gguf_header_read=decision_header_read,
+        architectures=architectures,
     )
     snapshot_files = snapshot_files_for(siblings) if not has_gguf else []
     from docie_bench.serving.model_store import FAMILIES
@@ -1150,6 +1155,16 @@ def _extract_architecture(payload: dict[str, Any]) -> str | None:
     return None
 
 
+def _extract_architectures(payload: dict[str, Any]) -> tuple[str, ...]:
+    """The config's ``architectures`` list (the model head, e.g.
+    ``DebertaV2ForSequenceClassification``), empty when the Hub has none."""
+    config = payload.get("config")
+    archs = config.get("architectures") if isinstance(config, dict) else None
+    if not isinstance(archs, list):
+        return ()
+    return tuple(str(a) for a in archs if isinstance(a, str))
+
+
 def _extract_base_model(card_data: dict[str, Any] | None) -> str | None:
     """The Hub model card's ``base_model`` provenance field, if recorded.
 
@@ -1169,15 +1184,18 @@ def _extract_base_model(card_data: dict[str, Any] | None) -> str | None:
     return None
 
 
-async def _config_details(repo: str, client: httpx.AsyncClient) -> tuple[str | None, bool]:
-    """Read ``(architecture, needs_trust_remote_code)`` from the raw config.json.
+async def _config_details(
+    repo: str, client: httpx.AsyncClient
+) -> tuple[str | None, bool, tuple[str, ...]]:
+    """Read ``(architecture, needs_trust_remote_code, architectures)`` from the
+    raw config.json.
 
     ``architecture`` falls back to ``model_type``/``architectures[0]``.
     ``needs_trust_remote_code`` is True when the config carries an ``auto_map``
     (custom modeling code the loader must import) or an explicit
     ``trust_remote_code`` flag — either means loading executes the repo's own
     Python on the serving node. Best-effort: any fetch/parse failure returns
-    ``(None, False)``.
+    ``(None, False, ())``.
     """
     url = f"{HF_BASE}/{repo}/resolve/main/config.json"
     try:
@@ -1185,15 +1203,15 @@ async def _config_details(repo: str, client: httpx.AsyncClient) -> tuple[str | N
             url, headers=hf_headers(), follow_redirects=True, timeout=15.0
         )
     except httpx.RequestError:
-        return None, False
+        return None, False, ()
     if response.status_code >= 400:
-        return None, False
+        return None, False, ()
     try:
         config = response.json()
     except ValueError:
-        return None, False
+        return None, False, ()
     if not isinstance(config, dict):
-        return None, False
+        return None, False, ()
     architecture: str | None = None
     if config.get("model_type"):
         architecture = str(config["model_type"])
@@ -1202,7 +1220,7 @@ async def _config_details(repo: str, client: httpx.AsyncClient) -> tuple[str | N
         if isinstance(archs, list) and archs:
             architecture = str(archs[0])
     needs_trust = bool(config.get("auto_map")) or bool(config.get("trust_remote_code"))
-    return architecture, needs_trust
+    return architecture, needs_trust, _extract_architectures({"config": config})
 
 
 async def list_collection(slug: str, *, client: httpx.AsyncClient) -> dict[str, Any]:
