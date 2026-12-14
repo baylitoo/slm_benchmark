@@ -194,35 +194,63 @@ def join_layout(layout: Layout, texts: list[str] | None = None) -> str:
 _SENTENCE_END = re.compile(r"(?<=[.!?;:])\s+")
 
 
-def _split_oversized(text: str, budget: int) -> list[str]:
-    pieces: list[str] = []
-    current = ""
-    for sentence in _SENTENCE_END.split(text):
+def _hard_cut(text: str, budget: int) -> Segment:
+    """The longest head of ``text`` within budget, cut at whitespace when possible."""
+    cut = max(text.rfind("\n", 0, budget), text.rfind(" ", 0, budget))
+    if cut > 0:
+        return Segment(text[:cut], text[cut])
+    return Segment(text[:budget], "")
+
+
+def _split_oversized(text: str, budget: int) -> list[Segment]:
+    """Sentence-packed pieces whose ``sep`` is the exact source text between them."""
+    parts: list[Segment] = []
+    pos = 0
+    for match in _SENTENCE_END.finditer(text):
+        parts.append(Segment(text[pos : match.start()], match.group()))
+        pos = match.end()
+    parts.append(Segment(text[pos:], ""))
+    pieces: list[Segment] = []
+    current: Segment | None = None
+    for part in parts:
+        sentence = part.text
         while len(sentence) > budget:
-            if current:
+            if current is not None:
                 pieces.append(current)
-                current = ""
-            pieces.append(sentence[:budget])
-            sentence = sentence[budget:]
-        if current and len(current) + 1 + len(sentence) > budget:
+                current = None
+            head = _hard_cut(sentence, budget)
+            pieces.append(head)
+            sentence = sentence[len(head.text) + len(head.sep) :]
+        if not sentence:
+            if current is not None:
+                current.sep += part.sep
+            elif pieces:
+                pieces[-1].sep += part.sep
+            continue
+        if current is None:
+            current = Segment(sentence, part.sep)
+        elif len(current.text) + len(current.sep) + len(sentence) > budget:
             pieces.append(current)
-            current = sentence
+            current = Segment(sentence, part.sep)
         else:
-            current = f"{current} {sentence}" if current else sentence
-    if current:
+            current = Segment(current.text + current.sep + sentence, part.sep)
+    if current is not None:
         pieces.append(current)
     return pieces
 
 
-def pack_segments(segments: list[Segment], budget: int) -> list[Segment]:
+def pack_segments(
+    segments: list[Segment], budget: int, *, keep_code: bool = False
+) -> list[Segment]:
     """Greedy-pack consecutive segments into chunks of at most ``budget`` chars.
 
-    A fenced code block that fits is always a chunk of its own.
+    A fenced code block that fits is always a chunk of its own; with
+    ``keep_code`` it is never split, whatever its size.
     """
     chunks: list[Segment] = []
     current: Segment | None = None
     for seg in segments:
-        if _is_code_block(seg.text) and len(seg.text) <= budget:
+        if _is_code_block(seg.text) and (keep_code or len(seg.text) <= budget):
             if current is not None:
                 chunks.append(current)
                 current = None
@@ -233,8 +261,8 @@ def pack_segments(segments: list[Segment], budget: int) -> list[Segment]:
                 chunks.append(current)
                 current = None
             pieces = _split_oversized(seg.text, budget)
-            chunks.extend(Segment(p, " ") for p in pieces[:-1])
-            chunks.append(Segment(pieces[-1], seg.sep))
+            chunks.extend(pieces[:-1])
+            chunks.append(Segment(pieces[-1].text, pieces[-1].sep + seg.sep))
             continue
         if current is None:
             current = Segment(seg.text, seg.sep)
@@ -452,20 +480,34 @@ async def translate(
     terms = [t.strip() for t in glossary or [] if t.strip()]
     log = CallLog()
     ctx = context_length or DEFAULT_CONTEXT_TOKENS
+    # Glossary terms ride in every system prompt: budget them like the source text.
+    present = [t for t in terms if t in text]
+    glossary_tokens = sum(len(t) + 4 for t in present) // CHARS_PER_TOKEN
+    available = ctx - PROMPT_OVERHEAD_TOKENS - glossary_tokens
+    if available * 0.4 * CHARS_PER_TOKEN < MIN_CHUNK_CHARS:
+        with_glossary = f" with a {len(present)}-term glossary" if present else ""
+        raise TransformError(
+            f"this model's {ctx}-token context leaves no room for text{with_glossary}; "
+            "shorten the glossary or use a model with a larger context",
+            status_code=413,
+        )
     # Output is about as long as input, so a chunk takes at most ~40% of the window.
-    budget = max(MIN_CHUNK_CHARS, int((ctx - PROMPT_OVERHEAD_TOKENS) * 0.4) * CHARS_PER_TOKEN)
+    budget = int(available * 0.4) * CHARS_PER_TOKEN
     layout = split_blocks(text)
-    chunks = pack_segments(layout.segments, budget)
+    chunks = pack_segments(layout.segments, budget, keep_code=preserve_formatting)
     translated: list[str] = []
     for chunk in chunks:
         if preserve_formatting and _is_code_block(chunk.text):
             translated.append(chunk.text)
             continue
         max_tokens = min(
-            ctx - PROMPT_OVERHEAD_TOKENS - len(chunk.text) // CHARS_PER_TOKEN,
+            available - len(chunk.text) // CHARS_PER_TOKEN,
             int(len(chunk.text) / CHARS_PER_TOKEN * 1.8) + 64,
         )
-        messages = _translate_messages(chunk.text, source, target, preserve_formatting, terms)
+        chunk_terms = [t for t in present if t in chunk.text]
+        messages = _translate_messages(
+            chunk.text, source, target, preserve_formatting, chunk_terms
+        )
         translated.append(await log.ask(chat, messages, max(64, max_tokens)))
     out = join_layout(Layout(layout.lead, chunks, layout.tail), translated)
     report = glossary_report(text, out, terms)

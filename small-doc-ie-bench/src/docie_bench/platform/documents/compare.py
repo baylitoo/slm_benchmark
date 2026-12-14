@@ -121,6 +121,10 @@ def inline_diff(left: str, right: str) -> tuple[list[InlinePart], list[InlinePar
 
 _PAIR_THRESHOLD = 0.5
 _PAIR_MAX_CELLS = 2500
+# Character-level ratio() is quadratic on repetitive text: past these bounds a
+# pair is scored with the linear quick_ratio() upper bound instead.
+_PAIR_MAX_CHAR_WORK = 250_000
+_PAIR_TOTAL_CHAR_WORK = 2_000_000
 
 
 def _pair_replaced(
@@ -136,13 +140,19 @@ def _pair_replaced(
         )
     pairs: list[tuple[int | None, int | None]] = []
     next_right = 0
+    work = 0
     for i, unit in enumerate(left):
         best: int | None = None
         best_score = _PAIR_THRESHOLD
         for k in range(next_right, len(right)):
-            score = difflib.SequenceMatcher(
-                None, _normalized(unit), _normalized(right[k]), autojunk=False
-            ).ratio()
+            a, b = _normalized(unit), _normalized(right[k])
+            matcher = difflib.SequenceMatcher(None, a, b, autojunk=False)
+            cost = len(a) * len(b)
+            if cost > _PAIR_MAX_CHAR_WORK or work + cost > _PAIR_TOTAL_CHAR_WORK:
+                score = matcher.quick_ratio()
+            else:
+                work += cost
+                score = matcher.ratio()
             if score > best_score:
                 best, best_score = k, score
         if best is None:
@@ -275,7 +285,12 @@ async def semantic_changes(
         if not isinstance(item, dict) or not item.get("description"):
             continue
         category = str(item.get("category") or "other").lower()
-        hunks = [str(h) for h in item.get("hunks") or [] if str(h) in valid_ids]
+        raw_hunks = item.get("hunks")
+        hunks = (
+            [str(h) for h in raw_hunks if str(h) in valid_ids]
+            if isinstance(raw_hunks, list)
+            else []
+        )
         changes.append(
             SemanticChange(
                 category if category in CHANGE_CATEGORIES else "other",

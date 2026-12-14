@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 
 import httpx
 import pytest
@@ -13,6 +14,7 @@ from docie_bench.platform.documents import transform_api
 from docie_bench.platform.documents.compare import diff_texts, semantic_changes
 from docie_bench.platform.documents.transform import (
     ChatReply,
+    TransformError,
     join_layout,
     split_blocks,
     summarize,
@@ -115,6 +117,50 @@ def test_semantic_changes_drop_unknown_hunks() -> None:
     assert changes[0].hunks == [changed_id]
     assert changes[0].category == "amount"
     assert warnings == []
+
+
+def test_semantic_changes_ignore_non_list_hunks() -> None:
+    diff = diff_texts(CONTRACT_V1, CONTRACT_V2)
+    payload = {"changes": [{"description": "Fee changed", "hunks": 1}]}
+    chat = FakeChat(lambda _m: json.dumps(payload))
+    changes, _ = asyncio.run(semantic_changes(diff, chat))
+    assert changes[0].hunks == []
+
+
+def test_diff_of_long_repetitive_paragraphs_stays_fast() -> None:
+    started = time.perf_counter()
+    diff = diff_texts("intro\n\n" + "a" * 6000 + "1", "intro\n\n" + "a" * 6000 + "2")
+    assert time.perf_counter() - started < 1.0
+    assert diff.changed == 1
+
+
+def test_translate_oversized_segments_keep_their_exact_separators() -> None:
+    items = "\n".join(f"- Item number {i} is ready." for i in range(81))
+    text = items + "\n\n" + "x" * 2500
+    chat = FakeChat(lambda m: m[-1]["content"])
+    result = asyncio.run(translate(text, chat, target="fr", context_length=1024))
+    assert result.chunks > 2
+    assert result.translation == text
+
+
+def test_translate_passes_long_fenced_code_through() -> None:
+    code = "```\n" + "x=1\n" * 500 + "```"
+    chat = FakeChat(lambda m: m[-1]["content"])
+    result = asyncio.run(translate("Intro.\n\n" + code, chat, target="fr", context_length=1024))
+    assert len(chat.calls) == 1
+    assert result.translation.endswith(code)
+
+
+def test_translate_budgets_the_glossary_into_the_context() -> None:
+    terms = [f"ProductIdentifier{i:03d}" for i in range(80)]
+    text = " ".join(f"{t} ships today." for t in terms) * 3
+    chat = FakeChat(lambda m: m[-1]["content"])
+    asyncio.run(translate(text, chat, target="fr", glossary=terms, context_length=4096))
+    for messages, max_tokens in chat.calls:
+        prompt_chars = sum(len(m["content"]) for m in messages)
+        assert prompt_chars // 3 + max_tokens <= 4096
+    with pytest.raises(TransformError):
+        asyncio.run(translate(text, chat, target="fr", glossary=terms, context_length=1024))
 
 
 @pytest.fixture
