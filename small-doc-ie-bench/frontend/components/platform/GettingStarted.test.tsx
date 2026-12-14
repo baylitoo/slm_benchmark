@@ -51,6 +51,32 @@ describe("detectOnboarding", () => {
     expect(state.chatModels).toEqual(["lfm2.5-350m"]);
   });
 
+  it("offers only chat-capable deployments and counts only their successful requests", async () => {
+    stubFetch((path) => {
+      if (path.includes("/v1/serving/deployments")) {
+        return json([
+          ...LIVE,
+          { spec: { name: "bge-m3", launch: { runtime: "llama_cpp" } }, state: "ready", endpoint: "http://127.0.0.1:8082" },
+        ]);
+      }
+      if (path.endsWith("/v1/serving/store")) return json([{ name: "bge-m3", family: "bge_embedding" }]);
+      if (path.endsWith("/v1/serving/families")) return json([{ name: "bge_embedding", embedding: true }]);
+      if (path.includes("/v1/studio/usage")) {
+        return json({
+          window: "30d",
+          deployments: [
+            { deployment: "bge-m3", requests: 40, errors: 0 },
+            { deployment: "lfm2.5-350m", requests: 3, errors: 3 },
+          ],
+        });
+      }
+      return json({ detail: "Not Found" }, 404);
+    });
+    const state = await detectOnboarding();
+    expect(state.chatModels).toEqual(["lfm2.5-350m"]);
+    expect(state.steps.chat.status).toBe("todo");
+  });
+
   it("never throws when the server is down", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => Promise.reject(new TypeError("Failed to fetch"))));
     const state = await detectOnboarding();
@@ -135,6 +161,18 @@ describe("GettingStarted", () => {
     await waitFor(() => expect(screen.getByTestId("step-pii")).toHaveAttribute("data-status", "done"));
     expect(JSON.parse(window.localStorage.getItem("adbi:getting-started") ?? "{}").done.pii).toBeTruthy();
     expect(fetchFn.mock.calls.some(([u]) => String(u).includes("/v1/auth/session"))).toBe(false);
+  });
+
+  it("re-detects when the API key changes", async () => {
+    stubFetch((path) => {
+      if (path.endsWith("/v1/studio/api-keys")) return json({ keys: [] });
+      return json({ detail: "Not Found" }, 404);
+    });
+    render(<GettingStarted active />);
+    await waitFor(() => expect(screen.getByTestId("step-api-key")).toHaveAttribute("data-status", "todo"));
+    window.localStorage.setItem("docie:api-key", "sk-test");
+    window.dispatchEvent(new Event("docie:api-key-changed"));
+    await waitFor(() => expect(screen.getByTestId("step-api-key")).toHaveAttribute("data-status", "done"));
   });
 
   it("navigates to the step's section", async () => {

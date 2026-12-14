@@ -6,9 +6,14 @@
 import { API_BASE } from "../env";
 import { authHeader, getApiKey, getStudioToken } from "../apiKey";
 import { ApiError, ApiUnavailable, detailOf, readBody, request, unauthorizedError } from "./core";
-import { isLiveDeployment } from "./helpers";
+import {
+  decisionDeploymentNames,
+  embeddingDeploymentNames,
+  isLiveDeployment,
+  rerankerDeploymentNames,
+} from "./helpers";
 import { getUsageSummary } from "./observability";
-import { getDeployments } from "./serving";
+import { getDeployments, getFamilies, getStore } from "./serving";
 
 export type StepId =
   | "api-key"
@@ -78,9 +83,11 @@ async function detectApiKey(): Promise<StepDetection> {
 
 /** Probe every step at once. `localDone` holds steps the user completed here. */
 export async function detectOnboarding(localDone: Partial<Record<StepId, string>> = {}): Promise<OnboardingState> {
-  const [apiKey, deployments, usage, parseAvail, piiAvail, workflows, runs, schedules] = await Promise.all([
+  const [apiKey, deployments, store, families, usage, parseAvail, piiAvail, workflows, runs, schedules] = await Promise.all([
     detectApiKey(),
     settle(getDeployments()),
+    settle(getStore()),
+    settle(getFamilies()),
     settle(getUsageSummary("30d")),
     settle(request<unknown>("/v1/documents/parse/strategies")),
     settle(request<unknown>("/v1/security/pii/entities")),
@@ -91,10 +98,20 @@ export async function detectOnboarding(localDone: Partial<Record<StepId, string>
 
   const live = deployments.ok && Array.isArray(deployments.value) ? deployments.value.filter(isLiveDeployment) : null;
   const deployed = (live ?? []).map((d) => d.spec?.name).filter((n): n is string => !!n);
-  const chatModels = (live ?? [])
-    .filter((d) => !["encoder", "dense_embedding"].includes(String(d.spec?.launch?.runtime ?? "")))
-    .map((d) => d.spec?.name)
-    .filter((n): n is string => !!n);
+  // Embedding, reranker and decision models can run on llama_cpp too; only the
+  // store family tells them apart from chat models.
+  const storeList = store.ok ? store.value : null;
+  const familyList = families.ok ? families.value : null;
+  const all = deployments.ok && Array.isArray(deployments.value) ? deployments.value : [];
+  const notChat = new Set([
+    ...embeddingDeploymentNames(storeList, familyList),
+    ...rerankerDeploymentNames(storeList, familyList),
+    ...decisionDeploymentNames(storeList),
+    ...all
+      .filter((d) => ["encoder", "dense_embedding"].includes(String(d.spec?.launch?.runtime ?? "")))
+      .map((d) => d.spec?.name ?? ""),
+  ]);
+  const chatModels = deployed.filter((n) => !notChat.has(n));
 
   const model: StepDetection =
     live === null
@@ -103,14 +120,18 @@ export async function detectOnboarding(localDone: Partial<Record<StepId, string>
         ? { status: "done", note: live.length === 1 ? "{count} live deployment" : "{count} live deployments", vars: { count: live.length } }
         : { status: "todo" };
 
+  // The usage ledger has no per-surface split: count successful requests to
+  // chat-capable deployments only, so embeddings or failed calls never count.
   const requests =
     usage.ok && Array.isArray(usage.value?.deployments)
-      ? usage.value.deployments.reduce((s, d) => s + (d.requests ?? 0), 0)
+      ? usage.value.deployments
+          .filter((d) => !notChat.has(d.deployment))
+          .reduce((s, d) => s + Math.max(0, (d.requests ?? 0) - (d.errors ?? 0)), 0)
       : null;
   const chat: StepDetection = localDone.chat
     ? { status: "done", note: "Completed here" }
     : requests !== null && requests > 0
-      ? { status: "done", note: "{count} requests in the last 30 days", vars: { count: requests } }
+      ? { status: "done", note: "{count} successful requests in the last 30 days", vars: { count: requests } }
       : live === null && requests === null
         ? { status: "unknown", note: "Not available on this server" }
         : { status: "todo" };

@@ -124,6 +124,18 @@ export function GettingStarted({ active }: { active: boolean }) {
     if (active && storedReady) void detect(loadOnboarding().done);
   }, [active, storedReady, detect]);
 
+  // A key saved or cleared from the top bar changes what every probe can see.
+  useEffect(() => {
+    if (!active || !storedReady) return;
+    const redetect = () => void detect(loadOnboarding().done);
+    window.addEventListener("docie:api-key-changed", redetect);
+    window.addEventListener("storage", redetect);
+    return () => {
+      window.removeEventListener("docie:api-key-changed", redetect);
+      window.removeEventListener("storage", redetect);
+    };
+  }, [active, storedReady, detect]);
+
   const steps = useMemo(() => {
     const out: Partial<Record<StepId, StepDetection>> = { ...state?.steps };
     for (const id of Object.keys(stored?.done ?? {}) as StepId[]) {

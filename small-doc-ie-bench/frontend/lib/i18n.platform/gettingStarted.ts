@@ -32,7 +32,7 @@ export const FR_GETTING_STARTED: Record<string, string> = {
   "Key stored in this browser": "Clé enregistrée dans ce navigateur",
   "{count} live deployment": "{count} déploiement actif",
   "{count} live deployments": "{count} déploiements actifs",
-  "{count} requests in the last 30 days": "{count} requêtes sur les 30 derniers jours",
+  "{count} successful requests in the last 30 days": "{count} requêtes réussies sur les 30 derniers jours",
   "{count} saved": "{count} enregistré(s)",
   "{count} runs": "{count} exécution(s)",
   "{count} schedules": "{count} planification(s)",
