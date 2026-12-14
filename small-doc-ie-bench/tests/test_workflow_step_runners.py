@@ -237,11 +237,12 @@ class FakePlatform:
         return httpx.Response(404, json={"detail": "Not Found"})
 
 
-def _runners(platform: FakePlatform) -> Any:
+def _runners(platform: Any, tenant_id: str | None = None) -> Any:
     return step_runners.build_runners(
         client_factory=lambda: httpx.AsyncClient(
             transport=httpx.MockTransport(platform), base_url="http://platform.test"
-        )
+        ),
+        tenant_id=tenant_id,
     )
 
 
@@ -302,7 +303,7 @@ def test_document_references_resolve_to_bytes_and_a_filename(ref: str, filename:
             transport=httpx.MockTransport(serve), base_url="http://platform.test"
         )
 
-    doc = asyncio.run(step_runners.load_document(ref, factory, factory))
+    doc = asyncio.run(step_runners.load_document(ref, factory, factory, tenant_id="acme"))
     assert doc.content == PDF
     assert doc.filename == filename
 
@@ -434,31 +435,101 @@ def test_every_catalog_param_is_accepted_and_translated(kind: str) -> None:
     assert {k: sent.get(k) for k in expected} == expected
 
 
-def test_parse_uploads_a_trigger_file_from_the_artifact_store(
-    tmp_path: Any, monkeypatch: pytest.MonkeyPatch
-) -> None:
+@pytest.fixture
+def stored_invoice(tmp_path: Any, monkeypatch: pytest.MonkeyPatch) -> Any:
+    """An acme trigger file in a tmp artifact store, with its owner recorded."""
+    from docie_bench.platform.workflows import run_store
+    from docie_bench.storage.db import dispose_engine, init_engine
     from docie_bench.studio import store as studio_store
 
     blobs = studio_store.ArtifactBlobStore(tmp_path / "artifacts")
     blob = blobs.put(name="inv-2041.pdf", content=PDF, media_type="application/pdf")
     monkeypatch.setattr(studio_store, "default_blob_store", lambda: blobs)
-    trigger_input = {
-        "_trigger": {
-            "id": "trg_1",
-            "kind": "webhook",
-            "files": [
-                {"name": "inv-2041.pdf", "relkey": blob.relkey, "sha256": blob.sha256,
-                 "size_bytes": len(PDF), "media_type": "application/pdf"}
-            ],
+    init_engine(f"sqlite:///{tmp_path / 'owners.db'}")
+    run_store.record_file_owner(blob.relkey, "acme")
+    try:
+        yield {
+            "_trigger": {
+                "id": "trg_1",
+                "kind": "webhook",
+                "files": [
+                    {
+                        "name": "inv-2041.pdf",
+                        "relkey": blob.relkey,
+                        "sha256": blob.sha256,
+                        "size_bytes": len(PDF),
+                        "media_type": "application/pdf",
+                    }
+                ],
+            }
         }
-    }
+    finally:
+        dispose_engine()
+
+
+PARSE_TRIGGER_FILE = {
+    "name": "x",
+    "steps": [
+        {"id": "parse", "kind": "parse", "params": {"document": "{{input._trigger.files.0}}"}}
+    ],
+}
+
+
+def test_parse_uploads_a_trigger_file_its_tenant_owns(stored_invoice: Any) -> None:
     platform = FakePlatform()
-    spec = WorkflowSpec.model_validate(
-        {"name": "x", "steps": [{"id": "parse", "kind": "parse",
-                                 "params": {"document": "{{input._trigger.files.0}}"}}]}
-    )
-    run = asyncio.run(execute(spec, trigger_input, _runners(platform)))
+    spec = WorkflowSpec.model_validate(PARSE_TRIGGER_FILE)
+    run = asyncio.run(execute(spec, stored_invoice, _runners(platform, "acme")))
 
     assert run.status == "succeeded", run.steps[0].error
     assert platform.seen == [("/v1/documents/parse", "multipart")]
     assert run.steps[0].output["filename"] == "inv-2041.pdf"
+
+
+@pytest.mark.parametrize("tenant", ["globex", None])
+def test_a_globex_run_cannot_read_an_acme_trigger_file(
+    stored_invoice: Any, tenant: str | None
+) -> None:
+    platform = FakePlatform()
+    spec = WorkflowSpec.model_validate(PARSE_TRIGGER_FILE)
+    run = asyncio.run(execute(spec, stored_invoice, _runners(platform, tenant)))
+
+    assert run.status == "failed"
+    assert "not available to this run's tenant" in (run.steps[0].error or "")
+    assert platform.seen == []
+
+
+def test_a_cross_tenant_platform_artifact_is_a_clean_step_error() -> None:
+    from docie_bench.security import ON_BEHALF_OF_HEADER
+
+    owners = {"art_acme": "acme"}
+    asked: list[str | None] = []
+
+    def artifacts(request: httpx.Request) -> httpx.Response:
+        tenant = request.headers.get(ON_BEHALF_OF_HEADER)
+        asked.append(tenant)
+        if owners.get(request.url.path.rsplit("/", 1)[-1]) != tenant:
+            return httpx.Response(404, json={"detail": "Artifact not found"})
+        return httpx.Response(200, content=PDF, headers={"content-type": "application/pdf"})
+
+    def runners(tenant: str | None) -> Any:
+        return step_runners.build_runners(
+            client_factory=lambda: httpx.AsyncClient(
+                transport=httpx.MockTransport(artifacts),
+                base_url="http://platform.test",
+                headers={ON_BEHALF_OF_HEADER: tenant or ""},
+            ),
+            tenant_id=tenant,
+        )
+
+    spec = WorkflowSpec.model_validate(
+        {"name": "x", "steps": [{"id": "parse", "kind": "parse",
+                                 "params": {"document": "/v1/studio/artifacts/art_acme"}}]}
+    )
+    globex = asyncio.run(execute(spec, {}, runners("globex")))
+    assert globex.status == "failed"
+    assert "could not fetch document /v1/studio/artifacts/art_acme (HTTP 404)" in (
+        globex.steps[0].error or ""
+    )
+    nobody = asyncio.run(execute(spec, {}, runners(None)))
+    assert "only readable by a tenant's run" in (nobody.steps[0].error or "")
+    assert asked == ["globex"]

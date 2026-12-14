@@ -52,6 +52,17 @@ class WorkflowRunRow(Base):
     )
 
 
+class WorkflowFileOwnerRow(Base):
+    """Which tenant stored a run input file: artifact-store keys are content
+    addressed and carry no owner, so a run may read only keys its tenant owns."""
+
+    __tablename__ = "workflow_file_owners"
+
+    relkey: Mapped[str] = mapped_column(String(512), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 _ensured: set[int] = set()
 _ensure_lock = threading.Lock()
 
@@ -60,11 +71,12 @@ def ensure_workflow_run_table(engine: Engine) -> None:
     with engine.begin() as connection:
         if engine.dialect.name == "postgresql":
             connection.execute(sa_text("SELECT pg_advisory_xact_lock(:key)"), {"key": _LOCK_KEY})
-        table = WorkflowRunRow.__table__
-        assert isinstance(table, Table)
-        connection.execute(CreateTable(table, if_not_exists=True))
-        for index in table.indexes:
-            connection.execute(CreateIndex(index, if_not_exists=True))
+        for model in (WorkflowRunRow, WorkflowFileOwnerRow):
+            table = model.__table__
+            assert isinstance(table, Table)
+            connection.execute(CreateTable(table, if_not_exists=True))
+            for index in table.indexes:
+                connection.execute(CreateIndex(index, if_not_exists=True))
 
 
 def _ready(session: Session | None) -> Session:
@@ -229,3 +241,17 @@ def cancel_run(run_id: str, *, tenant_id: str | None = None) -> RunRecord | None
         if row is not None:
             session.refresh(row)
         return _record(row) if row is not None else None
+
+
+def record_file_owner(relkey: str, tenant_id: str) -> None:
+    """Grant ``tenant_id`` read access to a stored run input file (idempotent)."""
+    with session_scope() as raw:
+        session = _ready(raw)
+        if session.get(WorkflowFileOwnerRow, (relkey, tenant_id)) is None:
+            session.add(WorkflowFileOwnerRow(relkey=relkey, tenant_id=tenant_id))
+
+
+def owns_file(relkey: str, tenant_id: str) -> bool:
+    with session_scope() as raw:
+        session = _ready(raw)
+        return session.get(WorkflowFileOwnerRow, (relkey, tenant_id)) is not None

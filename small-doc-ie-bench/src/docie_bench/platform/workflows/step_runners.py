@@ -25,10 +25,11 @@ A document (parse ``document``; an embed or extract ``input`` that is a file) is
 
 * a stored file ``{"name": "inv.pdf", "relkey": "<key>", "media_type": ...}``, read
   from the artifact store (what triggers put in ``{{input._trigger.files.0}}``;
-  a list of them means its first file);
+  a list of them means its first file), only if the run's tenant owns the key;
 * ``{"filename": "inv.pdf", "content_b64": "<base64>"}`` (the embed API's file shape);
 * a ``data:<mime>;base64,<...>`` URI;
-* a platform artifact path, ``/v1/studio/artifacts/<id>``, read through the API;
+* a platform artifact path, ``/v1/studio/artifacts/<id>``, read through the API
+  as the run's tenant (another tenant's id is a 404, hence a step error);
 * an ``http(s)://`` URL, downloaded with a GET.
 
 The filename (else URL path or MIME type) gives the suffix the parser validates.
@@ -239,11 +240,18 @@ def _filename_for(name: str, content_type: str) -> str:
     return f"{leaf or 'document'}{ext}"
 
 
-async def _load_stored(ref: dict[str, Any]) -> Document:
-    """A trigger's file (``{name, relkey, media_type, ...}``) from the artifact store."""
+async def _load_stored(ref: dict[str, Any], tenant_id: str | None) -> Document:
+    """A trigger's file (``{name, relkey, media_type, ...}``) from the artifact store,
+    only when the run's tenant owns it (``run_store.record_file_owner``)."""
+    from docie_bench.platform.workflows import run_store
     from docie_bench.studio.store import default_blob_store
 
     relkey = str(ref["relkey"])
+    owned = bool(tenant_id) and await asyncio.to_thread(
+        run_store.owns_file, relkey, str(tenant_id)
+    )
+    if not owned:
+        raise StepError(f"stored file {relkey} is not available to this run's tenant")
     try:
         raw = await asyncio.to_thread(default_blob_store().read, relkey)
     except (FileNotFoundError, ValueError) as exc:
@@ -258,12 +266,22 @@ def _disposition_filename(response: httpx.Response) -> str | None:
     return unquote(match.group(1)) if match else None
 
 
-async def load_document(value: Any, platform: ClientFactory, fetch: ClientFactory) -> Document:
-    """Resolve a document reference (see the module docstring) to its bytes."""
+async def load_document(
+    value: Any,
+    platform: ClientFactory,
+    fetch: ClientFactory,
+    *,
+    tenant_id: str | None = None,
+) -> Document:
+    """Resolve a document reference (see the module docstring) to its bytes.
+
+    Stored files and platform artifacts are tenant data: they resolve only for
+    ``tenant_id`` (artifacts through the API as that tenant) and never without one.
+    """
     if isinstance(value, list) and value:
         value = value[0]
     if isinstance(value, dict) and isinstance(value.get("relkey"), str):
-        return await _load_stored(value)
+        return await _load_stored(value, tenant_id)
     if isinstance(value, dict) and "content_b64" in value:
         filename = str(value.get("filename") or "document")
         try:
@@ -288,6 +306,8 @@ async def load_document(value: Any, platform: ClientFactory, fetch: ClientFactor
         except (binascii.Error, ValueError) as exc:
             raise StepError(f"data: URI document has invalid base64 ({exc})") from exc
         return Document(_filename_for("document", mime), raw, mime)
+    if ref.startswith(ARTIFACT_PREFIX) and not tenant_id:
+        raise StepError(f"{ref}: platform artifacts are only readable by a tenant's run")
     factory = platform if ref.startswith(ARTIFACT_PREFIX) else fetch
     async with factory() as client:
         response = await client.get(ref)
@@ -451,7 +471,7 @@ def build_runners(
         document = params.get("document")
         if document in (None, ""):
             raise StepError("parse step needs a 'document'")
-        doc = await load_document(document, client_factory, fetch)
+        doc = await load_document(document, client_factory, fetch, tenant_id=tenant_id)
         form: dict[str, str] = {}
         backend = await parse_backend(str(params.get("strategy") or "auto"))
         if backend:
@@ -492,7 +512,7 @@ def build_runners(
         value = params.get("input")
         source = _embed_source(value)
         if source is None:
-            doc = await load_document(value, client_factory, fetch)
+            doc = await load_document(value, client_factory, fetch, tenant_id=tenant_id)
             encoded = base64.b64encode(doc.content).decode("ascii")
             source = {"file": {"filename": doc.filename, "content_b64": encoded}}
         result = await post_json(EMBED_ROUTE, {"model": model, **source}, "embed")
@@ -507,7 +527,7 @@ def build_runners(
         if is_document_ref(value):
             if _dynamic_schema(schema) is not None:
                 raise StepError("extract: an inline JSON schema needs parsed text, not a file")
-            doc = await load_document(value, client_factory, fetch)
+            doc = await load_document(value, client_factory, fetch, tenant_id=tenant_id)
             async with client_factory() as client:
                 response = await client.post(
                     EXTRACT_FILE_ROUTE,
