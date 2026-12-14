@@ -42,5 +42,8 @@ export const FR_EMBED: Record<string, string> = {
     "Vectorisez une requête avec le même modèle et classez les éléments par similarité.",
   "What is the invoice total?": "Quel est le total de la facture ?",
   Rank: "Classer",
+  "Compute embeddings": "Calculer les embeddings",
+  "Only the first {shown} of {total} pages were embedded. Raise max pages or split the document.":
+    "Seules les {shown} premières pages sur {total} ont été vectorisées. Augmentez le nombre maximal de pages ou scindez le document.",
   "Nothing was embedded": "Rien n'a été vectorisé",
 };

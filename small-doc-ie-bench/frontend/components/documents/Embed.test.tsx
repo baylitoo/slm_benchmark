@@ -43,7 +43,7 @@ describe("Embed", () => {
 
     expect(await screen.findByRole("option", { name: /colqwen2\.5-v0\.2 · Document pages/ })).toBeInTheDocument();
     await user.type(screen.getByLabelText("Texts"), "Payment due within 30 days\nInvoice total 5400 EUR");
-    await user.click(screen.getByRole("button", { name: /^Embed$/ }));
+    await user.click(screen.getByRole("button", { name: /Compute embeddings/ }));
 
     await waitFor(() =>
       expect(embedApi.embedDocuments).toHaveBeenCalledWith({

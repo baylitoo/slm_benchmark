@@ -80,7 +80,7 @@ def embed_models(
             runtime=runtime,
             modality=classify_modality(str(name), family, source),
             state=state,
-            ready=state in ("ready", "running"),
+            ready=state == "ready",
         )
     return sorted(models.values(), key=lambda m: (not m.ready, m.name))
 
@@ -88,7 +88,10 @@ def embed_models(
 async def list_embed_models() -> list[EmbedModel]:
     from docie_bench.inngest.serving_api import list_deployments, list_store
 
-    deployments = await list_deployments()
+    try:
+        deployments = await list_deployments()
+    except Exception:  # noqa: BLE001 - control plane unreachable: nothing is listable
+        deployments = []
     try:
         store = await list_store()
     except Exception:  # noqa: BLE001 - a store hiccup degrades tagging, not the list

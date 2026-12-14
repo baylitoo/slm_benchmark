@@ -84,6 +84,9 @@ export function Embed({ active }: { active: boolean }) {
     if (!available.some((m) => m.name === model)) setModel(available[0].name);
   }, [available, model]);
   const selected = available.find((m) => m.name === model);
+  useEffect(() => {
+    if (selected?.modality === "text" && fileMode === "pages") setFileMode("auto");
+  }, [selected, fileMode]);
 
   function report(e: unknown) {
     if (e instanceof ModelLoading) setNotice(e.message);
@@ -266,7 +269,9 @@ export function Embed({ active }: { active: boolean }) {
                   >
                     <option value="auto">Auto (by model modality)</option>
                     <option value="text">Parse + chunk + text embeddings</option>
-                    <option value="pages">Page images</option>
+                    <option value="pages" disabled={selected?.modality === "text"}>
+                      Page images
+                    </option>
                   </Select>
                 </Field>
               </div>
@@ -276,7 +281,7 @@ export function Embed({ active }: { active: boolean }) {
           <div className="mt-4">
             <Button type="button" loading={busy} disabled={!model} onClick={() => void run()}>
               <Fingerprint className="h-4 w-4" />
-              {t("Embed")}
+              {t("Compute embeddings")}
             </Button>
           </div>
         </Card>
@@ -284,6 +289,15 @@ export function Embed({ active }: { active: boolean }) {
 
       {notice && <Alert tone="info">{notice}</Alert>}
       {error && <Alert>{error}</Alert>}
+
+      {result?.truncated && (
+        <Alert tone="warn">
+          {t("Only the first {shown} of {total} pages were embedded. Raise max pages or split the document.", {
+            shown: result.items.length,
+            total: result.pages_total ?? result.items.length,
+          })}
+        </Alert>
+      )}
 
       {result && (
         <>

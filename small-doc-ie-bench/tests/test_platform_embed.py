@@ -118,10 +118,10 @@ def test_auto_mode_embeds_page_images_for_a_document_model(api, monkeypatch) -> 
     monkeypatch.setattr(
         embedding,
         "render_pages",
-        lambda raw, name, max_pages: [
-            (1, "data:image/png;base64,AAA"),
-            (2, "data:image/png;base64,BBB"),
-        ],
+        lambda raw, name, max_pages: (
+            [(1, "data:image/png;base64,AAA"), (2, "data:image/png;base64,BBB")],
+            5,
+        ),
     )
     response = client.post(
         "/v1/documents/embed",
@@ -136,6 +136,8 @@ def test_auto_mode_embeds_page_images_for_a_document_model(api, monkeypatch) -> 
     assert body["strategy"] == "page_images"
     assert [i["source"]["page"] for i in body["items"]] == [1, 2]
     assert body["items"][0]["multi_vector_shape"] == [3, 2]
+    assert body["pages_total"] == 5
+    assert body["truncated"] is True
     part = json.loads(captured[0].content)["messages"][0]["content"][0]
     assert part["image_url"]["url"] == "data:image/png;base64,AAA"
 
@@ -173,3 +175,32 @@ def test_split_fixed_overlaps_and_respects_size() -> None:
     pieces = embedding.split_fixed("alpha beta gamma delta " * 50, 200, 40)
     assert len(pieces) > 1
     assert all(len(p) <= 200 for p in pieces)
+
+
+def test_page_images_with_a_text_model_is_a_clear_400(api) -> None:
+    client, captured = api
+    response = client.post(
+        "/v1/documents/embed", json={"model": TEXT.name, "mode": "pages", "file": PDF}
+    )
+    assert response.status_code == 400
+    assert "text embedding model" in response.json()["detail"]
+    assert captured == []
+
+
+def test_models_route_lists_deployments(monkeypatch) -> None:
+    async def fake_deployments():
+        return DEPLOYMENTS
+
+    async def fake_store():
+        return STORE
+
+    monkeypatch.setattr("docie_bench.inngest.serving_api.list_deployments", fake_deployments)
+    monkeypatch.setattr("docie_bench.inngest.serving_api.list_store", fake_store)
+    app = FastAPI()
+    app.include_router(embed_api.router)
+    response = TestClient(app).get("/v1/documents/embed/models")
+    assert response.status_code == 200
+    assert [(m["name"], m["modality"]) for m in response.json()] == [
+        ("colqwen2.5-v0.2", "document"),
+        ("embeddinggemma-2", "text"),
+    ]

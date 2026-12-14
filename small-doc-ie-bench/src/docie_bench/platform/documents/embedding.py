@@ -102,6 +102,8 @@ class EmbedResponse(BaseModel):
     dimensions: int
     items: list[EmbedItem]
     latency_ms: int
+    pages_total: int | None = None
+    truncated: bool = False
 
 
 def split_fixed(text: str, size: int, overlap: int) -> list[str]:
@@ -157,22 +159,23 @@ def _page_count(path: Path) -> int | None:
         return None
 
 
-def render_pages(raw: bytes, filename: str, max_pages: int) -> list[tuple[int, str]]:
-    """(page number, PNG data URL) for the first ``max_pages`` pages, or the image itself."""
+def render_pages(
+    raw: bytes, filename: str, max_pages: int
+) -> tuple[list[tuple[int, str]], int]:
+    """(page number, PNG data URL) for the first ``max_pages`` pages, and the page total."""
     from docie_bench.vision import load_document_images
 
     suffix = Path(filename).suffix.lower() or ".pdf"
 
-    def _render(tmp: Path) -> list[tuple[int, str]]:
+    def _render(tmp: Path) -> tuple[list[tuple[int, str]], int]:
         pages = None
-        if suffix == ".pdf":
-            count = _page_count(tmp)
-            if count:
-                pages = list(range(1, min(count, max_pages) + 1))
+        count = _page_count(tmp) if suffix == ".pdf" else None
+        if count:
+            pages = list(range(1, min(count, max_pages) + 1))
         images = load_document_images(tmp, max_pages=max_pages, pages=pages)
-        return [(img.page, img.data_url()) for img in images]
+        return [(img.page, img.data_url()) for img in images], count or len(images)
 
-    result: list[tuple[int, str]] = _with_temp(raw, suffix, _render)
+    result: tuple[list[tuple[int, str]], int] = _with_temp(raw, suffix, _render)
     return result
 
 
@@ -206,7 +209,7 @@ def _norm(values: list[float]) -> float:
     return math.sqrt(sum(v * v for v in values))
 
 
-async def _post(profile: ModelProfile, body: dict[str, Any]) -> dict[str, Any]:
+async def _post(profile: ModelProfile, body: dict[str, Any], tokens: list[int]) -> dict[str, Any]:
     result = await chat_api._post_upstream(
         _client(),
         f"{profile.base_url}/embeddings",
@@ -217,6 +220,9 @@ async def _post(profile: ModelProfile, body: dict[str, Any]) -> dict[str, Any]:
     )
     if isinstance(result, JSONResponse):
         raise EmbedError(result)
+    usage = result.get("usage")
+    if isinstance(usage, dict) and isinstance(usage.get("prompt_tokens"), int):
+        tokens.append(usage["prompt_tokens"])
     return result
 
 
@@ -235,11 +241,11 @@ def _vectors(payload: dict[str, Any], expected: int) -> list[Any]:
     return [row.get("embedding") for row in ordered]
 
 
-async def embed_texts(profile: ModelProfile, texts: list[str]) -> list[Any]:
+async def embed_texts(profile: ModelProfile, texts: list[str], tokens: list[int]) -> list[Any]:
     out: list[Any] = []
     for start in range(0, len(texts), TEXT_BATCH):
         batch = texts[start : start + TEXT_BATCH]
-        payload = await _post(profile, {"input": batch, "encoding_format": "float"})
+        payload = await _post(profile, {"input": batch, "encoding_format": "float"}, tokens)
         out.extend(_vectors(payload, len(batch)))
     return out
 
@@ -254,10 +260,12 @@ def image_embedding_body(data_url: str) -> dict[str, Any]:
     }
 
 
-async def embed_images(profile: ModelProfile, data_urls: list[str]) -> list[Any]:
+async def embed_images(
+    profile: ModelProfile, data_urls: list[str], tokens: list[int]
+) -> list[Any]:
     out: list[Any] = []
     for url in data_urls:
-        out.extend(_vectors(await _post(profile, image_embedding_body(url)), 1))
+        out.extend(_vectors(await _post(profile, image_embedding_body(url), tokens), 1))
     return out
 
 
@@ -329,10 +337,13 @@ async def run_embed(
     sources: list[ItemSource] = []
     images: list[tuple[int, str]] = []
     strategy: Literal["texts", "chunks", "parse_chunk", "page_images"]
+    pages_total: int | None = None
 
     if req.texts:
         strategy = "texts"
-        texts = [t for t in req.texts if t.strip()]
+        if any(not t.strip() for t in req.texts):
+            raise ValueError("texts must not contain blank entries")
+        texts = list(req.texts)
         sources = [ItemSource(kind="text") for _ in texts]
     elif req.chunks:
         strategy = "chunks"
@@ -353,14 +364,20 @@ async def run_embed(
             req.mode == "auto" and modality in ("image", "document")
         )
         if use_pages:
+            if modality == "text":
+                raise ValueError(
+                    f"{req.model} is a text embedding model; page images need an image or "
+                    "document embedding model (or use mode 'text')"
+                )
             strategy = "page_images"
-            images = await asyncio.to_thread(
+            images, pages_total = await asyncio.to_thread(
                 render_pages, raw, req.file.filename, req.max_pages
             )
         else:
             strategy = "parse_chunk"
             pages = await asyncio.to_thread(parse_pages, raw, req.file.filename)
-            for page, page_text in pages[: req.max_pages]:
+            pages_total = len(pages)
+            for page, page_text in pages:
                 for index, piece in enumerate(
                     split_fixed(page_text, req.chunk_size, req.chunk_overlap)
                 ):
@@ -373,13 +390,14 @@ async def run_embed(
     if len(texts) > MAX_TEXTS:
         raise ValueError(f"too many inputs ({len(texts)}); the limit is {MAX_TEXTS}")
 
+    tokens: list[int] = []
     try:
         if images:
-            raws = await embed_images(profile, [url for _, url in images])
+            raws = await embed_images(profile, [url for _, url in images], tokens)
             sources = [ItemSource(kind="page_image", page=page) for page, _ in images]
             texts_for_items: list[str | None] = [None] * len(images)
         else:
-            raws = await embed_texts(profile, texts)
+            raws = await embed_texts(profile, texts, tokens)
             texts_for_items = list(texts)
         items: list[EmbedItem] = []
         dims = 0
@@ -393,7 +411,10 @@ async def run_embed(
             profile.name, "embed", tenant_id, started, failure.response, api_key_id
         )
         raise
-    chat_api._record_usage_outcome(profile.name, "embed", tenant_id, started, {}, api_key_id)
+    outcome = {"usage": {"prompt_tokens": sum(tokens)}} if tokens else {}
+    chat_api._record_usage_outcome(
+        profile.name, "embed", tenant_id, started, outcome, api_key_id
+    )
     recency.stamp_served_profile(profile.name)
     return EmbedResponse(
         model=req.model,
@@ -402,5 +423,7 @@ async def run_embed(
         dimensions=dims,
         items=items,
         latency_ms=int((time.perf_counter() - started) * 1000),
+        pages_total=pages_total,
+        truncated=bool(images) and pages_total is not None and pages_total > len(images),
     )
 

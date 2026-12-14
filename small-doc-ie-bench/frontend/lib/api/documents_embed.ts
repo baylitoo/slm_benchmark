@@ -49,6 +49,8 @@ export interface EmbedResult {
   dimensions: number;
   items: EmbedItem[];
   latency_ms: number;
+  pages_total?: number | null;
+  truncated?: boolean;
 }
 
 export function listEmbedModels(): Promise<EmbedModel[]> {
