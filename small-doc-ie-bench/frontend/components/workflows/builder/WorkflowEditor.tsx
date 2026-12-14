@@ -33,6 +33,20 @@ import { EMPTY_WORKFLOW, cleanSpec, moveStep, newStep } from "./model";
 type View = "form" | "json";
 type Notice = { tone: "err" | "warn" | "info"; text: string } | null;
 
+const isRecord = (v: unknown): v is Record<string, unknown> =>
+  typeof v === "object" && v !== null && !Array.isArray(v);
+
+/** Index of the first step the form cannot render, or -1. */
+function badStepIndex(steps: unknown[]): number {
+  return steps.findIndex(
+    (s) =>
+      !isRecord(s) ||
+      typeof s.kind !== "string" ||
+      typeof s.id !== "string" ||
+      (s.params !== undefined && !isRecord(s.params)),
+  );
+}
+
 function errorText(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
@@ -78,11 +92,20 @@ export function WorkflowEditor({
   const applyJson = (): WorkflowDefinitionInput | null => {
     try {
       const parsed = JSON.parse(json) as WorkflowDefinitionInput;
+      const steps: unknown[] = Array.isArray(parsed.steps) ? parsed.steps : [];
+      const bad = badStepIndex(steps);
+      if (bad >= 0) {
+        setNotice({
+          tone: "err",
+          text: t("Step {n} needs a string id, a string kind and an object of params.", { n: bad + 1 }),
+        });
+        return null;
+      }
       const next = {
         ...EMPTY_WORKFLOW,
         ...parsed,
         name: saved ? spec.name : (parsed.name ?? ""),
-        steps: Array.isArray(parsed.steps) ? parsed.steps : [],
+        steps: parsed.steps.map((s) => ({ ...s, params: s.params ?? {} })),
       };
       update(next);
       return next;
@@ -121,6 +144,7 @@ export function WorkflowEditor({
       const result = saved
         ? await updateWorkflowDefinition(body)
         : await createWorkflowDefinition(body);
+      setSpec((prev) => ({ ...prev, name: body.name }));
       setSaved(true);
       setNotice({ tone: "info", text: t("Saved version {version}.", { version: result.version }) });
       onSaved(result.name);

@@ -151,4 +151,39 @@ describe("Builder", () => {
       checks: ["prompt_injection", "jailbreak"],
     });
   });
+  it("keeps malformed JSON steps in the JSON view instead of crashing the form", async () => {
+    const user = userEvent.setup();
+    renderBuilder();
+
+    const button = await screen.findByRole("button", { name: "New workflow" });
+    await waitFor(() => expect(button).toBeEnabled());
+    await user.click(button);
+    await user.click(screen.getByRole("button", { name: "JSON" }));
+    const area = screen.getByLabelText("Workflow JSON");
+    await user.clear(area);
+    await user.paste('{"name":"demo","steps":[null]}');
+    await user.click(screen.getByRole("button", { name: "Form" }));
+
+    expect(
+      screen.getByText("Step 1 needs a string id, a string kind and an object of params."),
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText("Workflow JSON")).toBeInTheDocument();
+  });
+
+  it("runs the saved (trimmed) name after creating a workflow", async () => {
+    const user = userEvent.setup();
+    vi.mocked(api.startWorkflowDefinitionRun).mockResolvedValue({ id: "r1" } as never);
+    renderBuilder();
+
+    const button = await screen.findByRole("button", { name: "New workflow" });
+    await waitFor(() => expect(button).toBeEnabled());
+    await user.click(button);
+    await user.type(screen.getByLabelText(/Name/), " draft ");
+    await user.click(screen.getByRole("button", { name: "Add step" }));
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(api.createWorkflowDefinition).toHaveBeenCalledTimes(1));
+
+    await user.click(await screen.findByRole("button", { name: "Run" }));
+    await waitFor(() => expect(api.startWorkflowDefinitionRun).toHaveBeenCalledWith("draft"));
+  });
 });

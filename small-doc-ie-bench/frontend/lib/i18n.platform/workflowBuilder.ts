@@ -36,6 +36,8 @@ export const FR_WORKFLOW_BUILDER: Record<string, string> = {
   "Fix these before saving:": "Corrigez ces points avant d'enregistrer :",
   "Save the workflow before running it.": "Enregistrez le workflow avant de l'exécuter.",
   "Invalid JSON": "JSON invalide",
+  "Step {n} needs a string id, a string kind and an object of params.":
+    "L'étape {n} doit avoir un id texte, un kind texte et un objet params.",
   "Workflow is valid.": "Le workflow est valide.",
   "Saved version {version}.": "Version {version} enregistrée.",
   "Run {id} queued.": "Exécution {id} en file d'attente.",
