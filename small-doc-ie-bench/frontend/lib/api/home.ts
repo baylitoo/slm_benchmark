@@ -38,7 +38,9 @@ export async function getHomeSummary(): Promise<HomeSummary> {
     getPlatformProducts(),
   ]);
   const deps = settled(deployments);
-  const nodes = settled(fleet)?.nodes;
+  // An unavailable fleet observation (no catalog DB) is "unknown", not 0/0.
+  const fleetView = settled(fleet);
+  const nodes = fleetView?.observed_available ? fleetView.nodes : undefined;
   const rows = settled(usage)?.deployments;
   const manifest = settled(products);
   return {

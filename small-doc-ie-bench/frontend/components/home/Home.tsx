@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useRef } from "react";
 import { ArrowRight, Check, FileSearch, ScanEye, Server, Workflow, type LucideIcon } from "lucide-react";
 import { StatRow, StatTile } from "../patterns/StatTile";
 import { Badge, type BadgeTone } from "../ui";
@@ -74,9 +75,15 @@ function productStatus(
 const DASH = "—";
 
 /** Platform home: positioning, live platform stats, the product lines and quick starts. */
-export function Home({ onNavigate }: { onNavigate: OnNavigate }) {
+export function Home({ onNavigate, active = true }: { onNavigate: OnNavigate; active?: boolean }) {
   const { t } = useI18n();
-  const { data: summary, loading } = useAsync("platform-home-summary", getHomeSummary);
+  const { data: summary, loading, reload } = useAsync("platform-home-summary", getHomeSummary);
+  // Home stays mounted while hidden; refresh the live numbers each time it is shown again.
+  const wasActive = useRef(active);
+  useEffect(() => {
+    if (active && !wasActive.current) reload();
+    wasActive.current = active;
+  }, [active, reload]);
 
   const deployments = summary?.deployments;
   const nodes = summary?.nodes;

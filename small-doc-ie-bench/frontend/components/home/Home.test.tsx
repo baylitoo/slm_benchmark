@@ -70,4 +70,16 @@ describe("Home", () => {
     expect(screen.getAllByText("Not available")).toHaveLength(3);
     expect(screen.getAllByText("—")).toHaveLength(3);
   });
+
+  it("an unavailable fleet observation is not reported as zero nodes", async () => {
+    stubFetch((path) => {
+      if (path.includes("/v1/platform/products")) return json(PRODUCTS_BODY);
+      if (path.includes("/v1/serving/nodes")) return json({ nodes: [], observed_available: false });
+      if (path.includes("/v1/studio/usage")) return json({ window: "24h", deployments: [] });
+      return json([{ spec: { name: "lfm2.5-350m" }, state: "ready", endpoint: "http://127.0.0.1:8081" }]);
+    });
+    renderHome();
+    await waitFor(() => expect(screen.getAllByText("Ready")).toHaveLength(3));
+    expect(screen.queryByText(/0\/0/)).not.toBeInTheDocument();
+  });
 });
