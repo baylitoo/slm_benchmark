@@ -12,17 +12,17 @@ The ADBI platform ships an [MCP](https://modelcontextprotocol.io) server. Claude
 | `anonymize_text` | `POST /v1/security/anonymize` | Mask personal data, optionally reversibly (returns a `vault_token`) |
 | `deanonymize_text` | `POST /v1/security/deanonymize` | Restore masked values with the `vault_token` |
 | `check_prompt` | `POST /v1/security/guardrails/check` | Screen untrusted text for injection, jailbreaks, secrets, PII and denylisted topics |
-| `search_collection` | `POST /v1/documents/collections/{name}/search` | Retrieve passages from an indexed collection |
-| `ask_collection` | `POST /v1/documents/collections/{name}/ask` | Get a cited answer from an indexed collection |
+| `search_collection` | `POST /v1/documents/collections/{name}/search` (pending #690) | Retrieve passages from an indexed collection |
+| `ask_collection` | `POST /v1/documents/collections/{name}/ask` (pending #690) | Get a cited answer from an indexed collection |
 | `run_workflow` | `POST /v1/workflows/{name}/runs` | Start a saved workflow; optionally wait up to 120 s |
 | `get_run` | `GET /v1/workflows/runs/{id}` | Read a run's status and step outputs |
 | `chat_small_model` | `POST /v1/chat/completions` | Delegate a short text task to a deployed small model |
 | `embed_texts` | `POST /v1/embeddings` | Embed up to 256 texts |
-| `list_capabilities` | `GET /v1/platform/products`, `GET /v1/models` | See product lines and deployed model names |
+| `list_capabilities` | `GET /v1/platform/products`, `/v1/models`, `/openapi.json` | See which tools this platform serves, its product lines and deployed models |
 
 Resources: `adbi://schemas` (saved custom schemas), `adbi://schemas/{name}` (one schema), `adbi://workflows` (saved workflows).
 
-Failures come back as tool errors (`isError: true`) the agent can act on. If a route isn't deployed on your platform, the agent is told the capability isn't available and is pointed to `list_capabilities`. A real 404, such as an unknown run, keeps the platform's message. An agent also gets a clear message for a rejected key, a model that is still loading (with its ETA), a rate limit or an unreachable platform.
+Failures come back as tool errors (`isError: true`) the agent can act on. If a route isn't deployed on your platform, the agent is told the capability isn't available and is pointed to `list_capabilities`, which reports each tool as `available` or `not deployed`. A real 404, such as an unknown run, keeps the platform's message. An agent also gets a clear message for a rejected key, a model that is still loading (with its ETA), a rate limit or an unreachable platform.
 
 ## Configuration
 
@@ -71,7 +71,7 @@ Use the absolute path to the Python interpreter of the environment where the pac
 ADBI_BASE_URL=https://adbi.example.com python -m docie_bench.platform.mcp --http --host 127.0.0.1 --port 8765
 ```
 
-The endpoint is `http://<host>:8765/mcp` (stateless, JSON responses). Each caller sends its own platform key, and the server forwards it:
+The endpoint is `http://<host>:8765/mcp` (stateless, JSON responses, documents up to 50 MB). Each caller sends its own platform key, and the server forwards it on every tool call and resource read:
 
 ```bash
 claude mcp add --transport http adbi https://mcp.adbi.example.com/mcp \
@@ -81,5 +81,5 @@ claude mcp add --transport http adbi https://mcp.adbi.example.com/mcp \
 `Authorization: Bearer sk-...` works too. Notes for a shared deployment:
 
 - **Keys.** A caller that sends no key falls back to `ADBI_API_KEY`. If you set that variable on a shared server, everyone who can reach the port acts with that key. Leave it unset unless the port is private.
-- **Bind address.** The default `127.0.0.1` keeps DNS-rebinding protection on. To expose the server, put it behind your reverse proxy with TLS.
+- **Host check.** Only loopback `Host` headers are accepted by default (DNS-rebinding protection). Behind a reverse proxy with TLS, add each public name with `--allowed-host mcp.adbi.example.com` (repeatable). Any other `Host` gets HTTP 421.
 - **Files.** `file_path` is turned off over HTTP, because it would read files on the server host. Callers send `content_base64` + `filename` instead. `--allow-local-files` turns it back on for a trusted single-user setup.

@@ -22,6 +22,13 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument(
+        "--allowed-host",
+        action="append",
+        default=[],
+        metavar="HOST",
+        help="Host header to accept behind a reverse proxy (repeatable), e.g. mcp.example.com",
+    )
+    parser.add_argument(
         "--allow-local-files",
         action="store_true",
         help="over HTTP, let callers pass file_path (reads files on this machine)",
@@ -30,7 +37,7 @@ def main(argv: list[str] | None = None) -> None:
     # stdout carries the stdio protocol: logs go to stderr only.
     logging.basicConfig(level=logging.WARNING, stream=sys.stderr)
 
-    from docie_bench.platform.mcp.server import build_server
+    from docie_bench.platform.mcp.server import build_http_app, build_server
 
     config = PlatformConfig.from_env()
     if not args.http:
@@ -43,14 +50,11 @@ def main(argv: list[str] | None = None) -> None:
             API_KEY_ENV,
             args.host,
         )
+    import uvicorn
+
     server = build_server(config=config, allow_local_files=args.allow_local_files)
-    server.run(
-        transport="streamable-http",
-        host=args.host,
-        port=args.port,
-        stateless_http=True,
-        json_response=True,
-    )
+    app = build_http_app(server, allowed_hosts=args.allowed_host)
+    uvicorn.run(app, host=args.host, port=args.port, log_level="warning")
 
 
 if __name__ == "__main__":

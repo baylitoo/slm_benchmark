@@ -12,6 +12,7 @@ import json
 import mimetypes
 import time
 from collections.abc import Mapping
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Annotated, Any, Literal
 from urllib.parse import quote
@@ -19,8 +20,11 @@ from urllib.parse import quote
 import httpx
 from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ResourceError, ToolError
+from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import ToolAnnotations
 from pydantic import Field
+from starlette.applications import Starlette
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from docie_bench.platform.mcp.client import (
     PlatformClient,
@@ -33,7 +37,9 @@ SERVER_NAME = "adbi-platform"
 MAX_FILE_BYTES = 50 * 1024 * 1024
 MAX_EMBED_TEXTS = 256
 MAX_WAIT_SECONDS = 120
+POLL_SECONDS = 2.0
 _TERMINAL_RUN_STATES = {"succeeded", "failed", "cancelled"}
+_request_api_key: ContextVar[str | None] = ContextVar("adbi_mcp_api_key", default=None)
 GuardrailCheck = Literal["prompt_injection", "jailbreak", "secrets", "pii_leak", "topic_denylist"]
 
 INSTRUCTIONS = """\
@@ -52,6 +58,21 @@ COMPUTE = ToolAnnotations(
 SIDE_EFFECT = ToolAnnotations(
     read_only_hint=False, destructive_hint=False, open_world_hint=False
 )
+
+TOOL_ROUTES = {
+    "extract_document": "/v1/extract/text",
+    "parse_document": "/v1/documents/parse",
+    "detect_pii": "/v1/security/pii/detect",
+    "anonymize_text": "/v1/security/anonymize",
+    "deanonymize_text": "/v1/security/deanonymize",
+    "check_prompt": "/v1/security/guardrails/check",
+    "search_collection": "/v1/documents/collections/{name}/search",
+    "ask_collection": "/v1/documents/collections/{name}/ask",
+    "run_workflow": "/v1/workflows/{name}/runs",
+    "get_run": "/v1/workflows/runs/{run_id}",
+    "chat_small_model": "/v1/chat/completions",
+    "embed_texts": "/v1/embeddings",
+}
 
 FilePath = Annotated[
     str | None,
@@ -82,7 +103,8 @@ def build_server(
                 headers = ctx.headers
             except ValueError:
                 headers = None
-        return PlatformClient(cfg, api_key=caller_api_key(headers), transport=transport)
+        key = caller_api_key(headers) or _request_api_key.get()
+        return PlatformClient(cfg, api_key=key, transport=transport)
 
     async def call(
         ctx: Context | None, method: str, path: str, *, capability: str, **kw: Any
@@ -181,7 +203,7 @@ def build_server(
         name, data, mime = upload(file_path, content_base64, filename)
         form = {"formats": "markdown,blocks" if include_blocks else "markdown"}
         form.update(_present(strategy=strategy, pages=pages))
-        return _as_dict(
+        parsed = _as_dict(
             await call(
                 ctx,
                 "POST",
@@ -191,6 +213,10 @@ def build_server(
                 files={"file": (name, data, mime)},
             )
         )
+        # Per-page markdown already carries the whole document; don't send it twice.
+        if parsed.get("pages"):
+            parsed.pop("markdown", None)
+        return parsed
 
     @server.tool(annotations=COMPUTE)
     async def detect_pii(
@@ -212,7 +238,7 @@ def build_server(
             )
         )
 
-    @server.tool(annotations=COMPUTE)
+    @server.tool(annotations=SIDE_EFFECT)
     async def anonymize_text(
         ctx: Context,
         text: Annotated[str, Field(description="Text to anonymize.")],
@@ -246,7 +272,7 @@ def build_server(
             await call(ctx, "POST", "/v1/security/anonymize", capability="Anonymization", json=body)
         )
 
-    @server.tool(annotations=COMPUTE)
+    @server.tool(annotations=SIDE_EFFECT)
     async def deanonymize_text(
         ctx: Context,
         text: Annotated[str, Field(description="Text with placeholders from anonymize_text.")],
@@ -360,7 +386,7 @@ def build_server(
         deadline = time.monotonic() + wait_seconds
         record = started
         while time.monotonic() < deadline:
-            await asyncio.sleep(min(2.0, max(0.0, deadline - time.monotonic())))
+            await asyncio.sleep(min(POLL_SECONDS, max(0.0, deadline - time.monotonic())))
             record = _as_dict(await _get_run(ctx, str(run_id)))
             if record.get("status") in _TERMINAL_RUN_STATES:
                 return record
@@ -449,16 +475,31 @@ def build_server(
 
     @server.tool(annotations=READ_ONLY)
     async def list_capabilities(ctx: Context) -> dict[str, Any]:
-        """What this ADBI platform offers right now: product lines and the models
-        deployed (names to pass as model / model_profile)."""
+        """What this ADBI platform offers right now: which of these tools its API
+        serves, its product lines, and the deployed models (names for model /
+        model_profile)."""
+        platform = client(ctx)
         products = await call(ctx, "GET", "/v1/platform/products", capability="Products")
-        models: Any
+        result: dict[str, Any] = {"base_url": cfg.base_url, "products": products}
         try:
-            listed = await client(ctx).request("GET", "/v1/models", capability="Models")
-            models = [m.get("id") for m in _as_dict(listed).get("data", []) if isinstance(m, dict)]
+            listed = await platform.request("GET", "/v1/models", capability="Models")
+            result["models"] = [
+                m.get("id") for m in _as_dict(listed).get("data", []) if isinstance(m, dict)
+            ]
         except PlatformError as exc:
-            models = {"error": str(exc)}
-        return {"products": products, "models": models, "base_url": cfg.base_url}
+            result["models"] = {"error": str(exc)}
+        try:
+            spec = _as_dict(
+                await platform.request("GET", "/openapi.json", capability="API description")
+            )
+            served = set((spec.get("paths") or {}).keys())
+            result["tools"] = {
+                tool: "available" if route in served else "not deployed"
+                for tool, route in TOOL_ROUTES.items()
+            }
+        except PlatformError as exc:
+            result["tools"] = {"error": str(exc)}
+        return result
 
     @server.resource(
         "adbi://schemas",
@@ -490,6 +531,52 @@ def build_server(
         return await _read_json(client(None), "/v1/workflows", "Workflows")
 
     return server
+
+
+def build_http_app(
+    server: MCPServer, *, allowed_hosts: list[str] | None = None
+) -> Starlette:
+    """Stateless streamable-HTTP app at ``/mcp`` that forwards each caller's API key.
+
+    ``allowed_hosts`` (e.g. ``mcp.example.com``) adds Host values accepted on top
+    of loopback, for a reverse proxy that preserves Host.
+    """
+    security = None
+    if allowed_hosts:
+        loopback = ["127.0.0.1:*", "localhost:*", "[::1]:*"]
+        hosts = loopback + [h for name in allowed_hosts for h in (name, f"{name}:*")]
+        security = TransportSecuritySettings(
+            enable_dns_rebinding_protection=True,
+            allowed_hosts=hosts,
+            allowed_origins=[f"{scheme}://{h}" for h in hosts for scheme in ("http", "https")],
+        )
+    app = server.streamable_http_app(
+        stateless_http=True,
+        json_response=True,
+        transport_security=security,
+        # base64 inflates by 4/3: room for a MAX_FILE_BYTES document plus JSON framing.
+        max_request_body_size=MAX_FILE_BYTES * 4 // 3 + 64 * 1024,
+    )
+    app.add_middleware(_CallerKeyMiddleware)
+    return app
+
+
+class _CallerKeyMiddleware:
+    """Exposes the HTTP caller's key to handlers that get no Context (static resources)."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        headers = {k.decode("latin-1"): v.decode("latin-1") for k, v in scope["headers"]}
+        token = _request_api_key.set(caller_api_key(headers))
+        try:
+            await self.app(scope, receive, send)
+        finally:
+            _request_api_key.reset(token)
 
 
 async def _read_json(platform: PlatformClient, path: str, capability: str) -> str:
