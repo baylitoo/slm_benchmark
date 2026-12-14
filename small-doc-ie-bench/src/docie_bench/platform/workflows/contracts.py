@@ -69,6 +69,8 @@ class RunRequest(BaseModel):
     input: dict[str, Any] = Field(default_factory=dict)
     trigger: Literal["manual", "schedule", "api"] = "manual"
     schedule_id: str | None = None
+    # Steps that write outside the platform are simulated, never executed.
+    dry_run: bool = False
 
 
 RunStatus = Literal["queued", "running", "succeeded", "failed", "cancelled", "skipped"]
@@ -79,6 +81,8 @@ class StepResult(BaseModel):
     status: RunStatus
     output: Any = None
     error: str | None = None
+    # Why a step was skipped or simulated.
+    reason: str | None = None
     started_at: datetime | None = None
     finished_at: datetime | None = None
 
@@ -90,5 +94,6 @@ class RunRecord(BaseModel):
     trigger: str
     input: dict[str, Any] = Field(default_factory=dict)
     steps: list[StepResult] = Field(default_factory=list)
+    dry_run: bool = False
     created_at: datetime
     finished_at: datetime | None = None
