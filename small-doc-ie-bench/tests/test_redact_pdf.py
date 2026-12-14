@@ -100,7 +100,8 @@ async def test_raster_burn_leaves_no_text(tmp_path: Path) -> None:
 async def test_vector_burn_removes_only_the_boxed_text() -> None:
     pytest.importorskip("pymupdf")
     pdf = FIXTURE.read_bytes()
-    boxes = await _detect(pdf)
+    # Page 1 only: a box on the rotated page 2 forces the raster fallback.
+    boxes = [b for b in await _detect(pdf) if b.page == 1]
     out, method = redaction.burn(pdf, boxes, method="redact")
     text = _inspector_text(out, 1)
     assert method == "redact"
@@ -142,9 +143,12 @@ def test_api_preview_then_apply() -> None:
     )
     assert preview.status_code == 200, preview.text
     body = preview.json()
-    boxes = body["pages"][0]["boxes"]
-    assert [b["type"] for b in boxes] == ["EMAIL"]
-    assert body["unread_pages"] == [2]  # the rotated page's text layer
+    assert [b["type"] for b in body["pages"][0]["boxes"]] == ["EMAIL"]
+    # The rotated page's email is either boxed or flagged unread, depending on
+    # whether the installed liteparse places rotated text -- never skipped.
+    rotated_boxed = [b["type"] for b in body["pages"][1]["boxes"]] == ["EMAIL"]
+    assert rotated_boxed != (body["unread_pages"] == [2])
+    boxes = [b for page in body["pages"] for b in page["boxes"]]
     assert "jane" not in preview.text.lower()
 
     applied = client.post(
@@ -154,7 +158,7 @@ def test_api_preview_then_apply() -> None:
     assert applied.status_code == 200, applied.text
     result = applied.json()
     assert result["filename"] == "sheet.redacted.pdf"
-    assert result["report"]["by_type"] == {"EMAIL": 1}
+    assert result["report"]["by_type"] == {"EMAIL": len(boxes)}
     assert result["report"]["residual_words"] == 0
     assert "jane.martin" not in _text(base64.b64decode(result["pdf_b64"]))
 
@@ -162,10 +166,12 @@ def test_api_preview_then_apply() -> None:
 def test_api_model_analyzer_uses_guard(monkeypatch: pytest.MonkeyPatch) -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         text = json.loads(request.content)["messages"][0]["content"]
-        start = text.index("Jane Martin")
-        entities = [
-            {"type": "person", "value": "Jane Martin", "start": start, "end": start + 11}
-        ]
+        start = text.find("Jane Martin")
+        entities = (
+            [{"type": "person", "value": "Jane Martin", "start": start, "end": start + 11}]
+            if start >= 0
+            else []
+        )
         return httpx.Response(200, json={"docie_encoder": {"entities": entities}})
 
     guard = ModelProfile(
