@@ -1,0 +1,1 @@
+"""inference product routes."""

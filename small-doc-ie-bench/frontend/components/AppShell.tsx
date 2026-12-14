@@ -23,6 +23,7 @@ import { Home } from "./home/Home";
 import { Documents } from "./documents/Documents";
 import { Security } from "./security/Security";
 import { Workflows } from "./workflows/Workflows";
+import { Savings } from "./inference/Savings";
 
 function isSection(value: string | undefined): value is SectionId {
   return value != null && (SECTIONS as readonly string[]).includes(value);
@@ -155,6 +156,7 @@ export function AppShell() {
                   {id === "workflows" && (
                     <Workflows active={active === "workflows"} view={viewFor(id)} onNavigate={onNavigate} />
                   )}
+                  {id === "savings" && <Savings active={active === "savings"} />}
                   {id === "observability" && (
                     <Observability active={active === "observability"} onNavigate={onNavigate} />
                   )}
