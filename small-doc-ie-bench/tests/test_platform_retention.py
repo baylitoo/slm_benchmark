@@ -315,3 +315,61 @@ def test_matcher_normalizes_phones_emails_and_names() -> None:
     assert email.matches("to=Jane.Doe@example.com;cc")
     assert not email.matches("xjane.doe@example.com")
     assert not email.matches("jane.doe@example.com.au")
+
+
+def _audit(request_id: str, days: int, result: dict[str, Any]) -> ExtractionAudit:
+    return ExtractionAudit(
+        request_id=request_id,
+        tenant_id="acme",
+        schema_name="invoice",
+        model_profile="nuextract3",
+        valid=1,
+        latency_ms=10,
+        result_json=result,
+        warnings_json=[],
+        created_at=_days_ago(days),
+    )
+
+
+def _task(source: str, days: int, prediction: dict[str, Any]) -> ReviewTask:
+    return ReviewTask(
+        source_request_id=source,
+        schema_name="invoice",
+        model_profile="nuextract3",
+        priority=1.0,
+        priority_reasons_json=[],
+        original_prediction_json=prediction,
+        latest_prediction_json={},
+        created_at=_days_ago(days),
+    )
+
+
+def test_erasure_keeps_a_held_review_task_and_its_source(client: TestClient) -> None:
+    with session_scope() as session:
+        assert session is not None
+        session.add(_audit("req-held", 2, {"email": "jane.doe@example.com"}))
+        session.add(_task("req-held", 2, {"email": "jane.doe@example.com"}))
+    client.put(
+        "/v1/security/retention/rules",
+        headers=OPERATOR,
+        json={
+            "tenant_id": "acme",
+            "rules": [{"data_class": "review_tasks", "keep_days": None, "legal_hold": True}],
+        },
+    )
+    request = client.post(
+        "/v1/security/erasure",
+        headers=OPERATOR,
+        json={"tenant_id": "acme", "identifiers": [{"kind": "email", "value": EMAIL}]},
+    ).json()
+    executed = client.post(
+        f"/v1/security/erasure/{request['id']}/execute?tenant_id=acme", headers=OPERATOR
+    )
+    assert executed.status_code == 200, executed.text
+
+    with session_scope() as session:
+        assert session is not None
+        assert session.scalar(select(ReviewTask.id)) is not None
+        assert session.scalar(select(ExtractionAudit.id)) is not None
+    retained = executed.json()["certificate"]["retained_under_legal_hold"]
+    assert set(retained) == {"review_tasks", "extraction_results"}

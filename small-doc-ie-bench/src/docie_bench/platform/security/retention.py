@@ -37,6 +37,7 @@ from docie_bench.studio.models import (
 logger = logging.getLogger("docie_bench.platform.security.retention")
 
 ERASED = "[ERASED]"
+REVIEW_TASKS = "review_tasks"
 MAX_REFS_PER_CLASS = 5000
 _CHUNK = 500
 
@@ -407,6 +408,27 @@ class ReviewSourceClass(SqlDataClass):
             return statement
         return statement.where(link.not_in(select(ReviewTask.source_request_id)))
 
+    def erase_subject(self, session: Session, tenant: str, findings: Sequence[Finding]) -> int:
+        """With review tasks under legal hold, a row a task is raised for is
+        kept (counted in ``session.info["retention_held_rows"]``)."""
+        if REVIEW_TASKS not in session.info.get("retention_holds", ()):
+            return super().erase_subject(session, tenant, findings)
+        held: set[str] = set()
+        for spec in self.specs:
+            link = self._link(spec)
+            prefix = f"{spec.key}:"
+            wanted = [f.ref[len(prefix) :] for f in findings if f.ref.startswith(prefix)]
+            if link is None or not wanted:
+                continue
+            pk_type = spec.pk.type.python_type
+            for chunk in _chunks([pk_type(k) for k in wanted]):
+                statement = select(spec.pk).where(
+                    spec.pk.in_(chunk), link.in_(select(ReviewTask.source_request_id))
+                )
+                held.update(f"{prefix}{pk}" for pk in session.scalars(statement))
+        session.info["retention_held_rows"] = len(held)
+        return super().erase_subject(session, tenant, [f for f in findings if f.ref not in held])
+
     def before_delete(self, session: Session, spec: TableSpec, pks: Sequence[Any]) -> None:
         link = self._link(spec)
         if link is None:
@@ -480,7 +502,7 @@ def _review_spec() -> TableSpec:
 def _base_classes() -> list[DataClass]:
     return [
         ReviewTasksClass(
-            name="review_tasks",
+            name=REVIEW_TASKS,
             description="Human review tasks, their corrections and OCR evidence.",
             specs=(_review_spec(),),
             tables=("review_task", "extraction_audit", "agent_runs"),

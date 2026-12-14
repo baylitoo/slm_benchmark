@@ -257,8 +257,11 @@ def _erase_all(
             ]
             with session_scope() as maybe:
                 session = store.ready(maybe)
+                session.info["retention_holds"] = holds
                 if data_class.available(session):
                     erased = data_class.erase_subject(session, tenant, refs)
+                if session.info.pop("retention_held_rows", 0):
+                    retained.append(name)
                 blobs = set(engine.pending_blobs(session))
             engine.reap_blobs(blobs)
         lines.append(
