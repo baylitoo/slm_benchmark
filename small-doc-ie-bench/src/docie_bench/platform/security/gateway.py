@@ -4,11 +4,25 @@ provider, restore placeholders in the answer (buffered or streamed).
 Masking reuses the ``proxy_security`` placeholder mechanics (``agents.pii``):
 one stable ``[TYPE_n]`` per value across the whole request, restored by plain
 substitution. Raw values never leave the process and are never reported.
+
+Timing (``adbi_gateway.timing_ms``), all from one monotonic clock:
+
+- ``upstream``: time spent waiting on the provider only: sending the request
+  until its first byte (``upstream_ttfb``), then every wait for more of the
+  answer.
+- ``downstream`` (streams): time the gateway was suspended while the caller
+  took a frame. A slow reader shows here, not in ``upstream`` or ``overhead``.
+- ``overhead``: what the gateway added, ``total - upstream - downstream``. Of
+  it ``mask``, ``guardrails``, ``policy`` and ``restore`` are timed directly
+  and ``other`` is the rest: egress check, upstream lookup, wire translation,
+  SSE parsing and serialization.
+- ``total``: wall time of the request (a stream: until its last frame is built).
 """
 
 from __future__ import annotations
 
 import importlib
+import inspect
 import json
 import re
 import time
@@ -37,6 +51,87 @@ def configure_http_transport(transport: httpx.AsyncBaseTransport | None) -> None
     """Test seam: route every upstream call through ``transport``."""
     global _transport_override
     _transport_override = transport
+
+
+_clock: Callable[[], float] = time.perf_counter
+
+
+def configure_clock(clock: Callable[[], float] | None) -> None:
+    """Test seam: the monotonic clock every gateway duration is read from."""
+    global _clock
+    _clock = clock or time.perf_counter
+
+
+def now() -> float:
+    return _clock()
+
+
+CHARS_PER_TOKEN = 4
+
+
+@dataclass
+class Timing:
+    """Seconds spent per gateway phase for one request. Durations only."""
+
+    started: float = field(default_factory=now)
+    mask: float = 0.0
+    guardrails: float = 0.0
+    policy: float = 0.0
+    restore: float = 0.0
+    upstream: float = 0.0
+    upstream_ttfb: float | None = None
+    downstream: float | None = None
+    total: float | None = None
+    input_chars: int = 0
+
+    def elapsed(self) -> float:
+        return now() - self.started
+
+    def finish(self) -> None:
+        self.total = self.elapsed()
+
+    def overhead(self) -> float:
+        """Everything the gateway adds: wall time minus the waits on the
+        provider and on the caller reading a stream."""
+        total = self.total if self.total is not None else self.elapsed()
+        return max(total - self.upstream - (self.downstream or 0.0), 0.0)
+
+    def as_ms(self) -> dict[str, Any]:
+        def ms(seconds: float) -> float:
+            return round(seconds * 1000, 3)
+
+        total = self.total if self.total is not None else self.elapsed()
+        named = self.mask + self.guardrails + self.policy + self.restore
+        out: dict[str, Any] = {
+            "mask": ms(self.mask),
+            "guardrails": ms(self.guardrails),
+            "policy": ms(self.policy),
+            "restore": ms(self.restore),
+            # Egress check, upstream lookup, wire translation.
+            "other": ms(max(self.overhead() - named, 0.0)),
+            "overhead": ms(self.overhead()),
+            "upstream": ms(self.upstream),
+            "total": ms(total),
+            "input_chars": self.input_chars,
+            "input_tokens_estimate": self.input_chars // CHARS_PER_TOKEN,
+        }
+        if self.upstream_ttfb is not None:
+            out["upstream_ttfb"] = ms(self.upstream_ttfb)
+        if self.downstream is not None:
+            out["downstream"] = ms(self.downstream)
+        return out
+
+    def headers(self) -> dict[str, str]:
+        """``x-adbi-gateway-overhead-ms`` and ``server-timing`` for SDK clients."""
+        values = self.as_ms()
+        names = ("mask", "guardrails", "policy", "restore", "upstream", "overhead")
+        entries = [f"{name};dur={values[name]}" for name in names]
+        if "upstream_ttfb" in values:
+            entries.append(f"upstream-ttfb;dur={values['upstream_ttfb']}")
+        return {
+            "x-adbi-gateway-overhead-ms": str(values["overhead"]),
+            "server-timing": ", ".join(entries),
+        }
 
 
 def http_client(destination: Destination | None = None) -> httpx.AsyncClient:
@@ -394,6 +489,9 @@ async def enforce_policy(tenant: Any, text: str, model: str) -> None:
 def audit(**fields: Any) -> None:
     store = _optional("docie_bench.platform.security.audit_store")
     if store is not None:
+        known = inspect.signature(store.record_event).parameters
+        if "overhead_ms" not in known:
+            fields.pop("overhead_ms", None)
         store.record_event(action="gateway.chat", **fields)
 
 
@@ -691,12 +789,29 @@ def _network_error(exc: httpx.HTTPError, upstream: Upstream) -> GatewayError:
 
 
 async def complete(
-    upstream: Upstream, outbound: OutboundRequest, *, client: httpx.AsyncClient
+    upstream: Upstream,
+    outbound: OutboundRequest,
+    *,
+    client: httpx.AsyncClient,
+    timing: Timing | None = None,
 ) -> dict[str, Any]:
+    request = client.build_request(
+        "POST", outbound.url, json=outbound.body, headers=outbound.headers
+    )
+    sent = now()
     try:
-        response = await client.post(outbound.url, json=outbound.body, headers=outbound.headers)
+        response = await client.send(request, stream=True)
+        try:
+            if timing is not None:
+                timing.upstream_ttfb = now() - sent
+            await response.aread()
+        finally:
+            await response.aclose()
     except httpx.HTTPError as exc:
         raise _network_error(exc, upstream) from exc
+    finally:
+        if timing is not None:
+            timing.upstream = now() - sent
     if response.status_code >= 300:
         raise _upstream_error(response, upstream)
     try:
@@ -717,17 +832,25 @@ async def complete(
 
 
 async def open_stream(
-    upstream: Upstream, outbound: OutboundRequest, *, client: httpx.AsyncClient
+    upstream: Upstream,
+    outbound: OutboundRequest,
+    *,
+    client: httpx.AsyncClient,
+    timing: Timing | None = None,
 ) -> httpx.Response:
     """Send the streaming request and fail BEFORE any byte reaches the caller
     when the provider answers with an error status."""
     request = client.build_request(
         "POST", outbound.url, json=outbound.body, headers=outbound.headers
     )
+    sent = now()
     try:
         response = await client.send(request, stream=True)
     except httpx.HTTPError as exc:
         raise _network_error(exc, upstream) from exc
+    finally:
+        if timing is not None:
+            timing.upstream = timing.upstream_ttfb = now() - sent
     if response.status_code >= 300:
         await response.aread()
         await response.aclose()
@@ -735,10 +858,22 @@ async def open_stream(
     return response
 
 
-async def _sse_events(response: httpx.Response) -> AsyncIterator[str]:
-    """``data:`` payloads of an SSE stream (multi-line data joined)."""
+async def _sse_events(
+    response: httpx.Response, timing: Timing | None = None
+) -> AsyncIterator[str]:
+    """``data:`` payloads of an SSE stream (multi-line data joined). Each wait
+    for the provider's next line is added to ``timing.upstream``."""
     data: list[str] = []
-    async for line in response.aiter_lines():
+    lines = response.aiter_lines()
+    while True:
+        begun = now()
+        try:
+            line = await anext(lines)
+        except StopAsyncIteration:
+            break
+        finally:
+            if timing is not None:
+                timing.upstream += now() - begun
         if not line:
             if data:
                 yield "\n".join(data)
@@ -749,8 +884,10 @@ async def _sse_events(response: httpx.Response) -> AsyncIterator[str]:
         yield "\n".join(data)
 
 
-async def _openai_chunks(response: httpx.Response) -> AsyncIterator[dict[str, Any]]:
-    async for data in _sse_events(response):
+async def _openai_chunks(
+    response: httpx.Response, timing: Timing | None = None
+) -> AsyncIterator[dict[str, Any]]:
+    async for data in _sse_events(response, timing):
         if data == "[DONE]":
             return
         try:
@@ -759,7 +896,9 @@ async def _openai_chunks(response: httpx.Response) -> AsyncIterator[dict[str, An
             continue
 
 
-async def _anthropic_chunks(response: httpx.Response, model: str) -> AsyncIterator[dict[str, Any]]:
+async def _anthropic_chunks(
+    response: httpx.Response, model: str, timing: Timing | None = None
+) -> AsyncIterator[dict[str, Any]]:
     """Anthropic stream events -> OpenAI ``chat.completion.chunk`` dicts."""
     chunk_id = f"chatcmpl-{uuid.uuid4().hex}"
     tool_index: dict[int, int] = {}
@@ -773,7 +912,7 @@ async def _anthropic_chunks(response: httpx.Response, model: str) -> AsyncIterat
             "choices": [{"index": 0, "delta": delta, "finish_reason": finish}],
         }
 
-    async for data in _sse_events(response):
+    async for data in _sse_events(response, timing):
         try:
             event = json.loads(data)
         except json.JSONDecodeError:
@@ -842,27 +981,50 @@ async def restored_stream(
     extension: dict[str, Any],
     restore: bool = True,
     on_done: Callable[[str], None] | None = None,
+    timing: Timing | None = None,
 ) -> AsyncIterator[bytes]:
-    """Re-emit the provider stream as OpenAI SSE with placeholders restored."""
+    """Re-emit the provider stream as OpenAI SSE with placeholders restored.
+
+    With ``timing`` the stream ends on one extra chunk (empty delta) whose
+    ``adbi_gateway.timing_ms`` carries the final durations. Only the waits on
+    the provider count as upstream; time suspended at a ``yield`` is the caller
+    reading (downstream); the rest is gateway overhead."""
     active = placeholders if restore else {}
+    restoring = 0.0
+    downstream = 0.0
+    sent = 0.0
+
+    def restored(restorer: StreamRestorer, delta: str | None) -> str:
+        nonlocal restoring
+        begun = now()
+        out = restorer.flush() if delta is None else restorer.feed(delta)
+        restoring += now() - begun
+        return out
+
+    def settle() -> None:
+        if timing is not None and timing.total is None:
+            timing.restore = restoring
+            timing.downstream = downstream
+            timing.finish()
     content: dict[int, StreamRestorer] = {}
     arguments: dict[tuple[int, int], StreamRestorer] = {}
     outcome = "allow"
     first = True
+    last_id: Any = None
 
     def flush_choice(index: int) -> tuple[str, list[dict[str, Any]]]:
-        text = content.pop(index).flush() if index in content else ""
+        text = restored(content.pop(index), None) if index in content else ""
         calls: list[dict[str, Any]] = []
         for key in [k for k in arguments if k[0] == index]:
-            rest = arguments.pop(key).flush()
+            rest = restored(arguments.pop(key), None)
             if rest:
                 calls.append({"index": key[1], "function": {"arguments": rest}})
         return text, calls
 
     chunks = (
-        _anthropic_chunks(response, model)
+        _anthropic_chunks(response, model, timing)
         if upstream.kind == "anthropic"
-        else _openai_chunks(response)
+        else _openai_chunks(response, timing)
     )
     try:
         async for chunk in chunks:
@@ -871,13 +1033,13 @@ async def restored_stream(
                 delta = choice.get("delta") or {}
                 if isinstance(delta.get("content"), str):
                     restorer = content.setdefault(index, StreamRestorer(active))
-                    delta["content"] = restorer.feed(delta["content"])
+                    delta["content"] = restored(restorer, delta["content"])
                 for call in delta.get("tool_calls") or []:
                     fn = call.get("function") or {}
                     if isinstance(fn.get("arguments"), str):
                         key = (index, int(call.get("index", 0)))
                         restorer = arguments.setdefault(key, StreamRestorer(active))
-                        fn["arguments"] = restorer.feed(fn["arguments"])
+                        fn["arguments"] = restored(restorer, fn["arguments"])
                 if choice.get("finish_reason"):
                     text, calls = flush_choice(index)
                     if text:
@@ -888,7 +1050,11 @@ async def restored_stream(
             if first:
                 chunk["adbi_gateway"] = extension
                 first = False
-            yield _sse(chunk)
+            last_id = chunk.get("id") or last_id
+            frame = _sse(chunk)
+            sent = now()
+            yield frame
+            downstream += now() - sent
         tail: list[dict[str, Any]] = []
         for index in sorted({*content, *(k[0] for k in arguments)}):
             text, calls = flush_choice(index)
@@ -907,7 +1073,22 @@ async def restored_stream(
             }
             if first:
                 final["adbi_gateway"] = extension
-            yield _sse(final)
+            frame = _sse(final)
+            sent = now()
+            yield frame
+            downstream += now() - sent
+        if timing is not None:
+            settle()
+            # One empty choice: clients that read chunk.choices[0] keep working.
+            yield _sse(
+                {
+                    "id": last_id,
+                    "object": "chat.completion.chunk",
+                    "model": model,
+                    "choices": [{"index": 0, "delta": {}, "finish_reason": None}],
+                    "adbi_gateway": {**extension, "timing_ms": timing.as_ms()},
+                }
+            )
         yield b"data: [DONE]\n\n"
     except GatewayError as exc:
         outcome = "error"
@@ -920,6 +1101,7 @@ async def restored_stream(
     finally:
         await response.aclose()
         await client.aclose()
+        settle()
         if on_done is not None:
             on_done(outcome)
 
@@ -930,8 +1112,9 @@ def extension(
     mask: MaskResult,
     guardrails: dict[str, Any] | None,
     dropped_params: list[str] | None = None,
+    timing: Timing | None = None,
 ) -> dict[str, Any]:
-    """``adbi_gateway`` response extension: counts only, never values."""
+    """``adbi_gateway`` response extension: counts and durations, never values."""
     ext: dict[str, Any] = {
         "upstream": upstream.name,
         "model": model,
@@ -942,6 +1125,8 @@ def extension(
         ext["guardrails"] = guardrails
     if dropped_params:
         ext["dropped_params"] = dropped_params
+    if timing is not None:
+        ext["timing_ms"] = timing.as_ms()
     return ext
 
 

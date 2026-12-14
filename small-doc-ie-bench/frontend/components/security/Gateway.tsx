@@ -13,6 +13,7 @@ import {
   Dialog,
   Field,
   IconButton,
+  Segmented,
   Select,
   TextArea,
   TextInput,
@@ -20,6 +21,7 @@ import {
 import { useI18n } from "@/lib/i18n";
 import { useAsync } from "@/lib/useAsync";
 import { API_BASE } from "@/lib/env";
+import { GatewayLatency, TimingBar } from "./GatewayLatency";
 import {
   createUpstream,
   deleteUpstream,
@@ -444,6 +446,7 @@ function Playground({
             <p className="mt-2 truncate text-xs text-muted-foreground">
               {dry.request.method} {dry.request.url} · {dry.model}
             </p>
+            {answer?.adbi_gateway.timing_ms && <TimingBar timing={answer.adbi_gateway.timing_ms} />}
           </>
         )}
       </Card>
@@ -478,6 +481,7 @@ export function Gateway({ active }: { active: boolean }) {
   const upstreams = list.data?.upstreams ?? null;
   const [dialog, setDialog] = useState<{ editing: Upstream | null } | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [tab, setTab] = useState<"gateway" | "latency">("gateway");
 
   async function remove(upstream: Upstream) {
     if (!window.confirm(t("Delete upstream {name}?").replace("{name}", upstream.name))) return;
@@ -562,15 +566,24 @@ export function Gateway({ active }: { active: boolean }) {
           </Button>
         }
       />
-      {list.data && !list.data.encryption_configured && (
+      <Segmented
+        value={tab}
+        onChange={setTab}
+        options={[
+          { value: "gateway", label: "Gateway" },
+          { value: "latency", label: "Latency" },
+        ]}
+      />
+      {tab === "latency" && <GatewayLatency active={active} upstreams={upstreams ?? []} />}
+      {tab === "gateway" && list.data && !list.data.encryption_configured && (
         <Alert tone="warn">
           {t(
             "API_KEY_ENCRYPTION_KEY is not set: provider keys cannot be stored until it is configured.",
           )}
         </Alert>
       )}
-      {actionError && <Alert tone="err">{actionError}</Alert>}
-      <Card
+      {tab === "gateway" && actionError && <Alert tone="err">{actionError}</Alert>}
+      {tab === "gateway" && <Card
         title="Upstreams"
         subtitle="Frontier providers this workspace may reach through the gateway."
       >
@@ -583,8 +596,8 @@ export function Gateway({ active }: { active: boolean }) {
           emptyLabel="No upstreams yet"
           emptyDescription="Add a provider to start sending masked requests to it."
         />
-      </Card>
-      {upstreams && upstreams.length > 0 && <Playground
+      </Card>}
+      {tab === "gateway" && upstreams && upstreams.length > 0 && <Playground
           upstreams={upstreams}
           guardrailsAvailable={list.data?.guardrails_available ?? false}
         />}
