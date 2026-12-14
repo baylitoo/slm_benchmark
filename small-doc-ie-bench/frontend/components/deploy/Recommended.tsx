@@ -133,6 +133,7 @@ export async function loadRecommendedCards(use: RecommendedUse | "all"): Promise
       } catch {
         // Keep the curated facts.
       }
+      if (rec.family) card = { ...card, family: rec.family };
       if (rec.serving !== "store") card = { ...card, runtime_note: rec.note };
       if (!card.param_label) card = { ...card, param_label: rec.params };
       return card;

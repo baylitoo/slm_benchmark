@@ -11,7 +11,10 @@ returns ``[{"label": str, "score": float}, ...]`` sorted by score:
   labels the caller sends.
 
 Inputs longer than the model's window are scored chunk by chunk and each label
-keeps its highest score, so a payload placed after token 512 is still read.
+keeps its highest score, so a payload placed after token 512 is still read. On a
+multi-chunk input the scores are therefore per-label maxima: they need not sum
+to 1, and the top entry is not a verdict. Threshold the label you care about
+(e.g. ``MALICIOUS``) instead of reading the first one.
 """
 
 from __future__ import annotations
@@ -146,7 +149,10 @@ class GliclassBackend:
     ) -> list[dict[str, Any]]:
         if not labels:
             raise ValueError("a zero-shot classifier needs 'labels' to score")
-        chunks = split_for_window(text, self.count_tokens, self.input_window)
+        # The labels are encoded alongside the text, so they share its window.
+        label_cost = sum(self.count_tokens(label) + 1 for label in labels)
+        budget = max(1, self.input_window - label_cost)
+        chunks = split_for_window(text, self.count_tokens, budget)
         return max_scores(
             [
                 _flatten_scores(self._classifier(chunk, labels, threshold=threshold))

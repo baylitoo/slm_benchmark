@@ -1,6 +1,7 @@
 // Curated small models per platform use, shown as "Recommended for" badges and
-// filter chips in the deploy Catalog. Repo ids, licenses, gating and parameter
-// counts were checked against the Hugging Face API (2026-12).
+// filter chips in the deploy Catalog. Repo ids, licenses and gating were checked
+// against the Hugging Face API (2026-12), as were parameter counts where the API
+// reports them (the ColPali-family sizes come from the model names).
 
 export type RecommendedUse =
   | "pii"
@@ -37,12 +38,15 @@ export interface RecommendedModel {
   license: string;
   gated: boolean;
   serving: RecommendedServing;
+  /** Store family to seed with; overrides the Hub-derived guess. */
+  family?: string;
   note: string;
 }
 
 export const RECOMMENDED_MODELS: RecommendedModel[] = [
   {
     id: "urchade/gliner_multi_pii-v1",
+    family: "encoder_gliner",
     uses: ["pii"],
     params: "~290M",
     license: "apache-2.0",
@@ -52,6 +56,7 @@ export const RECOMMENDED_MODELS: RecommendedModel[] = [
   },
   {
     id: "knowledgator/gliner-pii-base-v1.0",
+    family: "encoder_gliner",
     uses: ["pii"],
     params: "~166M",
     license: "apache-2.0",
@@ -61,6 +66,7 @@ export const RECOMMENDED_MODELS: RecommendedModel[] = [
   },
   {
     id: "fastino/GLiNER2-Guardrails-PII-Multi",
+    family: "encoder_gliner2",
     uses: ["pii", "guardrails"],
     params: "307M",
     license: "apache-2.0",
@@ -115,6 +121,7 @@ export const RECOMMENDED_MODELS: RecommendedModel[] = [
   },
   {
     id: "LiquidAI/LFM2.5-Embedding-350M-GGUF",
+    family: "embedding",
     uses: ["embedding"],
     params: "354M",
     license: "lfm1.0",
@@ -124,6 +131,7 @@ export const RECOMMENDED_MODELS: RecommendedModel[] = [
   },
   {
     id: "ggml-org/bge-m3-Q8_0-GGUF",
+    family: "embedding",
     uses: ["embedding"],
     params: "567M",
     license: "mit",
@@ -133,6 +141,7 @@ export const RECOMMENDED_MODELS: RecommendedModel[] = [
   },
   {
     id: "rodion-m/multilingual-e5-small-gguf",
+    family: "embedding",
     uses: ["embedding"],
     params: "118M",
     license: "mit",
@@ -160,6 +169,7 @@ export const RECOMMENDED_MODELS: RecommendedModel[] = [
   },
   {
     id: "sahilchachra/Unlimited-OCR-GGUF",
+    family: "vision_ocr",
     uses: ["ocr"],
     params: "2.9B",
     license: "mit",
@@ -169,6 +179,7 @@ export const RECOMMENDED_MODELS: RecommendedModel[] = [
   },
   {
     id: "openbmb/MiniCPM-OCR-1.0-gguf",
+    family: "minicpm_ocr",
     uses: ["ocr", "extraction"],
     params: "~0.8B",
     license: "apache-2.0",
@@ -178,6 +189,7 @@ export const RECOMMENDED_MODELS: RecommendedModel[] = [
   },
   {
     id: "prithivMLmods/Xiaomi-OCR-0-GGUF",
+    family: "xiaomi_ocr",
     uses: ["ocr", "extraction"],
     params: "~0.9B",
     license: "apache-2.0",
@@ -187,6 +199,7 @@ export const RECOMMENDED_MODELS: RecommendedModel[] = [
   },
   {
     id: "numind/NuExtract3-GGUF",
+    family: "nuextract3",
     uses: ["extraction"],
     params: "4.3B",
     license: "apache-2.0",
@@ -196,6 +209,7 @@ export const RECOMMENDED_MODELS: RecommendedModel[] = [
   },
   {
     id: "LiquidAI/LFM2.5-VL-1.6B-GGUF",
+    family: "lfm2_vl",
     uses: ["ocr", "chat"],
     params: "1.6B",
     license: "lfm1.0",
@@ -205,6 +219,7 @@ export const RECOMMENDED_MODELS: RecommendedModel[] = [
   },
   {
     id: "LiquidAI/LFM2.5-350M-GGUF",
+    family: "lfm2",
     uses: ["chat"],
     params: "354M",
     license: "lfm1.0",
@@ -214,6 +229,7 @@ export const RECOMMENDED_MODELS: RecommendedModel[] = [
   },
   {
     id: "LiquidAI/LFM2.5-1.2B-Instruct-GGUF",
+    family: "lfm2",
     uses: ["chat"],
     params: "1.2B",
     license: "lfm1.0",

@@ -18,7 +18,9 @@ external platform rely on):
 
   A text-classifier backend (``classifier`` / ``gliclass``) answers instead
   with ``{"classification": [{"label": "MALICIOUS", "score": 0.98}, ...]}``,
-  sorted by score; zero-shot classifiers require ``labels``.
+  sorted by score; zero-shot classifiers require ``labels``. Past the model
+  window each label keeps its highest score across chunks, so threshold the
+  label of interest rather than reading the first entry.
 * ``GET /v1/models`` / ``GET /healthz`` — the usual discovery/liveness pair.
 
 The default backend is GLiNER (``pip install .[encoders]``; default model

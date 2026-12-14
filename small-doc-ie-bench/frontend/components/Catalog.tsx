@@ -259,7 +259,9 @@ export function Catalog({
   const key =
     `catalog:${sort}:${pipeline}:${ggufOnly}:${author.trim()}:` +
     `${parameterRange}:${debounced}:${LIMIT}`;
-  // A recommendation chip swaps the Hub search for the curated list.
+  // A recommendation chip swaps the Hub search for the curated list; touching
+  // any Hub facet goes back to browsing the Hub.
+  useEffect(() => setRecommended(""), [key]);
   const fetchKey = recommended ? `catalog:recommended:${recommended}` : key;
   const { data, error, loading, reload } = useAsync<CatalogCard[]>(fetchKey, () =>
     recommended
