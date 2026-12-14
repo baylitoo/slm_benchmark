@@ -23,6 +23,16 @@ the strings ``false``, ``no``, ``off``, ``0``, ``null``, ``none`` are false.
 ``==`` compares numbers with numeric strings and booleans with boolean-like
 strings; strings compare exactly after trimming. ``<``-style comparisons need
 two numbers.
+
+What counts as a number in a comparison with one: a number, a numeric string
+in English or French notation (``1250.5``, ``1,250.00``, ``1 250,00``,
+``1.250,00``; ``1,250`` is one thousand two hundred and fifty), and a money-like
+object, read through its ``amount`` (else ``value``) field::
+
+    {{steps.extract.output.data.total}} > 10000   # total = {"amount": 1250.0, "currency": "EUR"}
+
+Anything else (another object, a list, text) is not a number: ``==`` is then
+false and a ``<``-style comparison fails the step.
 """
 
 from __future__ import annotations
@@ -42,6 +52,16 @@ _STRING = re.compile(r"\"((?:[^\"\\]|\\.)*)\"|'((?:[^'\\]|\\.)*)'")
 _OPERATOR = re.compile(r"==|!=|<=|>=|<|>|\(|\)|\[|\]|,")
 _WORD = re.compile(r"[^\s()\[\],=!<>'\"{}]+")
 _NUMBER = re.compile(r"-?\d+(?:\.\d+)?")
+_GROUP_SPACES = " \u00a0\u202f"
+# Written numbers, most specific first: (pattern, thousands separators, decimal mark).
+_WRITTEN_NUMBERS: tuple[tuple[re.Pattern[str], str, str], ...] = (
+    (re.compile(r"-?\d{1,3}(?:,\d{3})+(?:\.\d+)?"), ",", "."),  # 1,250.00
+    (re.compile(rf"-?\d{{1,3}}(?:[{_GROUP_SPACES}]\d{{3}})+(?:,\d+)?"), _GROUP_SPACES, ","),
+    (re.compile(rf"-?\d{{1,3}}(?:[{_GROUP_SPACES}]\d{{3}})+\.\d+"), _GROUP_SPACES, "."),
+    (re.compile(r"-?\d{1,3}(?:\.\d{3})+,\d+"), ".", ","),  # 1.250,00
+    (re.compile(r"-?\d+,\d+"), "", ","),  # 1250,00
+)
+_AMOUNT_KEYS = ("amount", "value")
 _KEYWORDS = {"and", "or", "not", "in"}
 _CONSTANTS: dict[str, Any] = {"true": True, "false": False, "null": None, "none": None}
 _FALSE_STRINGS = {"", "false", "no", "off", "0", "null", "none"}
@@ -236,13 +256,30 @@ def truthy(value: Any) -> bool:
     return bool(value)
 
 
-def _number(value: Any) -> float | None:
+def _written_number(text: str) -> float | None:
+    text = text.strip()
+    if _NUMBER.fullmatch(text):
+        return float(text)
+    for pattern, thousands, decimal in _WRITTEN_NUMBERS:
+        if pattern.fullmatch(text):
+            for separator in thousands:
+                text = text.replace(separator, "")
+            return float(text.replace(decimal, "."))
+    return None
+
+
+def _number(value: Any, *, nested: bool = False) -> float | None:
     if isinstance(value, bool):
         return None
     if isinstance(value, int | float):
         return float(value)
-    if isinstance(value, str) and _NUMBER.fullmatch(value.strip()):
-        return float(value.strip())
+    if isinstance(value, str):
+        return _written_number(value)
+    if isinstance(value, dict) and not nested:
+        # A money-like object: {"amount": 1250.0, "currency": "EUR"}.
+        for key in _AMOUNT_KEYS:
+            if key in value:
+                return _number(value[key], nested=True)
     return None
 
 

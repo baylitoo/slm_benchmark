@@ -156,6 +156,24 @@ def test_a_graph_that_cannot_be_ordered_fails_before_any_step(
         # A value is one operand: its text never becomes part of the condition.
         ("{{v}} == allow", {"v": "block or true"}, False),
         ("{{v}}", {"v": "false"}, False),
+        # Money-like objects compare through their amount (else value).
+        ("{{t}} > 10000", {"t": {"amount": 1250.0, "currency": "EUR"}}, False),
+        ("{{t}} >= 1250", {"t": {"amount": 1250.0, "currency": "EUR"}}, True),
+        ("{{t}} == 1250", {"t": {"amount": "1 250,00", "currency": "EUR"}}, True),
+        ("{{t}} != 1250", {"t": {"value": 99, "unit": "kg"}}, True),
+        ("10000 < {{t}}", {"t": {"value": 12000.5}}, True),
+        ("{{t}} == 5", {"t": {"currency": "EUR"}}, False),
+        ("{{t}} == 5", {"t": {"amount": {"amount": 5}}}, False),
+        # Written numbers, English and French.
+        ("{{n}} > 1000", {"n": "1 250,00"}, True),
+        ("{{n}} > 1000", {"n": "1\u202f250,00"}, True),
+        ("{{n}} == 1250", {"n": "1,250.00"}, True),
+        ("{{n}} == 1250", {"n": "1,250"}, True),
+        ("{{n}} == 1250.5", {"n": "1.250,50"}, True),
+        ("{{n}} < 13", {"n": "12,5"}, True),
+        ("{{n}} == -1250000", {"n": "-1 250 000"}, True),
+        ("{{n}} == 1250", {"n": "EUR 1250"}, False),
+        ("{{n}} == 125000", {"n": "12,50,00"}, False),
     ],
 )
 def test_condition_grammar(when: str, values: dict[str, Any], expected: bool) -> None:
@@ -169,6 +187,24 @@ def test_condition_grammar(when: str, values: dict[str, Any], expected: bool) ->
 def test_malformed_conditions_are_rejected(when: str) -> None:
     with pytest.raises(conditions.ConditionError):
         conditions.parse(when)
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        {"currency": "EUR"},
+        {"amount": None},
+        {"amount": True},
+        {"amount": [1]},
+        [1250],
+        "1 25 0",
+        "a lot",
+    ],
+)
+def test_a_value_that_is_not_a_number_still_fails_an_ordering(value: Any) -> None:
+    node = conditions.parse("{{total}} > 10000")
+    with pytest.raises(conditions.ConditionError, match="compares numbers"):
+        conditions.evaluate(node, {"total": value}.__getitem__)
 
 
 def _gated(when: str) -> WorkflowSpec:
