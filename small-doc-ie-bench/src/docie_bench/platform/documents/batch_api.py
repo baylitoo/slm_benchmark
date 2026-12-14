@@ -7,6 +7,7 @@ import logging
 import os
 from pathlib import PurePosixPath
 from typing import Annotated, Any, Literal
+from urllib.parse import quote
 
 import inngest
 from fastapi import APIRouter, BackgroundTasks, File, Form, HTTPException, Query, UploadFile
@@ -315,9 +316,15 @@ def batch_results(
         "csv": batch_runner.export_csv,
         "zip": batch_runner.export_zip,
     }[format]
-    safe = "".join(c if c.isalnum() or c in "-_." else "_" for c in job["name"])[:80] or job_id
+    name = "".join(c if c.isalnum() or c in "-_." else "_" for c in job["name"])[:80] or job_id
+    # Header values are latin-1: an ASCII fallback plus the RFC 5987 UTF-8 name.
+    ascii_name = name.encode("ascii", "replace").decode().replace("?", "_")
+    disposition = (
+        f'attachment; filename="{ascii_name}.{format}"; '
+        f"filename*=UTF-8''{quote(name)}.{format}"
+    )
     return Response(
         content=exporter(job_id),
         media_type=_MEDIA[format],
-        headers={"Content-Disposition": f'attachment; filename="{safe}.{format}"'},
+        headers={"Content-Disposition": disposition},
     )

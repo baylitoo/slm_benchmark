@@ -274,3 +274,14 @@ def test_a_cold_model_202_is_retried_not_recorded_as_the_result(
     assert item["status"] == "done"
     assert item["attempts"] == 2
     assert json.loads(database.read(item["result_ref"]))["top"] == "invoice"
+
+
+def test_non_latin_job_name_exports_with_an_encoded_filename(platform: FakePlatform) -> None:
+    client = TestClient(api.app)
+    job_id = _start(client, {"a.txt": "Invoice INV-7"}, name="請求書")["job"]["id"]
+    response = client.get(
+        f"/v1/documents/batches/{job_id}/results?format=csv", headers={"x-api-key": "key-a"}
+    )
+    assert response.status_code == 200
+    disposition = response.headers["content-disposition"]
+    assert "filename*=UTF-8''%E8%AB%8B%E6%B1%82%E6%9B%B8.csv" in disposition
