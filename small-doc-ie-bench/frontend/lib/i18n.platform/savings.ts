@@ -1,1 +1,47 @@
-export const FR_SAVINGS: Record<string, string> = {};
+export const FR_SAVINGS: Record<string, string> = {
+  "What your self-hosted traffic would have cost on frontier APIs.":
+    "Ce que votre trafic auto-hébergé aurait coûté sur les API frontier.",
+  "24 hours": "24 heures",
+  "7 days": "7 jours",
+  "30 days": "30 jours",
+  "Day": "Jour",
+  "Surface": "Surface",
+  "Group": "Groupe",
+  "Export CSV": "Exporter en CSV",
+  "Requests": "Requêtes",
+  "Tokens (in / out)": "Jetons (entrée / sortie)",
+  "Frontier API cost": "Coût API frontier",
+  "Self-hosted cost": "Coût auto-hébergé",
+  "Frontier API cost vs self-hosted cost": "Coût API frontier vs coût auto-hébergé",
+  "Net savings": "Économies nettes",
+  "Projected per month": "Projection mensuelle",
+  "per year": "par an",
+  "per server-month": "par serveur et par mois",
+  "priced requests": "requêtes tarifées",
+  "unpriced": "non tarifées",
+  "unattributed": "non attribuées",
+  "vs": "vs",
+  "Set your server cost per month in the price book below to see net savings.":
+    "Renseignez le coût mensuel d’un serveur dans la grille tarifaire ci-dessous pour voir les économies nettes.",
+  "No usage in this window": "Aucun usage sur cette période",
+  "Savings appear once requests are served through the gateway.":
+    "Les économies apparaissent dès que des requêtes passent par la passerelle.",
+  "Price book": "Grille tarifaire",
+  "Reference list prices: edit them to match your contract.":
+    "Prix publics de référence : modifiez-les selon votre contrat.",
+  "Custom": "Personnalisée",
+  "Reference": "Référence",
+  "Reset to reference": "Revenir à la référence",
+  "Save prices": "Enregistrer les prix",
+  "Currency": "Devise",
+  "USD per currency unit": "USD par unité de devise",
+  "Server cost per month": "Coût d’un serveur par mois",
+  "Serving nodes": "Nœuds de service",
+  "Compare each surface with": "Comparer chaque surface avec",
+  "Not priced": "Non tarifé",
+  "Reference model": "Modèle de référence",
+  "Input (USD / 1M tokens)": "Entrée (USD / 1M jetons)",
+  "Output (USD / 1M tokens)": "Sortie (USD / 1M jetons)",
+  "Estimates only. Frontier prices are public list prices at the date shown, converted with the rate in the price book; requests without recorded token counts are priced at the same model's average (marked ~). Edit the price book to match your contract.":
+    "Estimations uniquement. Les prix frontier sont les prix publics à la date indiquée, convertis avec le taux de la grille tarifaire ; les requêtes sans nombre de jetons enregistré sont tarifées à la moyenne du même modèle (marquées ~). Modifiez la grille tarifaire selon votre contrat.",
+};
