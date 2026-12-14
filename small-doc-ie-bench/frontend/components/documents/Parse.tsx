@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Columns2, FileText, Play, Upload } from "lucide-react";
 import { PageHeader } from "../patterns/PageHeader";
+import { SamplePicker } from "../patterns/SamplePicker";
 import { Table, type Column } from "../patterns/Table";
 import { Alert, Badge, Button, Card, EmptyState, Field, Segmented, Select, TextInput } from "../ui";
 import { useAsync } from "@/lib/useAsync";
@@ -92,6 +93,13 @@ export function Parse({ active: _active }: { active: boolean }) {
 
   const label = (id: string) => list.find((s) => s.id === id)?.label ?? id;
 
+  function pickFile(next: File | null) {
+    runId.current += 1;
+    setFile(next);
+    setSlots([]);
+    setRunning(false);
+  }
+
   return (
     <div>
       <PageHeader
@@ -114,16 +122,12 @@ export function Parse({ active: _active }: { active: boolean }) {
                 accept={ACCEPT}
                 className="hidden"
                 aria-label="Document file"
-                onChange={(e) => {
-                  runId.current += 1;
-                  setFile(e.target.files?.[0] ?? null);
-                  setSlots([]);
-                  setRunning(false);
-                }}
+                onChange={(e) => pickFile(e.target.files?.[0] ?? null)}
               />
               <Button type="button" variant="secondary" size="sm" onClick={() => fileInput.current?.click()}>
                 <Upload className="h-3.5 w-3.5" /> {t("Choose file")}
               </Button>
+              <SamplePicker use="parse" align="left" onSelect={pickFile} />
               <span className="truncate text-xs text-muted-foreground">
                 {file ? file.name : t("No file selected")}
               </span>

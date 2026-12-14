@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { computeRoi, DEFAULT_INPUTS, type RoiInputs } from "./roi";
+import { computeRoi, DEFAULT_INPUTS, REFERENCE_PRICES, referencePriceEur, type RoiInputs } from "./roi";
 
 const base: RoiInputs = {
   documentsPerMonth: 50_000,
@@ -53,7 +53,11 @@ describe("computeRoi", () => {
     expect(r.breakEvenDocuments).toBeNull();
   });
 
-  it("defaults use the reference list prices", () => {
-    expect(DEFAULT_INPUTS).toEqual(base);
+  it("defaults use the price book's reference model, converted to EUR", () => {
+    // gpt-5.4-mini: 0.75 / 4.50 USD per 1M tokens at 1.082 USD per EUR
+    expect(REFERENCE_PRICES.defaultId).toBe("gpt-5.4-mini");
+    expect(referencePriceEur("gpt-5.4-mini")).toEqual({ input: 0.69, output: 4.16 });
+    expect(DEFAULT_INPUTS).toEqual({ ...base, inputPricePerMillion: 0.69, outputPricePerMillion: 4.16 });
+    expect(referencePriceEur("unknown")).toBeNull();
   });
 });

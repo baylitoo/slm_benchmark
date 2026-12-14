@@ -196,9 +196,15 @@ async function ifAvailable<T>(call: Promise<T>): Promise<T | null> {
 }
 
 /** Recent runs, newest first; null while the runs API is not mounted. */
-export function listWorkflowRunsIfAvailable(workflow?: string): Promise<BuilderRun[] | null> {
-  const qs = workflow ? `?workflow=${encodeURIComponent(workflow)}` : "";
-  return ifAvailable(request<BuilderRun[]>(`${BASE}/runs${qs}`));
+export function listWorkflowRunsIfAvailable(
+  workflow?: string,
+  options: { includeDryRuns?: boolean } = {},
+): Promise<BuilderRun[] | null> {
+  const params = new URLSearchParams();
+  if (workflow) params.set("workflow", workflow);
+  if (options.includeDryRuns) params.set("include_dry_runs", "true");
+  const qs = params.toString();
+  return ifAvailable(request<BuilderRun[]>(`${BASE}/runs${qs ? `?${qs}` : ""}`));
 }
 
 // ---------------------------------------------------------------------------

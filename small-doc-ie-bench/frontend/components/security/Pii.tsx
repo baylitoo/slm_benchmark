@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { ScanSearch } from "lucide-react";
 import { PageHeader } from "../patterns/PageHeader";
+import { readSampleText, SamplePicker, type BuiltInSample } from "../patterns/SamplePicker";
 import { Table, type Column } from "../patterns/Table";
 import { Toolbar } from "../patterns/Toolbar";
 import {
@@ -48,6 +49,11 @@ const PALETTE = [
   "bg-fuchsia-500/15 text-fuchsia-800 ring-fuchsia-500/40 dark:text-fuchsia-200",
   "bg-lime-500/20 text-lime-900 ring-lime-500/40 dark:text-lime-200",
   "bg-indigo-500/15 text-indigo-800 ring-indigo-500/40 dark:text-indigo-200",
+];
+
+const isTextSample = (sample: { kind: string }) => sample.kind === "text";
+const BUILT_IN_SAMPLES: BuiltInSample[] = [
+  { id: "invoice-excerpt", title: "Invoice excerpt with contact details", text: PII_SAMPLE },
 ];
 
 function colorFor(type: string, order: string[]): string {
@@ -211,9 +217,12 @@ export function Pii({ active }: { active: boolean }) {
         <Card
           title="Text"
           actions={
-            <Button variant="secondary" size="sm" onClick={() => setText(PII_SAMPLE)}>
-              Load sample
-            </Button>
+            <SamplePicker
+              use="pii"
+              filter={isTextSample}
+              builtIn={BUILT_IN_SAMPLES}
+              onSelect={async (file) => setText(await readSampleText(file))}
+            />
           }
         >
           <TextArea
@@ -306,7 +315,7 @@ export function Pii({ active }: { active: boolean }) {
           <EmptyState
             icon={<ScanSearch className="h-5 w-5" />}
             title="No analysis yet"
-            description="Paste text or load the sample, then run Detect."
+            description="Paste text or try a sample, then run Detect."
           />
         ) : (
           <>

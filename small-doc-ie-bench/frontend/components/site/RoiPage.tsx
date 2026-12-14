@@ -1,6 +1,7 @@
 import { ContactCta } from "./Landing";
 import { Container, Section } from "./primitives";
 import { RoiCalculator } from "./RoiCalculator";
+import { REFERENCE_PRICES } from "./roi";
 
 export function RoiPage() {
   return (
@@ -27,8 +28,9 @@ export function RoiPage() {
           <p className="font-medium text-foreground">This is an estimate, not a quote.</p>
           <ul className="mt-2 list-disc space-y-1 pl-5">
             <li>
-              Default API prices are reference list prices for a frontier-class model. Replace them with the prices in
-              your contract, converted to EUR.
+              Default API prices are public list prices in USD as of {REFERENCE_PRICES.asOf}, converted at{" "}
+              {REFERENCE_PRICES.usdPerEur} USD per EUR: the same reference the console uses to price your usage.
+              Pick another reference model or replace them with the prices in your contract.
             </li>
             <li>
               Server capacity is not modelled: check that the servers you enter can handle your volume. A benchmark on

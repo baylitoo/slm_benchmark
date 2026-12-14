@@ -16,6 +16,7 @@ import {
 } from "@/lib/api/security_redact";
 import { Alert, Badge, Button, Card, Checkbox, EmptyState, Field, TextArea, TextInput } from "../ui";
 import { PageHeader } from "../patterns/PageHeader";
+import { SamplePicker } from "../patterns/SamplePicker";
 import { Table, type Column } from "../patterns/Table";
 
 const PATTERN_TYPES = ["EMAIL", "PHONE", "IBAN", "CREDIT_CARD", "NATIONAL_ID", "IP_ADDRESS"];
@@ -93,9 +94,13 @@ function PageOverlay({
   );
 }
 
+const isPdfSample = (sample: { kind: string }) => sample.kind === "pdf";
+
 export function Redact({ active: _active }: { active: boolean }) {
   const { t } = useI18n();
   const [file, setFile] = useState<File | null>(null);
+  // The native file input cannot show a file set from code.
+  const [sampleName, setSampleName] = useState<string | null>(null);
   const fileRef = useRef<File | null>(null);
   const [types, setTypes] = useState<Set<string>>(new Set(PATTERN_TYPES));
   const [useModel, setUseModel] = useState(false);
@@ -237,6 +242,16 @@ export function Redact({ active: _active }: { active: boolean }) {
       <PageHeader
         title="PDF redaction"
         subtitle="Black out personal data directly on the PDF, page by page."
+        actions={
+          <SamplePicker
+            use="redact"
+            filter={isPdfSample}
+            onSelect={(sample) => {
+              pickFile(sample);
+              setSampleName(sample.name);
+            }}
+          />
+        }
       />
       <div className="grid gap-4 lg:grid-cols-[minmax(0,340px)_minmax(0,1fr)]">
         <Card title="Document" icon={<FileLock2 className="h-4 w-4" />}>
@@ -246,9 +261,17 @@ export function Redact({ active: _active }: { active: boolean }) {
                 id="redact-file"
                 type="file"
                 accept="application/pdf,.pdf"
-                onChange={(e) => pickFile(e.target.files?.[0] ?? null)}
+                onChange={(e) => {
+                  pickFile(e.target.files?.[0] ?? null);
+                  setSampleName(null);
+                }}
                 className="block w-full text-sm text-foreground file:mr-3 file:rounded-md file:border file:border-border file:bg-card file:px-3 file:py-1.5 file:text-sm file:text-foreground"
               />
+              {sampleName && (
+                <p className="mt-1 text-xs text-muted-foreground">
+                  {t("Sample loaded: {name}", { name: sampleName })}
+                </p>
+              )}
             </Field>
             <Field label="Personal data to redact">
               <div className="flex flex-wrap gap-1.5">

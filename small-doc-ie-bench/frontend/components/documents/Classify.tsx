@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Download, FileStack, Plus, Tags, Trash2, Upload } from "lucide-react";
 import { PageHeader } from "../patterns/PageHeader";
+import { SamplePicker } from "../patterns/SamplePicker";
 import { Table, type Column } from "../patterns/Table";
 import {
   Alert,
@@ -198,6 +199,11 @@ export function Classify({ active: _active }: { active: boolean }) {
                 <Button variant="secondary" size="sm" onClick={() => fileInput.current?.click()}>
                   Choose file
                 </Button>
+                <SamplePicker
+                  use={mode === "split" ? "split" : "classify"}
+                  align="left"
+                  onSelect={setFile}
+                />
                 <span className="min-w-0 truncate text-xs text-muted-foreground">
                   {file ? file.name : t("No file selected")}
                 </span>

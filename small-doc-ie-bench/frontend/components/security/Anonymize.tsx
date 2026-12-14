@@ -3,6 +3,7 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { Copy, EyeOff, RotateCcw } from "lucide-react";
 import { PageHeader } from "../patterns/PageHeader";
+import { readSampleText, SamplePicker } from "../patterns/SamplePicker";
 import {
   Alert,
   Badge,
@@ -53,6 +54,8 @@ interface Segment {
   text: string;
   item?: AnonymizedItem;
 }
+
+const isTextSample = (sample: { kind: string }) => sample.kind === "text";
 
 function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
@@ -226,7 +229,18 @@ export function Anonymize({ active }: { active: boolean }) {
       />
 
       <div className="grid gap-5 lg:grid-cols-3">
-        <Card title="Input" subtitle="Text sent to the anonymizer. Nothing is stored unless reversible mode is on." className="lg:col-span-2">
+        <Card
+          title="Input"
+          subtitle="Text sent to the anonymizer. Nothing is stored unless reversible mode is on."
+          className="lg:col-span-2"
+          actions={
+            <SamplePicker
+              use="anonymize"
+              filter={isTextSample}
+              onSelect={async (file) => setText(await readSampleText(file))}
+            />
+          }
+        >
           <TextArea
             aria-label="Text to anonymize"
             rows={8}

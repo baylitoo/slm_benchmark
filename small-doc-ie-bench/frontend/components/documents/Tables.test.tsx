@@ -86,4 +86,26 @@ describe("Tables", () => {
       "| Item | Note |\n| --- | --- |\n| Blue, big | say \"hi\" |\n| a\\|b |  |\n",
     );
   });
+
+  it("loads an invoice from Try a sample and extracts its tables", async () => {
+    const user = userEvent.setup();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => ({ ok: true, status: 200, blob: async () => new Blob(["%PDF-1.4"]) })),
+    );
+    try {
+      renderView();
+      await user.click(screen.getByRole("button", { name: /Try a sample/ }));
+      await user.click(screen.getByRole("menuitem", { name: /Facture fournisseur/ }));
+      expect(await screen.findByText("invoice-fr-classic.pdf")).toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: /Extract tables/ }));
+      await waitFor(() => expect(api.extractTables).toHaveBeenCalled());
+      const sent = vi.mocked(api.extractTables).mock.calls.at(-1)![0];
+      expect(sent).toBeInstanceOf(File);
+      expect(sent.name).toBe("invoice-fr-classic.pdf");
+      expect(sent.type).toBe("application/pdf");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });

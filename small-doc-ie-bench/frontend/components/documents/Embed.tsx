@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Fingerprint, Search } from "lucide-react";
 import { PageHeader } from "../patterns/PageHeader";
+import { SamplePicker } from "../patterns/SamplePicker";
 import { StatRow, StatTile } from "../patterns/StatTile";
 import { Table, type Column } from "../patterns/Table";
 import {
@@ -69,6 +70,8 @@ export function Embed({ active }: { active: boolean }) {
   const [inputKind, setInputKind] = useState<InputKind>("text");
   const [lines, setLines] = useState("");
   const [file, setFile] = useState<File | null>(null);
+  // The native file input cannot show a file set from code.
+  const [sampleName, setSampleName] = useState<string | null>(null);
   const [fileMode, setFileMode] = useState<FileMode>("auto");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -188,7 +191,20 @@ export function Embed({ active }: { active: boolean }) {
 
   return (
     <div className="space-y-4">
-      <PageHeader title="Embed" subtitle="Vectorize documents: text chunks, page images or whole PDFs." />
+      <PageHeader
+        title="Embed"
+        subtitle="Vectorize documents: text chunks, page images or whole PDFs."
+        actions={
+          <SamplePicker
+            use="search"
+            onSelect={(sample) => {
+              setFile(sample);
+              setInputKind("file");
+              setSampleName(sample.name);
+            }}
+          />
+        }
+      />
 
       {models.error != null && !models.data ? (
         <Alert>{t("Couldn't load embedding models.")}</Alert>
@@ -258,9 +274,17 @@ export function Embed({ active }: { active: boolean }) {
                     id="embed-file"
                     type="file"
                     accept=".pdf,.png,.jpg,.jpeg,.webp,.tif,.tiff,.txt,.md"
-                    onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+                    onChange={(e) => {
+                      setFile(e.target.files?.[0] ?? null);
+                      setSampleName(null);
+                    }}
                     className="block w-full text-sm text-foreground file:mr-3 file:rounded-md file:border file:border-border file:bg-card file:px-3 file:py-1.5 file:text-xs file:text-foreground"
                   />
+                  {sampleName && (
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      {t("Sample loaded: {name}", { name: sampleName })}
+                    </p>
+                  )}
                 </Field>
                 <Field label="Strategy" htmlFor="embed-mode">
                   <Select

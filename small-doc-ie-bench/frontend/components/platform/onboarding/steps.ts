@@ -13,8 +13,8 @@ export interface StepDef {
   docs: string;
 }
 
-// Wiring needed: point at the published docs once docs/platform/* lands (#709).
-const DOCS_BASE = "https://github.com/baylitoo/slm_benchmark/blob/master/small-doc-ie-bench/docs/platform";
+/** Where the platform docs live: docs/platform on the default branch. */
+export const DOCS_BASE = "https://github.com/baylitoo/slm_benchmark/blob/master/small-doc-ie-bench/docs/platform";
 export const DOCS = {
   auth: `${DOCS_BASE}/api-auth.md`,
   inference: `${DOCS_BASE}/inference.md`,
@@ -71,7 +71,7 @@ export const STEPS: StepDef[] = [
     id: "workflow",
     product: "Workflows",
     title: "Save a workflow",
-    why: "A saved workflow chains parse, extract and redact steps into one call.",
+    why: "A saved workflow chains parse, extract and anonymize steps into one call.",
     action: { label: "Open Builder", href: "/workflows/builder" },
     docs: DOCS.workflows,
   },
