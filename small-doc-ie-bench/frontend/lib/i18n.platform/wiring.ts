@@ -20,6 +20,6 @@ export const FR_WIRING: Record<string, string> = {
     "Ce workflow n'est pas enregistré sur ce serveur ; ses étapes ne peuvent pas être dessinées.",
   "Could not load the workflow.": "Impossible de charger le workflow.",
   "Graph": "Graphe",
-  "Drawn from the steps this run reported; the workflow definition is no longer available.":
-    "Dessiné à partir des étapes rapportées par cette exécution ; la définition du workflow n'est plus disponible.",
+  "Drawn from the steps this run reported: the saved workflow is missing or was edited after this run.":
+    "Dessiné à partir des étapes rapportées par cette exécution : le workflow enregistré est absent ou a été modifié depuis.",
 };

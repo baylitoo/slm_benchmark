@@ -10,7 +10,7 @@ import { WorkflowGraphPreview, type PreviewStep } from "./builder/WorkflowGraphP
 
 export type WorkflowStepsState =
   | { status: "loading" }
-  | { status: "ready"; steps: PreviewStep[] }
+  | { status: "ready"; steps: PreviewStep[]; updatedAt: string | null }
   | { status: "missing" }
   | { status: "error"; message: string };
 
@@ -26,7 +26,9 @@ export function useWorkflowSteps(name: string | null): WorkflowStepsState | null
     setState({ status: "loading" });
     getWorkflowDefinition(name)
       .then((definition) => {
-        if (!cancelled) setState({ status: "ready", steps: definition.steps });
+        if (!cancelled) {
+          setState({ status: "ready", steps: definition.steps, updatedAt: definition.updated_at });
+        }
       })
       .catch((e: unknown) => {
         if (cancelled) return;

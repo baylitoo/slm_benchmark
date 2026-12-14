@@ -72,6 +72,25 @@ function isSimulated(step: WorkflowStepResult): boolean {
 }
 
 /**
+ * Whether the saved definition can stand for what a run executed: it has not
+ * been edited since the run started and holds every step the run reported.
+ * The run record keeps no copy of its spec, so anything else is a guess.
+ */
+export function definitionMatchesRun(
+  run: Pick<WorkflowRun, "created_at" | "steps">,
+  steps: PreviewStep[],
+  updatedAt: string | null,
+): boolean {
+  if (updatedAt) {
+    const edited = Date.parse(updatedAt);
+    const started = Date.parse(run.created_at);
+    if (!Number.isFinite(edited) || !Number.isFinite(started) || edited > started) return false;
+  }
+  const ids = new Set(steps.map((step) => step.id));
+  return run.steps.every((step) => ids.has(step.id));
+}
+
+/**
  * Status of every step to draw for a run. With the saved definition, steps the
  * executor never reported are derived (queued, running, skipped); without it
  * the graph is the reported steps in order.
@@ -277,12 +296,14 @@ function RunSheet({
   const run = detail.data && detail.data.id === runId ? detail.data : fallback;
   const runStatus = run?.status ?? null;
   const definition = useWorkflowSteps(run?.workflow ?? null);
+  const executed =
+    run && definition?.status === "ready" &&
+    definitionMatchesRun(run, definition.steps, definition.updatedAt)
+      ? definition.steps
+      : null;
   const preview = useMemo(
-    () =>
-      run && definition && definition.status !== "loading"
-        ? runPreview(run, definition.status === "ready" ? definition.steps : null)
-        : null,
-    [run, definition],
+    () => (run && definition && definition.status !== "loading" ? runPreview(run, executed) : null),
+    [run, definition, executed],
   );
   useEffect(() => {
     if (runStatus) setKnown(runStatus);
@@ -359,10 +380,10 @@ function RunSheet({
               <div className="scroll-thin overflow-x-auto rounded border border-border bg-muted/30 p-3">
                 <WorkflowGraphPreview steps={preview.steps} statuses={preview.statuses} />
               </div>
-              {definition?.status !== "ready" && (
+              {!executed && (
                 <p className="mt-1.5 text-xs text-muted-foreground">
                   {t(
-                    "Drawn from the steps this run reported; the workflow definition is no longer available.",
+                    "Drawn from the steps this run reported: the saved workflow is missing or was edited after this run.",
                   )}
                 </p>
               )}

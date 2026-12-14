@@ -90,7 +90,7 @@ vi.mock("@/lib/api/workflows", async (importOriginal) => {
   };
 });
 
-import { Runs } from "./Runs";
+import { Runs, definitionMatchesRun, runPreview } from "./Runs";
 
 describe("Runs", () => {
   it("lists runs and opens a step timeline with the failing step's error", async () => {
@@ -137,6 +137,23 @@ describe("Runs", () => {
     const graph = await screen.findByRole("img", { name: /Workflow graph: extract, summary/ });
     expect(within(graph).getByTitle("extract · Succeeded")).toBeInTheDocument();
     expect(within(graph).getByTitle("summary · Failed")).toBeInTheDocument();
-    expect(screen.getByText(/definition is no longer available/)).toBeInTheDocument();
+    expect(screen.getByText(/saved workflow is missing or was edited/)).toBeInTheDocument();
+  });
+
+  it("does not draw a run on a definition edited since, or missing one of its steps", () => {
+    const saved = [
+      { id: "extract", kind: "extract" },
+      { id: "summary", kind: "chat" },
+      { id: "deliver", kind: "deliver" },
+    ];
+    expect(definitionMatchesRun(RUN, saved, null)).toBe(true);
+    expect(definitionMatchesRun(RUN, saved, "2026-12-14T09:00:00Z")).toBe(true);
+    expect(definitionMatchesRun(RUN, saved, "2026-12-14T10:30:00Z")).toBe(false);
+    // "summary" was renamed after the run: the failed step must stay visible.
+    const renamed = [saved[0], { id: "recap", kind: "chat" }];
+    expect(definitionMatchesRun(RUN, renamed, null)).toBe(false);
+    const drawn = runPreview(RUN, null);
+    expect(drawn.steps.map((step) => step.id)).toEqual(["extract", "summary"]);
+    expect(drawn.statuses).toEqual({ extract: "succeeded", summary: "failed" });
   });
 });
