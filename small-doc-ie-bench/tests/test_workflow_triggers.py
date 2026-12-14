@@ -302,3 +302,288 @@ def test_bucket_listing_without_boto3_signs_with_sigv4() -> None:
     auth = request.headers["authorization"]
     assert auth.startswith("AWS4-HMAC-SHA256 Credential=docie/")
     assert "/us-east-1/s3/aws4_request" in auth
+
+
+# ---------------------------------------------------------------------------
+# IMAP mailboxes
+# ---------------------------------------------------------------------------
+
+
+class FakeImap:
+    """The slice of ``imaplib.IMAP4`` the mailbox poll uses, with the server
+    behaviour that matters: ``UID n:*`` always includes the highest UID, and
+    ``BODY.PEEK[]`` leaves flags alone."""
+
+    password = "app-password"  # noqa: S105 - the fake server's account
+
+    def __init__(self, uidvalidity: int = 3_000_000_001) -> None:
+        self.uidvalidity = uidvalidity
+        self.folders: dict[str, dict[int, tuple[bytes, set[str]]]] = {"INBOX": {}, "Processed": {}}
+        self.uidnext = {"INBOX": 1, "Processed": 1}
+        self.selected = ""
+        self.readonly = True
+        self.peeked: list[int] = []
+
+    def deliver(self, raw: bytes, folder: str = "INBOX") -> int:
+        uid = self.uidnext[folder]
+        self.folders[folder][uid] = (raw, set())
+        self.uidnext[folder] = uid + 1
+        return uid
+
+    def renumber(self) -> None:
+        self.uidvalidity += 1
+        old = list(self.folders["INBOX"].values())
+        self.folders["INBOX"] = {}
+        self.uidnext["INBOX"] = 1
+        for raw, flags in old:
+            self.folders["INBOX"][self.deliver(raw)] = (raw, flags)
+
+    @staticmethod
+    def _name(quoted: str) -> str:
+        return quoted.strip('"')
+
+    def login(self, user: str, password: str) -> tuple[str, list[bytes]]:
+        import imaplib
+
+        if password != self.password:
+            raise imaplib.IMAP4.error(b"[AUTHENTICATIONFAILED] Invalid credentials")
+        return "OK", [b"Logged in"]
+
+    def logout(self) -> tuple[str, list[bytes]]:
+        return "BYE", [b""]
+
+    def capability(self) -> tuple[str, list[bytes]]:
+        return "OK", [b"IMAP4rev1 UIDPLUS MOVE"]
+
+    def status(self, mailbox: str, names: str) -> tuple[str, list[bytes]]:
+        name = self._name(mailbox)
+        if name not in self.folders:
+            return "NO", [b"Mailbox doesn't exist"]
+        box = self.folders[name]
+        unseen = sum(1 for _raw, flags in box.values() if "\\Seen" not in flags)
+        line = (
+            f'"{name}" (MESSAGES {len(box)} UIDNEXT {self.uidnext[name]} '
+            f"UIDVALIDITY {self.uidvalidity} UNSEEN {unseen})"
+        )
+        return "OK", [line.encode()]
+
+    def select(self, mailbox: str, readonly: bool = False) -> tuple[str, list[bytes]]:
+        self.selected = self._name(mailbox)
+        self.readonly = readonly
+        return "OK", [str(len(self.folders[self.selected])).encode()]
+
+    def uid(self, command: str, *args: Any) -> tuple[str, list[Any]]:
+        box = self.folders[self.selected]
+        if command == "SEARCH":
+            start = int(args[1].split()[1].split(":")[0])
+            uids = [u for u in box if u >= start] or ([max(box)] if box else [])
+            return "OK", [" ".join(str(u) for u in sorted(uids)).encode()]
+        uid = int(args[0])
+        if command == "FETCH":
+            if uid not in box:
+                return "OK", [None]
+            raw = box[uid][0]
+            if args[1] == "(RFC822.SIZE)":
+                return "OK", [f"1 (UID {uid} RFC822.SIZE {len(raw)})".encode()]
+            assert args[1] == "(BODY.PEEK[])"
+            self.peeked.append(uid)
+            return "OK", [(f"1 (UID {uid} BODY[] {{{len(raw)}}}".encode(), raw), b")"]
+        assert not self.readonly, f"{command} on a read-only folder"
+        if command == "STORE":
+            box[uid][1].add(args[2].strip("()"))
+            return "OK", [b""]
+        if command == "MOVE":
+            raw, _flags = box.pop(uid)
+            self.deliver(raw, self._name(args[1]))
+            return "OK", [b""]
+        raise AssertionError(f"unexpected UID {command}")
+
+
+def _mail(
+    subject: str,
+    *,
+    sender: str = "factures@acme.fr",
+    attachments: tuple[tuple[str, bytes], ...] = (),
+    html: str | None = None,
+    padding: int = 0,
+) -> bytes:
+    from email.message import EmailMessage
+
+    msg = EmailMessage()
+    msg["From"] = f"ACME Compta <{sender}>"
+    msg["To"] = "ap@adbi.fr"
+    msg["Subject"] = subject
+    msg["Date"] = "Mon, 14 Dec 2026 09:00:00 +0100"
+    msg["Message-ID"] = f"<{abs(hash(subject))}@acme.fr>"
+    if html is not None:
+        msg.set_content(html, subtype="html")
+    else:
+        msg.set_content("Bonjour,\nveuillez trouver la facture ci-jointe." + " " * padding)
+    for name, content in attachments:
+        maintype, subtype = (
+            ("application", "pdf") if name.endswith(".pdf") else ("image", "png")
+        )
+        msg.add_attachment(content, maintype=maintype, subtype=subtype, filename=name)
+    return msg.as_bytes()
+
+
+@pytest.fixture
+def imap(env: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> FakeImap:
+    from docie_bench.platform.workflows import email_watch
+
+    server = FakeImap()
+    monkeypatch.setattr(email_watch, "connect", lambda config: server)
+    return server
+
+
+def _mailbox_trigger(client: TestClient, **config: Any) -> dict[str, Any]:
+    created = client.post(
+        "/v1/workflows/triggers",
+        json={
+            "name": "AP mailbox",
+            "workflow": "invoice-intake",
+            "kind": "email_imap",
+            "password": FakeImap.password,
+            "config": {"host": "imap.acme.fr", "username": "ap@adbi.fr", **config},
+        },
+    )
+    assert created.status_code == 201, created.text
+    assert FakeImap.password not in created.text
+    return created.json()["trigger"]
+
+
+def test_mailbox_fires_one_run_per_new_matching_message_across_restarts(
+    env: dict[str, Any], imap: FakeImap
+) -> None:
+    import hashlib
+
+    trigger = _mailbox_trigger(
+        env["client"],
+        subject_pattern="facture|invoice",
+        extensions=["pdf"],
+        max_size_mb=1,
+        post_action="mark_seen",
+    )
+    assert trigger["has_credential"] is True
+    sender = FakeSender()
+
+    def poll() -> dict[str, int]:
+        return asyncio.run(trigger_functions.poll_all(client=sender))  # type: ignore[arg-type]
+
+    pdf = b"%PDF-1.4 facture 2026-118"
+    imap.deliver(_mail("Facture 2026-117", attachments=(("old.pdf", pdf),)))
+    assert poll()["fired"] == 0  # baseline: mail already there is not new
+    assert imap.peeked == []
+
+    match = imap.deliver(_mail("Facture 2026-118", attachments=(("f-118.pdf", pdf),)))
+    imap.deliver(_mail("Newsletter", attachments=(("promo.pdf", pdf),)))
+    imap.deliver(_mail("Facture scannée", attachments=(("scan.png", b"\x89PNG"),)))
+    imap.deliver(_mail("Facture 2026-119 lourde", attachments=(("big.pdf", b"0" * 1_200_000),)))
+    html = imap.deliver(
+        _mail(
+            "Invoice INV-7",
+            html="<html><style>p{}</style><body><p>Total&nbsp;: 120 EUR</p></body></html>",
+            attachments=(("inv-7.pdf", pdf),),
+        )
+    )
+
+    assert poll()["fired"] == 2
+    first, second = sender.events
+    meta = first.data["input"]["_trigger"]
+    assert meta["kind"] == "email_imap"
+    assert meta["email"]["subject"] == "Facture 2026-118"
+    assert meta["email"]["from"] == "ACME Compta <factures@acme.fr>"
+    assert meta["email"]["message_id"].endswith("@acme.fr>")
+    assert "facture ci-jointe" in meta["email"]["text"]
+    assert meta["source"]["uid"] == match
+    names = [f["name"] for f in meta["files"]]
+    assert names == ["f-118.pdf", f"message-{match}.eml"]
+    assert meta["files"][0]["sha256"] == hashlib.sha256(pdf).hexdigest()
+    assert all(f["relkey"] for f in meta["files"])
+    assert second.data["input"]["_trigger"]["email"]["text"] == "Total : 120 EUR"
+    assert imap.folders["INBOX"][match][1] == {"\\Seen"}
+    assert imap.folders["INBOX"][html][1] == {"\\Seen"}
+    untouched = [f for uid, (_r, f) in imap.folders["INBOX"].items() if uid not in {match, html}]
+    assert untouched == [set()] * 4
+    view = trigger_store.get_trigger(trigger["id"])
+    assert "larger than 1 MB" in (view["last_error"] or "")
+
+    assert poll()["fired"] == 0
+    # A restarted process reads the cursor back from the database.
+    dispose_engine()
+    init_engine(f"sqlite:///{env['tmp'] / 'triggers.db'}")
+    assert poll()["fired"] == 0
+    imap.deliver(_mail("Facture 2026-120", attachments=(("f-120.pdf", pdf),)))
+    assert poll()["fired"] == 1
+    assert len({e.id for e in sender.events}) == 3
+    assert trigger_store.get_trigger(trigger["id"])["fire_count"] == 3
+
+
+def test_mailbox_uidvalidity_change_rebaselines_and_move_post_action(
+    env: dict[str, Any], imap: FakeImap
+) -> None:
+    trigger = _mailbox_trigger(
+        env["client"], post_action="move", move_to="Processed", fire_existing=True
+    )
+    sender = FakeSender()
+
+    def poll() -> dict[str, int]:
+        return asyncio.run(trigger_functions.poll_all(client=sender))  # type: ignore[arg-type]
+
+    imap.deliver(_mail("Facture A"))
+    imap.deliver(_mail("Facture B"))
+    assert poll()["fired"] == 2  # fire_existing: what is already there starts runs
+    assert imap.folders["INBOX"] == {}
+    assert len(imap.folders["Processed"]) == 2
+
+    imap.deliver(_mail("Facture C"))
+    imap.deliver(_mail("Facture D"))
+    imap.renumber()
+    assert poll()["fired"] == 0  # renumbered folder: new baseline, never a replay
+    assert trigger_store.get_cursor(trigger["id"]) == (imap.uidvalidity, 2)
+    imap.deliver(_mail("Facture E"))
+    assert poll()["fired"] == 1
+    subjects = [e.data["input"]["_trigger"]["email"]["subject"] for e in sender.events]
+    assert subjects == ["Facture A", "Facture B", "Facture E"]
+
+
+def test_mailbox_connection_test_and_validation(env: dict[str, Any], imap: FakeImap) -> None:
+    client: TestClient = env["client"]
+    config = {"host": "imap.acme.fr", "username": "ap@adbi.fr", "folder": "INBOX"}
+    imap.deliver(_mail("Facture A"))
+    imap.deliver(_mail("Facture B"))
+    imap.folders["INBOX"][1][1].add("\\Seen")
+
+    ok = client.post(
+        "/v1/workflows/triggers/test-connection",
+        json={"config": config, "password": FakeImap.password},
+    )
+    assert ok.status_code == 200, ok.text
+    assert ok.json()["ok"] is True
+    assert (ok.json()["total"], "1 unseen" in ok.json()["detail"]) == (2, True)
+
+    refused = client.post(
+        "/v1/workflows/triggers/test-connection", json={"config": config, "password": "wrong"}
+    )
+    assert refused.json()["ok"] is False
+    assert "AUTHENTICATIONFAILED" in refused.json()["detail"]
+
+    missing = client.post(
+        "/v1/workflows/triggers/test-connection",
+        json={"config": {**config, "folder": "Archive"}, "password": FakeImap.password},
+    )
+    assert missing.json()["ok"] is False
+
+    base = {"name": "AP", "workflow": "invoice-intake", "kind": "email_imap"}
+    no_password = client.post("/v1/workflows/triggers", json={**base, "config": config})
+    assert no_password.status_code == 422
+    bad_regex = client.post(
+        "/v1/workflows/triggers",
+        json={**base, "password": "x", "config": {**config, "subject_pattern": "(unclosed"}},
+    )
+    assert bad_regex.status_code == 422
+    no_target = client.post(
+        "/v1/workflows/triggers",
+        json={**base, "password": "x", "config": {**config, "post_action": "move"}},
+    )
+    assert no_target.status_code == 422

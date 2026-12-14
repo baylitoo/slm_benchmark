@@ -1,6 +1,7 @@
 "use client";
-// Triggers: start workflow runs from a signed webhook, a watched bucket or a
-// watched server folder. The signing secret is shown once (create / rotate).
+// Triggers: start workflow runs from a signed webhook, a watched bucket, a
+// watched server folder or an IMAP mailbox. The signing secret is shown once
+// (create / rotate); bucket keys and mailbox passwords are write-only.
 
 import { useCallback, useMemo, useState } from "react";
 import {
@@ -8,6 +9,7 @@ import {
   Database,
   FlaskConical,
   FolderOpen,
+  Mail,
   Pause,
   Play,
   Plus,
@@ -25,8 +27,10 @@ import {
   listTriggers,
   rotateTriggerSecret,
   testTrigger,
+  testTriggerConnection,
   updateTrigger,
   type HookAuth,
+  type ImapWatchConfig,
   type TriggerCreate,
   type TriggerKind,
   type TriggerList,
@@ -59,12 +63,15 @@ const KIND_LABEL: Record<TriggerKind, string> = {
   webhook: "Webhook",
   s3_watch: "Bucket",
   folder_watch: "Folder",
+  email_imap: "Email",
 };
 const KIND_ICON: Record<TriggerKind, typeof Webhook> = {
   webhook: Webhook,
   s3_watch: Database,
   folder_watch: FolderOpen,
+  email_imap: Mail,
 };
+const KINDS: TriggerKind[] = ["webhook", "s3_watch", "folder_watch", "email_imap"];
 
 function relative(iso: string | null, t: (s: string) => string): string {
   if (!iso) return t("never");
@@ -79,6 +86,8 @@ export function sourceLabel(trigger: TriggerView): string {
   const config = trigger.config as Record<string, string | undefined>;
   if (trigger.kind === "webhook") return trigger.hook_path ?? "";
   if (trigger.kind === "s3_watch") return `s3://${config.bucket ?? ""}/${config.prefix ?? ""}`;
+  if (trigger.kind === "email_imap")
+    return `${config.username ?? ""} · ${config.host ?? ""}/${config.folder ?? "INBOX"}`;
   const pattern = config.pattern && config.pattern !== "*" ? `/${config.pattern}` : "";
   return `${config.path ?? ""}${pattern}`;
 }
@@ -194,6 +203,18 @@ export interface Draft {
   pattern: string;
   recursive: boolean;
   fireExisting: boolean;
+  imapHost: string;
+  imapPort: string;
+  imapSecurity: "tls" | "starttls";
+  imapUser: string;
+  imapPassword: string;
+  imapFolder: string;
+  fromPattern: string;
+  subjectPattern: string;
+  attachmentTypes: string;
+  maxSizeMb: string;
+  postAction: "none" | "mark_seen" | "move";
+  moveTo: string;
 }
 
 export const EMPTY_DRAFT: Draft = {
@@ -213,7 +234,53 @@ export const EMPTY_DRAFT: Draft = {
   pattern: "*",
   recursive: false,
   fireExisting: false,
+  imapHost: "",
+  imapPort: "993",
+  imapSecurity: "tls",
+  imapUser: "",
+  imapPassword: "",
+  imapFolder: "INBOX",
+  fromPattern: "",
+  subjectPattern: "",
+  attachmentTypes: ".pdf",
+  maxSizeMb: "25",
+  postAction: "mark_seen",
+  moveTo: "",
 };
+
+const splitList = (value: string) =>
+  value
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+/** Draft -> mailbox config, or an error message. */
+export function imapConfig(draft: Draft): ImapWatchConfig | string {
+  if (!draft.imapHost.trim()) return "Host is required.";
+  if (!draft.imapUser.trim()) return "Username is required.";
+  const port = Number(draft.imapPort);
+  if (!Number.isInteger(port) || port < 1 || port > 65535)
+    return "Port must be a number between 1 and 65535.";
+  const maxSize = Number(draft.maxSizeMb);
+  if (!Number.isInteger(maxSize) || maxSize < 1 || maxSize > 50)
+    return "Max size must be between 1 and 50 MB.";
+  if (draft.postAction === "move" && !draft.moveTo.trim())
+    return "Choose the folder to move messages to.";
+  return {
+    host: draft.imapHost.trim(),
+    port,
+    security: draft.imapSecurity,
+    username: draft.imapUser.trim(),
+    folder: draft.imapFolder.trim() || "INBOX",
+    from_pattern: draft.fromPattern.trim(),
+    subject_pattern: draft.subjectPattern.trim(),
+    extensions: splitList(draft.attachmentTypes),
+    max_size_mb: maxSize,
+    post_action: draft.postAction,
+    move_to: draft.postAction === "move" ? draft.moveTo.trim() : "",
+    fire_existing: draft.fireExisting,
+  };
+}
 
 /** Draft -> create payload, or an error message. */
 export function toPayload(draft: Draft): TriggerCreate | string {
@@ -240,14 +307,17 @@ export function toPayload(draft: Draft): TriggerCreate | string {
         prefix: draft.prefix.trim(),
         region: draft.region.trim() || "us-east-1",
         access_key_id: draft.accessKey.trim(),
-        suffixes: draft.suffixes
-          .split(",")
-          .map((s) => s.trim())
-          .filter(Boolean),
+        suffixes: splitList(draft.suffixes),
         fire_existing: draft.fireExisting,
       },
       ...(draft.secretKey ? { secret_access_key: draft.secretKey } : {}),
     };
+  }
+  if (draft.kind === "email_imap") {
+    const config = imapConfig(draft);
+    if (typeof config === "string") return config;
+    if (!draft.imapPassword) return "Password is required.";
+    return { ...base, config, password: draft.imapPassword };
   }
   if (!draft.path.trim()) return "Folder is required.";
   return {
@@ -276,9 +346,29 @@ function CreateDialog({
   const [draft, setDraft] = useState<Draft>(EMPTY_DRAFT);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [probe, setProbe] = useState<TriggerTestResult | null>(null);
+  const [probing, setProbing] = useState(false);
   const set = <K extends keyof Draft>(key: K, value: Draft[K]) =>
     setDraft((d) => ({ ...d, [key]: value }));
   const roots = list?.watch_roots ?? [];
+
+  async function checkConnection() {
+    const config = imapConfig(draft);
+    if (typeof config === "string" || !draft.imapPassword) {
+      setError(typeof config === "string" ? config : "Password is required.");
+      return;
+    }
+    setProbing(true);
+    setError(null);
+    setProbe(null);
+    try {
+      setProbe(await testTriggerConnection({ config, password: draft.imapPassword }));
+    } catch (exc) {
+      setError(exc instanceof Error ? exc.message : String(exc));
+    } finally {
+      setProbing(false);
+    }
+  }
 
   async function submit(event: React.FormEvent) {
     event.preventDefault();
@@ -292,6 +382,7 @@ function CreateDialog({
     try {
       onCreated(await createTrigger(payload));
       setDraft(EMPTY_DRAFT);
+      setProbe(null);
     } catch (exc) {
       setError(exc instanceof Error ? exc.message : String(exc));
     } finally {
@@ -311,7 +402,7 @@ function CreateDialog({
         <Segmented
           value={draft.kind}
           onChange={(kind) => set("kind", kind)}
-          options={(["webhook", "s3_watch", "folder_watch"] as TriggerKind[]).map((value) => ({
+          options={KINDS.map((value) => ({
             value,
             label: KIND_LABEL[value],
             icon: KIND_ICON[value],
@@ -463,9 +554,156 @@ function CreateDialog({
           </>
         )}
 
+        {draft.kind === "email_imap" && (
+          <>
+            <div className="grid grid-cols-3 gap-3">
+              <Field label="IMAP host" htmlFor="trigger-imap-host">
+                <TextInput
+                  id="trigger-imap-host"
+                  value={draft.imapHost}
+                  onChange={(e) => set("imapHost", e.target.value)}
+                  placeholder="imap.example.com"
+                />
+              </Field>
+              <Field label="Security" htmlFor="trigger-imap-security">
+                <Select
+                  id="trigger-imap-security"
+                  value={draft.imapSecurity}
+                  onChange={(e) => {
+                    const security = e.target.value as Draft["imapSecurity"];
+                    setDraft((d) => ({
+                      ...d,
+                      imapSecurity: security,
+                      imapPort:
+                        d.imapPort === "993" || d.imapPort === "143"
+                          ? security === "tls"
+                            ? "993"
+                            : "143"
+                          : d.imapPort,
+                    }));
+                  }}
+                >
+                  <option value="tls">TLS</option>
+                  <option value="starttls">STARTTLS</option>
+                </Select>
+              </Field>
+              <Field label="Port" htmlFor="trigger-imap-port">
+                <TextInput
+                  id="trigger-imap-port"
+                  inputMode="numeric"
+                  value={draft.imapPort}
+                  onChange={(e) => set("imapPort", e.target.value)}
+                />
+              </Field>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <Field label="Username" htmlFor="trigger-imap-user">
+                <TextInput
+                  id="trigger-imap-user"
+                  value={draft.imapUser}
+                  onChange={(e) => set("imapUser", e.target.value)}
+                  placeholder="invoices@example.com"
+                  autoComplete="off"
+                />
+              </Field>
+              <Field label="Password" htmlFor="trigger-imap-password" hint="Stored encrypted.">
+                <TextInput
+                  id="trigger-imap-password"
+                  type="password"
+                  value={draft.imapPassword}
+                  onChange={(e) => set("imapPassword", e.target.value)}
+                  autoComplete="new-password"
+                />
+              </Field>
+              <Field label="Folder" htmlFor="trigger-imap-folder">
+                <TextInput
+                  id="trigger-imap-folder"
+                  value={draft.imapFolder}
+                  onChange={(e) => set("imapFolder", e.target.value)}
+                />
+              </Field>
+              <Field
+                label="Attachment types"
+                htmlFor="trigger-imap-types"
+                hint="Comma-separated; empty = every message."
+              >
+                <TextInput
+                  id="trigger-imap-types"
+                  value={draft.attachmentTypes}
+                  onChange={(e) => set("attachmentTypes", e.target.value)}
+                />
+              </Field>
+              <Field label="From (regex)" htmlFor="trigger-imap-from">
+                <TextInput
+                  id="trigger-imap-from"
+                  value={draft.fromPattern}
+                  onChange={(e) => set("fromPattern", e.target.value)}
+                  placeholder="@supplier\.com$"
+                />
+              </Field>
+              <Field label="Subject (regex)" htmlFor="trigger-imap-subject">
+                <TextInput
+                  id="trigger-imap-subject"
+                  value={draft.subjectPattern}
+                  onChange={(e) => set("subjectPattern", e.target.value)}
+                  placeholder="invoice|facture"
+                />
+              </Field>
+              <Field label="Max size (MB)" htmlFor="trigger-imap-size">
+                <TextInput
+                  id="trigger-imap-size"
+                  inputMode="numeric"
+                  value={draft.maxSizeMb}
+                  onChange={(e) => set("maxSizeMb", e.target.value)}
+                />
+              </Field>
+              <Field label="After the run starts" htmlFor="trigger-imap-after">
+                <Select
+                  id="trigger-imap-after"
+                  value={draft.postAction}
+                  onChange={(e) => set("postAction", e.target.value as Draft["postAction"])}
+                >
+                  <option value="mark_seen">{t("Mark as read")}</option>
+                  <option value="move">{t("Move to folder")}</option>
+                  <option value="none">{t("Leave unchanged")}</option>
+                </Select>
+              </Field>
+            </div>
+            {draft.postAction === "move" && (
+              <Field label="Move to" htmlFor="trigger-imap-move">
+                <TextInput
+                  id="trigger-imap-move"
+                  value={draft.moveTo}
+                  onChange={(e) => set("moveTo", e.target.value)}
+                  placeholder="Processed"
+                />
+              </Field>
+            )}
+            <div className="flex items-center gap-3">
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                loading={probing}
+                onClick={checkConnection}
+              >
+                Test connection
+              </Button>
+              <span className="text-[11px] text-muted-foreground">
+                {t("Signs in and counts messages; nothing is changed.")}
+              </span>
+            </div>
+            {probe && <Alert tone={probe.ok ? "info" : "err"}>{probe.detail}</Alert>}
+          </>
+        )}
+
         {draft.kind !== "webhook" && (
           <Checkbox
-            label="Also start runs for files already there"
+            label={
+              draft.kind === "email_imap"
+                ? "Also start runs for messages already there"
+                : "Also start runs for files already there"
+            }
             hint="Off: the first poll only records what exists; new arrivals start runs."
             checked={draft.fireExisting}
             onChange={(e) => set("fireExisting", e.target.checked)}
@@ -742,7 +980,7 @@ export function Triggers({ active }: { active: boolean }) {
     <div>
       <PageHeader
         title="Triggers"
-        subtitle="Start workflows from webhooks, watched folders and buckets."
+        subtitle="Start workflows from webhooks, mailboxes, watched folders and buckets."
         actions={
           <Button type="button" onClick={() => setCreating(true)}>
             <Plus className="h-4 w-4" /> New trigger
@@ -794,6 +1032,7 @@ export function Triggers({ active }: { active: boolean }) {
               { value: "webhook", label: "Webhooks" },
               { value: "s3_watch", label: "Buckets" },
               { value: "folder_watch", label: "Folders" },
+              { value: "email_imap", label: "Mailboxes" },
             ]}
           />
         </Toolbar>
@@ -816,7 +1055,7 @@ export function Triggers({ active }: { active: boolean }) {
             emptyDescription={
               rows.length
                 ? "Clear the filter to see every trigger."
-                : "Create a webhook, or watch a bucket or folder, to start runs without clicking Run."
+                : "Create a webhook, or watch a mailbox, bucket or folder, to start runs without clicking Run."
             }
             emptyIcon={<Zap className="h-5 w-5" />}
           />

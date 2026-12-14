@@ -1,8 +1,9 @@
 """Persistence for workflow triggers and the objects their watchers have seen.
 
-Secrets (a webhook's signing secret, a bucket's secret access key) are stored
-encrypted with ``studio.key_crypto`` and never appear in a view. The seen
-table's unique ``(trigger_id, fingerprint)`` is what makes polling idempotent.
+Secrets (a webhook's signing secret, a bucket's secret access key, a mailbox
+password) are stored encrypted with ``studio.key_crypto`` and never appear in a
+view. The seen table's unique ``(trigger_id, fingerprint)`` is what makes
+polling idempotent; mailboxes instead keep a (UIDVALIDITY, last UID) cursor.
 """
 
 from __future__ import annotations
@@ -13,6 +14,7 @@ from typing import Any
 
 from sqlalchemy import (
     JSON,
+    BigInteger,
     Boolean,
     DateTime,
     Integer,
@@ -27,7 +29,8 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from docie_bench.storage.db import Base, isoformat, session_scope
 
-TRIGGER_KINDS = ("webhook", "s3_watch", "folder_watch")
+TRIGGER_KINDS = ("webhook", "s3_watch", "folder_watch", "email_imap")
+POLLED_KINDS = ("s3_watch", "folder_watch", "email_imap")
 HOOK_PATH = "/v1/workflows/hooks/{id}"
 
 
@@ -72,6 +75,18 @@ class WorkflowTriggerSeen(Base):
     trigger_id: Mapped[str] = mapped_column(String(32), index=True)
     fingerprint: Mapped[str] = mapped_column(String(64))
     seen_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+
+
+class WorkflowTriggerCursor(Base):
+    __tablename__ = "workflow_trigger_cursor"
+
+    trigger_id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    # IMAP UIDVALIDITY and UIDs are unsigned 32-bit: they overflow a signed int4.
+    uidvalidity: Mapped[int] = mapped_column(BigInteger)
+    last_uid: Mapped[int] = mapped_column(BigInteger)
+    updated_at: Mapped[dt.datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, onupdate=_utcnow
+    )
 
 
 class TriggerStoreUnavailableError(RuntimeError):
@@ -200,6 +215,9 @@ def delete_trigger(trigger_id: str, tenant_id: str | None) -> None:
         session.execute(
             delete(WorkflowTriggerSeen).where(WorkflowTriggerSeen.trigger_id == trigger_id)
         )
+        session.execute(
+            delete(WorkflowTriggerCursor).where(WorkflowTriggerCursor.trigger_id == trigger_id)
+        )
         session.delete(row)
 
 
@@ -209,7 +227,7 @@ def enabled_watchers() -> list[dict[str, Any]]:
             return []
         statement = select(WorkflowTrigger).where(
             WorkflowTrigger.enabled.is_(True),
-            WorkflowTrigger.kind.in_(("s3_watch", "folder_watch")),
+            WorkflowTrigger.kind.in_(POLLED_KINDS),
         )
         return [_view(row) for row in session.execute(statement).scalars()]
 
@@ -256,6 +274,34 @@ def forget_seen(trigger_id: str) -> None:
         session.execute(
             delete(WorkflowTriggerSeen).where(WorkflowTriggerSeen.trigger_id == trigger_id)
         )
+        session.execute(
+            delete(WorkflowTriggerCursor).where(WorkflowTriggerCursor.trigger_id == trigger_id)
+        )
+
+
+def get_cursor(trigger_id: str) -> tuple[int, int] | None:
+    """(uidvalidity, last_uid) of a mailbox trigger, or None before its first poll."""
+    with session_scope() as session:
+        if session is None:
+            return None
+        row = session.get(WorkflowTriggerCursor, trigger_id)
+        return (row.uidvalidity, row.last_uid) if row else None
+
+
+def set_cursor(trigger_id: str, uidvalidity: int, last_uid: int) -> None:
+    with session_scope() as session:
+        if session is None:
+            return
+        row = session.get(WorkflowTriggerCursor, trigger_id)
+        if row is None:
+            session.add(
+                WorkflowTriggerCursor(
+                    trigger_id=trigger_id, uidvalidity=uidvalidity, last_uid=last_uid
+                )
+            )
+        else:
+            row.uidvalidity = uidvalidity
+            row.last_uid = last_uid
 
 
 def prune_seen(trigger_id: str, keep: set[str]) -> int:

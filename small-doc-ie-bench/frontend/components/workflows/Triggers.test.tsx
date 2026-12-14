@@ -3,7 +3,13 @@ import userEvent from "@testing-library/user-event";
 import { SWRConfig } from "swr";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { EMPTY_DRAFT, Triggers, curlExamples, toPayload } from "@/components/workflows/Triggers";
+import {
+  EMPTY_DRAFT,
+  Triggers,
+  curlExamples,
+  sourceLabel,
+  toPayload,
+} from "@/components/workflows/Triggers";
 import * as api from "@/lib/api/workflow_triggers";
 import type { TriggerView } from "@/lib/api/workflow_triggers";
 
@@ -13,6 +19,7 @@ vi.mock("@/lib/api/workflow_triggers", () => ({
   updateTrigger: vi.fn(),
   deleteTrigger: vi.fn(),
   testTrigger: vi.fn(),
+  testTriggerConnection: vi.fn(),
   rotateTriggerSecret: vi.fn(),
 }));
 
@@ -94,7 +101,85 @@ describe("Triggers", () => {
     expect(screen.getAllByText(/SECRET="whsec_abc123"/).length).toBeGreaterThan(0);
   });
 
+  it("tests a mailbox connection, then creates an IMAP trigger with its password", async () => {
+    vi.mocked(api.testTriggerConnection).mockResolvedValue({
+      ok: true,
+      detail: "Signed in as ap@adbi.fr. INBOX holds 12 messages, 3 unseen.",
+      event_ids: [],
+      total: 12,
+      new: 0,
+      sample: [],
+    });
+    vi.mocked(api.createTrigger).mockResolvedValue({
+      trigger: { ...BUCKET, id: "trg_mail", kind: "email_imap", name: "AP mailbox" },
+      secret: null,
+    });
+    renderPage();
+    await waitFor(() => expect(screen.getByText("RustFS invoices")).toBeInTheDocument());
+
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: /New trigger/ }));
+    await user.click(screen.getByRole("button", { name: "Email" }));
+    await user.type(screen.getByLabelText("Name"), "AP mailbox");
+    await user.type(screen.getByLabelText("Workflow"), "invoice-intake");
+    await user.type(screen.getByLabelText("IMAP host"), "imap.acme.fr");
+    await user.type(screen.getByLabelText("Username"), "ap@adbi.fr");
+    await user.click(screen.getByRole("button", { name: "Test connection" }));
+    expect(await screen.findByText("Password is required.")).toBeInTheDocument();
+
+    await user.type(screen.getByLabelText("Password"), "app-password");
+    await user.type(screen.getByLabelText("Subject (regex)"), "facture");
+    await user.click(screen.getByRole("button", { name: "Test connection" }));
+    expect(await screen.findByText(/12 messages, 3 unseen/)).toBeInTheDocument();
+    const config = {
+      host: "imap.acme.fr",
+      port: 993,
+      security: "tls",
+      username: "ap@adbi.fr",
+      folder: "INBOX",
+      from_pattern: "",
+      subject_pattern: "facture",
+      extensions: [".pdf"],
+      max_size_mb: 25,
+      post_action: "mark_seen",
+      move_to: "",
+      fire_existing: false,
+    };
+    expect(api.testTriggerConnection).toHaveBeenCalledWith({ config, password: "app-password" });
+
+    await user.click(screen.getByRole("button", { name: "Create trigger" }));
+    await waitFor(() =>
+      expect(api.createTrigger).toHaveBeenCalledWith({
+        name: "AP mailbox",
+        workflow: "invoice-intake",
+        kind: "email_imap",
+        input: {},
+        config,
+        password: "app-password",
+      }),
+    );
+  });
+
   it("builds payloads and curl commands", () => {
+    expect(
+      toPayload({
+        ...EMPTY_DRAFT,
+        name: "AP",
+        workflow: "invoice-intake",
+        kind: "email_imap",
+        imapHost: "imap.acme.fr",
+        imapUser: "ap",
+        imapPassword: "pw",
+        postAction: "move",
+      }),
+    ).toBe("Choose the folder to move messages to.");
+    expect(
+      sourceLabel({
+        ...BUCKET,
+        kind: "email_imap",
+        config: { host: "imap.acme.fr", username: "ap@adbi.fr", folder: "INBOX" },
+      }),
+    ).toBe("ap@adbi.fr · imap.acme.fr/INBOX");
     expect(toPayload({ ...EMPTY_DRAFT, name: "x", workflow: "Bad Name" })).toMatch(/lowercase/);
     expect(
       toPayload({

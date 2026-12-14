@@ -1,9 +1,9 @@
-// Workflow triggers: signed webhooks and watched buckets/folders that start
+// Workflow triggers: signed webhooks, watched buckets/folders and mailboxes that start
 // workflow runs (src/docie_bench/platform/workflows/triggers_api.py).
 
 import { request } from "./core";
 
-export type TriggerKind = "webhook" | "s3_watch" | "folder_watch";
+export type TriggerKind = "webhook" | "s3_watch" | "folder_watch" | "email_imap";
 export type HookAuth = "hmac" | "api_key";
 
 export interface S3WatchConfig {
@@ -21,6 +21,23 @@ export interface FolderWatchConfig {
   path: string;
   pattern?: string;
   recursive?: boolean;
+  fire_existing?: boolean;
+}
+
+export interface ImapWatchConfig {
+  host: string;
+  port?: number;
+  security?: "tls" | "starttls";
+  username: string;
+  folder?: string;
+  /** Regex searched (case-insensitive) in the From header. */
+  from_pattern?: string;
+  subject_pattern?: string;
+  /** When set, only messages with an attachment of these types start a run. */
+  extensions?: string[];
+  max_size_mb?: number;
+  post_action?: "none" | "mark_seen" | "move";
+  move_to?: string;
   fire_existing?: boolean;
 }
 
@@ -63,9 +80,11 @@ export interface TriggerCreate {
   kind: TriggerKind;
   auth?: HookAuth;
   enabled?: boolean;
-  config?: S3WatchConfig | FolderWatchConfig | Record<string, never>;
+  config?: S3WatchConfig | FolderWatchConfig | ImapWatchConfig | Record<string, never>;
   input?: Record<string, unknown>;
   secret_access_key?: string;
+  /** email_imap only; stored encrypted, never returned. */
+  password?: string;
 }
 
 export type TriggerUpdate = Partial<Omit<TriggerCreate, "kind">>;
@@ -106,6 +125,17 @@ export function deleteTrigger(id: string): Promise<null> {
 
 export function testTrigger(id: string): Promise<TriggerTestResult> {
   return request(`${path(id)}/test`, { method: "POST" });
+}
+
+/** Sign in to a mailbox and count its messages, before the trigger exists. */
+export function testTriggerConnection(body: {
+  config: ImapWatchConfig;
+  password: string;
+}): Promise<TriggerTestResult> {
+  return request(`${BASE}/test-connection`, {
+    method: "POST",
+    body: JSON.stringify({ kind: "email_imap", ...body }),
+  });
 }
 
 export function rotateTriggerSecret(id: string): Promise<TriggerWithSecret> {

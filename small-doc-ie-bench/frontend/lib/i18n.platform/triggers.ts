@@ -1,7 +1,7 @@
 export const FR_TRIGGERS: Record<string, string> = {
   "Triggers": "Déclencheurs",
-  "Start workflows from webhooks, watched folders and buckets.":
-    "Lancez des workflows depuis des webhooks, des dossiers et des buckets surveillés.",
+  "Start workflows from webhooks, mailboxes, watched folders and buckets.":
+    "Lancez des workflows depuis des webhooks, des boîtes mail, des dossiers et des buckets surveillés.",
   "New trigger": "Nouveau déclencheur",
   "Each event starts one run of the workflow.": "Chaque événement lance une exécution du workflow.",
   "Webhook": "Webhook",
@@ -80,6 +80,33 @@ export const FR_TRIGGERS: Record<string, string> = {
   "No triggers match this filter": "Aucun déclencheur ne correspond à ce filtre",
   "No triggers yet": "Aucun déclencheur",
   "Clear the filter to see every trigger.": "Effacez le filtre pour voir tous les déclencheurs.",
-  "Create a webhook, or watch a bucket or folder, to start runs without clicking Run.":
-    "Créez un webhook, ou surveillez un bucket ou un dossier, pour lancer des exécutions sans cliquer sur Exécuter.",
+  "Create a webhook, or watch a mailbox, bucket or folder, to start runs without clicking Run.":
+    "Créez un webhook, ou surveillez une boîte mail, un bucket ou un dossier, pour lancer des exécutions sans cliquer sur Exécuter.",
+  "Email": "E-mail",
+  "Mailboxes": "Boîtes mail",
+  "IMAP host": "Serveur IMAP",
+  "Security": "Sécurité",
+  "Port": "Port",
+  "Username": "Identifiant",
+  "Password": "Mot de passe",
+  "Attachment types": "Types de pièces jointes",
+  "Comma-separated; empty = every message.": "Séparés par des virgules ; vide = tous les messages.",
+  "From (regex)": "Expéditeur (regex)",
+  "Subject (regex)": "Objet (regex)",
+  "Max size (MB)": "Taille max. (Mo)",
+  "After the run starts": "Après le lancement",
+  "Mark as read": "Marquer comme lu",
+  "Move to folder": "Déplacer vers un dossier",
+  "Leave unchanged": "Ne rien modifier",
+  "Move to": "Déplacer vers",
+  "Test connection": "Tester la connexion",
+  "Signs in and counts messages; nothing is changed.":
+    "Se connecte et compte les messages ; rien n’est modifié.",
+  "Also start runs for messages already there": "Lancer aussi les messages déjà présents",
+  "Host is required.": "Le serveur est obligatoire.",
+  "Username is required.": "L’identifiant est obligatoire.",
+  "Password is required.": "Le mot de passe est obligatoire.",
+  "Port must be a number between 1 and 65535.": "Le port doit être un nombre entre 1 et 65535.",
+  "Max size must be between 1 and 50 MB.": "La taille max. doit être comprise entre 1 et 50 Mo.",
+  "Choose the folder to move messages to.": "Choisissez le dossier de destination des messages.",
 };

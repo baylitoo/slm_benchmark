@@ -1,4 +1,4 @@
-"""Workflow triggers (webhooks, watched buckets/folders) under /v1/workflows/triggers.
+"""Workflow triggers (webhooks, watched buckets/folders, mailboxes) under /v1/workflows/triggers.
 
 ``router`` holds the management routes and is mounted behind ``tenant_guard``.
 ``hooks_router`` holds the public webhook endpoint, which authenticates each
@@ -21,11 +21,13 @@ from pydantic import BaseModel, Field, ValidationError, model_validator
 from starlette.datastructures import UploadFile
 
 from docie_bench.inngest.client import inngest_client, send_or_503
+from docie_bench.platform.workflows import email_watch
 from docie_bench.platform.workflows import trigger_store as store
 from docie_bench.platform.workflows.trigger_functions import (
     list_source,
     run_event,
     store_file,
+    trigger_credential,
 )
 from docie_bench.platform.workflows.watchers import (
     FolderWatchConfig,
@@ -46,7 +48,7 @@ SIGNATURE_TOLERANCE_SECONDS = 300
 MAX_BODY_BYTES = 50 * 1024 * 1024
 SAMPLE_SIZE = 20
 
-TriggerKind = Literal["webhook", "s3_watch", "folder_watch"]
+TriggerKind = Literal["webhook", "s3_watch", "folder_watch", "email_imap"]
 HookAuth = Literal["hmac", "api_key"]
 
 
@@ -61,10 +63,15 @@ class TriggerCreate(BaseModel):
     secret_access_key: str | None = Field(
         default=None, description="s3_watch only; stored encrypted, never returned."
     )
+    password: str | None = Field(
+        default=None, description="email_imap only; stored encrypted, never returned."
+    )
 
     @model_validator(mode="after")
     def _valid_config(self) -> TriggerCreate:
         self.config = validate_config(self.kind, self.config)
+        if self.kind == "email_imap" and not self.password:
+            raise ValueError("password is required for an email_imap trigger")
         return self
 
 
@@ -76,6 +83,16 @@ class TriggerUpdate(BaseModel):
     config: dict[str, Any] | None = None
     input: dict[str, Any] | None = None
     secret_access_key: str | None = None
+    password: str | None = None
+
+
+class ConnectionTest(BaseModel):
+    kind: Literal["email_imap"] = "email_imap"
+    config: dict[str, Any]
+    password: str | None = None
+    trigger_id: str | None = Field(
+        default=None, description="Reuse this trigger's stored password when none is sent."
+    )
 
 
 class TriggerWithSecret(BaseModel):
@@ -107,8 +124,11 @@ def validate_config(kind: str, config: dict[str, Any]) -> dict[str, Any]:
             folder = FolderWatchConfig.model_validate(config)
             resolve_watch_path(folder.path)
             return folder.model_dump()
+        if kind == "email_imap":
+            return email_watch.ImapWatchConfig.model_validate(config).model_dump()
     except ValidationError as exc:
-        raise HTTPException(status_code=422, detail=exc.errors(include_url=False)) from exc
+        detail = exc.errors(include_url=False, include_context=False)
+        raise HTTPException(status_code=422, detail=detail) from exc
     except WatchError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     return {}
@@ -170,11 +190,11 @@ async def create_trigger_route(
     if payload.kind == "webhook" and payload.auth == "hmac":
         secret = _new_signing_secret()
         secret_ciphertext = _encrypt(secret)
-    credential = (
-        _encrypt(payload.secret_access_key)
-        if payload.kind == "s3_watch" and payload.secret_access_key
-        else None
-    )
+    credential: str | None = None
+    if payload.kind == "s3_watch" and payload.secret_access_key:
+        credential = _encrypt(payload.secret_access_key)
+    elif payload.kind == "email_imap" and payload.password:
+        credential = _encrypt(payload.password)
     try:
         view = store.create_trigger(
             tenant_id=tenant.tenant_id,
@@ -204,7 +224,7 @@ async def update_trigger_route(
 ) -> TriggerWithSecret:
     _require_manager(tenant)
     current = _get_or_404(trigger_id, tenant)
-    sent = payload.model_dump(exclude_unset=True, exclude={"secret_access_key"})
+    sent = payload.model_dump(exclude_unset=True, exclude={"secret_access_key", "password"})
     changes = {key: value for key, value in sent.items() if value is not None}
     if "config" in changes:
         changes["config"] = validate_config(current["kind"], changes["config"])
@@ -214,6 +234,8 @@ async def update_trigger_route(
             changes["baseline_at"] = None
     if payload.secret_access_key and current["kind"] == "s3_watch":
         changes["credential_ciphertext"] = _encrypt(payload.secret_access_key)
+    if payload.password and current["kind"] == "email_imap":
+        changes["credential_ciphertext"] = _encrypt(payload.password)
     secret: str | None = None
     if current["kind"] != "webhook":
         changes.pop("auth", None)
@@ -254,6 +276,10 @@ async def test_trigger_route(trigger_id: str, tenant: TenantDependency) -> Trigg
     if trigger["kind"] == "webhook":
         ids = await send_or_503(inngest_client, run_event(trigger, meta={"test": True}))
         return TriggerTestResult(ok=True, detail="Test run queued.", event_ids=ids)
+    if trigger["kind"] == "email_imap":
+        config = email_watch.ImapWatchConfig.model_validate(trigger["config"])
+        cursor = store.get_cursor(trigger_id)
+        return await _probe_mailbox(config, trigger_credential(trigger), cursor)
     try:
         objects, truncated = await asyncio.to_thread(list_source, trigger)
     except WatchError as exc:
@@ -273,6 +299,52 @@ async def test_trigger_route(trigger_id: str, tenant: TenantDependency) -> Trigg
     if baseline_pending:
         detail += " The first poll records what is already there without starting runs."
     return TriggerTestResult(ok=True, detail=detail, total=len(objects), new=new, sample=sample)
+
+
+async def _probe_mailbox(
+    config: email_watch.ImapWatchConfig, password: str | None, cursor: tuple[int, int] | None
+) -> TriggerTestResult:
+    try:
+        found = await asyncio.to_thread(
+            email_watch.probe, config, password, cursor[1] if cursor else None
+        )
+    except WatchError as exc:
+        return TriggerTestResult(ok=False, detail=str(exc))
+    except Exception as exc:  # noqa: BLE001 - a connection test reports, never 500s
+        return TriggerTestResult(ok=False, detail=f"Could not reach the mailbox: {exc}")
+    detail = (
+        f"Signed in as {config.username}. {config.folder} holds {found['messages']} "
+        f"messages, {found['unseen']} unseen."
+    )
+    if cursor is None:
+        detail += (
+            " The first poll starts a run for each message already there."
+            if config.fire_existing
+            else " The first poll records what is already there without starting runs."
+        )
+    elif cursor[0] != found["uidvalidity"]:
+        detail += " The server renumbered this folder; the next poll starts a new baseline."
+    else:
+        detail += f" {found['pending']} new since the last poll (before filters)."
+    pending = found["pending"] if cursor and cursor[0] == found["uidvalidity"] else 0
+    return TriggerTestResult(ok=True, detail=detail, total=found["messages"], new=pending)
+
+
+@router.post("/triggers/test-connection", response_model=TriggerTestResult)
+async def test_connection_route(
+    payload: ConnectionTest, tenant: TenantDependency
+) -> TriggerTestResult:
+    """Sign in to a mailbox and count its messages; nothing is stored or changed."""
+    _require_manager(tenant)
+    checked = validate_config(payload.kind, payload.config)
+    config = email_watch.ImapWatchConfig.model_validate(checked)
+    password = payload.password
+    if not password and payload.trigger_id:
+        trigger = _get_or_404(payload.trigger_id, tenant)
+        password = trigger_credential(trigger) if trigger["kind"] == "email_imap" else None
+    if not password:
+        raise HTTPException(status_code=422, detail="password is required")
+    return await _probe_mailbox(config, password, None)
 
 
 # ---------------------------------------------------------------------------
