@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 
 import httpx
+import pdf_inspector
 import pytest
 from fastapi.testclient import TestClient
 from liteparse import LiteParse
@@ -50,6 +51,12 @@ def _text(pdf: bytes) -> str:
     return "\n".join(p.text for p in redaction.read_pages(pdf, ocr=False))
 
 
+def _inspector_text(pdf: bytes, page: int) -> str:
+    """Text as an independent reader (not liteparse) sees it."""
+    items = pdf_inspector.extract_text_with_positions_bytes(pdf)
+    return " ".join(i.text for i in items if i.page == page and i.item_type == "text")
+
+
 async def _detect(pdf: bytes, **kwargs: object) -> list[redaction.RedactionBox]:
     pages = redaction.read_pages(pdf, ocr=False)
     return await redaction.detect(
@@ -87,13 +94,35 @@ async def test_vector_burn_removes_only_the_boxed_text() -> None:
     pdf = FIXTURE.read_bytes()
     boxes = await _detect(pdf)
     out, method = redaction.burn(pdf, boxes, method="redact")
-    text = _text(out)
+    text = _inspector_text(out, 1)
     assert method == "redact"
     for value in ("jane.martin", "Martin", "FR76", "+33", "56 78"):
         assert value not in text
     assert "Invoice total 120 EUR" in text
     assert "Customer:" in text
     assert redaction.residual_words(out, boxes) == 0
+    assert b"Jane Martin" not in out  # document metadata is cleared too
+
+
+def test_rotated_page_falls_back_to_rasterizing() -> None:
+    pytest.importorskip("pymupdf")
+    pdf = FIXTURE.read_bytes()
+    box = redaction.RedactionBox(
+        id="p2-1", page=2, type="EMAIL", bbox={"x0": 0, "y0": 0, "x1": 842, "y1": 595}
+    )
+    out, method = redaction.burn(pdf, [box], method="redact")
+    assert method == "rasterize"
+    assert "jane.martin" not in _inspector_text(out, 2)
+
+
+@pytest.mark.asyncio
+async def test_scanned_page_detects_multi_token_values() -> None:
+    scanned, _ = redaction.burn(FIXTURE.read_bytes(), [], method="rasterize")
+    pages = redaction.read_pages(scanned, ocr=True)
+    boxes = await redaction.detect(
+        pages[:1], entity_types=None, use_regex=True, guard=None, http_client=None, terms=[]
+    )
+    assert {"EMAIL", "PHONE", "IBAN"} <= {b.type for b in boxes}
 
 
 def test_api_preview_then_apply() -> None:
@@ -107,6 +136,7 @@ def test_api_preview_then_apply() -> None:
     body = preview.json()
     boxes = body["pages"][0]["boxes"]
     assert [b["type"] for b in boxes] == ["EMAIL"]
+    assert body["unread_pages"] == [2]  # the rotated page's text layer
     assert "jane" not in preview.text.lower()
 
     applied = client.post(
@@ -148,6 +178,15 @@ def test_api_model_analyzer_uses_guard(monkeypatch: pytest.MonkeyPatch) -> None:
     )
     assert response.status_code == 200, response.text
     assert response.json()["report"]["by_type"] == {"PERSON": 1}
+
+
+def test_api_apply_rejects_boxes_outside_the_pdf() -> None:
+    box = {"id": "x", "page": 9, "type": "EMAIL", "bbox": {"x0": 0, "y0": 0, "x1": 1, "y1": 1}}
+    response = TestClient(app).post(
+        "/v1/security/redact/pdf/apply",
+        json={"content_b64": base64.b64encode(FIXTURE.read_bytes()).decode(), "boxes": [box]},
+    )
+    assert response.status_code == 400
 
 
 def test_api_rejects_non_pdf() -> None:

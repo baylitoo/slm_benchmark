@@ -28,6 +28,7 @@ vi.mock("@/lib/api/security_redact", async (importOriginal) => {
 const PREVIEW: RedactPreview = {
   mode: "preview",
   burn_method: "redact",
+  unread_pages: [],
   pages: [
     {
       page: 1,

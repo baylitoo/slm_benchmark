@@ -25,6 +25,8 @@ export const FR_REDACT: Record<string, string> = {
     "Les pages seront converties en images : le PDF caviardé ne contiendra plus de texte sélectionnable. Installez PyMuPDF sur le serveur pour conserver la couche texte.",
   "Redacted {n} regions; no text remains under the boxes.":
     "{n} zone(s) caviardée(s) ; aucun texte ne subsiste sous les zones.",
+  "Text on page(s) {pages} could not be located precisely (rotated or scanned). Check those pages and add extra terms if something is missed.":
+    "Le texte des pages {pages} n'a pas pu être localisé précisément (page pivotée ou numérisée). Vérifiez ces pages et ajoutez des termes supplémentaires si besoin.",
   "Page {n}": "Page {n}",
   "click a box to keep it visible": "cliquez sur une zone pour la laisser visible",
   "kept visible": "laissée visible",

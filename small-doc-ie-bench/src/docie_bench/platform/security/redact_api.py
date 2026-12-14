@@ -60,6 +60,11 @@ class RedactPreviewResponse(BaseModel):
     pages: list[PagePreview]
     report: RedactionReport
     burn_method: redaction.BurnMethod
+    unread_pages: list[int] = Field(
+        default_factory=list,
+        description="Pages with text the reader could not place (rotated or OCR-only): "
+        "review them by hand.",
+    )
 
 
 class RedactedPdfResponse(BaseModel):
@@ -73,7 +78,7 @@ def _http_client() -> httpx.AsyncClient:
     return httpx.AsyncClient()
 
 
-def _decode_pdf(content_b64: str) -> bytes:
+def _decode_pdf(content_b64: str) -> tuple[bytes, int]:
     try:
         raw = base64.b64decode(content_b64, validate=True)
     except (binascii.Error, ValueError) as exc:
@@ -92,7 +97,7 @@ def _decode_pdf(content_b64: str) -> bytes:
         raise HTTPException(
             status_code=413, detail=f"PDF has {page_count} pages; the limit is {MAX_PAGES}"
         )
-    return raw
+    return raw, page_count
 
 
 def _resolve_guard(selector: str | None) -> ModelProfile:
@@ -145,7 +150,7 @@ async def redact_pdf(payload: RedactPdfRequest) -> RedactPreviewResponse | Redac
     """``mode=preview`` returns the detected boxes per page for review;
     ``mode=burn`` returns the redacted PDF. Content under a box is removed,
     not covered. The report lists types, boxes and counts, never values."""
-    raw = _decode_pdf(payload.content_b64)
+    raw, _ = _decode_pdf(payload.content_b64)
     guard = _resolve_guard(payload.guard_model) if "model" in payload.analyzers else None
     try:
         pages = await asyncio.to_thread(redaction.read_pages, raw, ocr=payload.ocr)
@@ -178,6 +183,7 @@ async def redact_pdf(payload: RedactPdfRequest) -> RedactPreviewResponse | Redac
         ],
         report=redaction.build_report(boxes),
         burn_method="redact" if redaction.pymupdf_available() else "rasterize",
+        unread_pages=await asyncio.to_thread(redaction.unread_text_pages, raw, pages),
     )
 
 
@@ -188,5 +194,10 @@ async def redact_pdf(payload: RedactPdfRequest) -> RedactPreviewResponse | Redac
 )
 async def apply_redaction(payload: ApplyRedactionRequest) -> RedactedPdfResponse:
     """Burn the boxes a reviewer kept (from ``mode=preview``, edited or not)."""
-    raw = _decode_pdf(payload.content_b64)
+    raw, page_count = _decode_pdf(payload.content_b64)
+    outside = sorted({b.page for b in payload.boxes if not 1 <= b.page <= page_count})
+    if outside:
+        raise HTTPException(
+            status_code=400, detail=f"boxes reference pages outside the PDF: {outside}"
+        )
     return await _burn(raw, payload.boxes, payload.filename)

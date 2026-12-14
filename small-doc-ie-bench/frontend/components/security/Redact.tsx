@@ -335,6 +335,14 @@ export function Redact({ active: _active }: { active: boolean }) {
                   )}
                 </Alert>
               )}
+              {preview.unread_pages.length > 0 && (
+                <Alert tone="warn">
+                  {t(
+                    "Text on page(s) {pages} could not be located precisely (rotated or scanned). Check those pages and add extra terms if something is missed.",
+                    { pages: preview.unread_pages.join(", ") },
+                  )}
+                </Alert>
+              )}
               {result && (
                 <Alert tone="info">
                   {t("Redacted {n} regions; no text remains under the boxes.", {

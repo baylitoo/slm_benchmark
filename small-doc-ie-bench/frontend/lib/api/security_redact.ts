@@ -31,6 +31,8 @@ export interface RedactPreview {
   pages: { page: number; width: number; height: number; boxes: RedactionBox[] }[];
   report: RedactionReport;
   burn_method: BurnMethod;
+  /** Pages whose text could not be placed (rotated or OCR-only): review by hand. */
+  unread_pages: number[];
 }
 
 export interface RedactedPdf {

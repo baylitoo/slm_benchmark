@@ -20,7 +20,7 @@ import io
 import re
 import tempfile
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Literal
 
@@ -67,6 +67,7 @@ class PageWords:
     width: float
     height: float
     words: list[Word] = field(default_factory=list)
+    ocr: bool = False
     text: str = ""
     # char offset span of each word inside ``text``
     offsets: list[tuple[int, int]] = field(default_factory=list)
@@ -117,6 +118,12 @@ def read_pages(pdf: bytes, *, ocr: bool = True) -> list[PageWords]:
         )
         for line, item in enumerate(page.text_items):
             current.words.extend(_item_words(item, line))
+            if getattr(item, "font_name", None) in (None, "", "OCR"):
+                current.ocr = True
+        if current.ocr:
+            # OCR returns one item per word: rebuild lines from geometry so
+            # multi-token values (phone, IBAN) read as one line.
+            current.words = _group_lines(current.words)
         current.build_text()
         pages.append(current)
     return pages
@@ -157,6 +164,22 @@ def _item_words(item: object, line: int) -> list[Word]:
             y1=y + height,
         )
         for token, start, end in tokens
+    ]
+
+
+def _group_lines(words: list[Word]) -> list[Word]:
+    """Words whose vertical centre falls in a line's band join that line."""
+    lines: list[list[Word]] = []
+    for word in sorted(words, key=lambda w: (w.y0 + w.y1) / 2):
+        centre = (word.y0 + word.y1) / 2
+        if lines and lines[-1][0].y0 <= centre <= lines[-1][0].y1:
+            lines[-1].append(word)
+        else:
+            lines.append([word])
+    return [
+        replace(word, line=index)
+        for index, line in enumerate(lines)
+        for word in sorted(line, key=lambda w: w.x0)
     ]
 
 
@@ -254,11 +277,15 @@ def burn(
     """Redact ``boxes`` out of ``pdf``; returns the new PDF and the method used."""
     chosen: BurnMethod = method or ("redact" if pymupdf_available() else "rasterize")
     if chosen == "redact":
-        return _burn_vector(pdf, boxes), chosen
-    return _burn_raster(pdf, boxes), chosen
+        out = _burn_vector(pdf, boxes)
+        if out is not None:
+            return out, chosen
+    return _burn_raster(pdf, boxes), "rasterize"
 
 
-def _burn_vector(pdf: bytes, boxes: list[RedactionBox]) -> bytes:
+def _burn_vector(pdf: bytes, boxes: list[RedactionBox]) -> bytes | None:
+    """In-place redaction; ``None`` when a boxed page is rotated (the text
+    reader cannot see rotated text, so the result could not be verified)."""
     # Optional dependency, typed as Any: not declared in pyproject.
     pymupdf: Any = importlib.import_module("pymupdf")
     doc = pymupdf.open(stream=pdf, filetype="pdf")
@@ -266,14 +293,14 @@ def _burn_vector(pdf: bytes, boxes: list[RedactionBox]) -> bytes:
         by_page: dict[int, list[RedactionBox]] = {}
         for box in boxes:
             by_page.setdefault(box.page, []).append(box)
+        if any(doc[n - 1].rotation for n in by_page if 1 <= n <= doc.page_count):
+            return None
         for number, page_boxes in by_page.items():
             if not 1 <= number <= doc.page_count:
                 continue
             page = doc[number - 1]
             for box in page_boxes:
                 rect = pymupdf.Rect(box.bbox.x0, box.bbox.y0, box.bbox.x1, box.bbox.y1)
-                if page.rotation:
-                    rect = rect * page.derotation_matrix
                 page.add_redact_annot(rect, fill=(0, 0, 0))
             page.apply_redactions(images=pymupdf.PDF_REDACT_IMAGE_PIXELS)
         doc.set_metadata({})
@@ -317,6 +344,20 @@ def _burn_raster(pdf: bytes, boxes: list[RedactionBox], *, dpi: int = RASTER_DPI
         out, format="PDF", save_all=True, append_images=images[1:], resolution=float(dpi)
     )
     return out.getvalue()
+
+
+def unread_text_pages(pdf: bytes, pages: list[PageWords]) -> list[int]:
+    """Pages with a text layer the word reader could not place (e.g. rotated
+    pages): their text was only OCR'd, or not read at all."""
+    import pdf_inspector
+
+    with_text = {
+        int(item.page)
+        for item in pdf_inspector.extract_text_with_positions_bytes(pdf)
+        if item.item_type == "text" and str(item.text).strip()
+    }
+    read = {p.page for p in pages if p.words and not p.ocr}
+    return sorted(with_text - read)
 
 
 def residual_words(redacted: bytes, boxes: list[RedactionBox]) -> int:
