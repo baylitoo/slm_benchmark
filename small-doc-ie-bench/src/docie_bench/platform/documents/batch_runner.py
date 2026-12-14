@@ -383,7 +383,8 @@ def credential_for(tenant: Any) -> dict[str, Any]:
         return {"kind": "issued", "api_key_id": tenant.api_key_id}
     if getattr(tenant, "operator", False):
         return {"kind": "operator", "tenant_id": tenant.tenant_id}
-    return {"kind": "anonymous"}
+    # Anonymous tenants are keyed by client address ("anon:<ip>").
+    return {"kind": "anonymous", "tenant_id": getattr(tenant, "tenant_id", None)}
 
 
 _revealed: dict[str, tuple[float, str]] = {}
@@ -434,19 +435,28 @@ def resolve_credential(credential: dict[str, Any]) -> str | None:
 ClientFactory = Callable[[str | None], httpx.AsyncClient]
 
 
-def platform_client(api_key: str | None) -> httpx.AsyncClient:
+def platform_client(api_key: str | None, client_host: str | None = None) -> httpx.AsyncClient:
     headers = {"x-api-key": api_key} if api_key else {}
     base_url = os.getenv("DOCIE_BATCH_API_BASE_URL", "").strip()
     if base_url:
         return httpx.AsyncClient(base_url=base_url, headers=headers, timeout=_TIMEOUT)
     from docie_bench.api import app
 
+    # In-process, the request's client address is ours to set: an anonymous
+    # job's calls keep its owner's address, so quota and usage stay theirs.
+    client = (client_host, 0) if client_host else ("127.0.0.1", 123)
     return httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app, raise_app_exceptions=False),
+        transport=httpx.ASGITransport(app=app, raise_app_exceptions=False, client=client),
         base_url="http://platform.internal",
         headers=headers,
         timeout=_TIMEOUT,
     )
+
+
+def client_for(credential: dict[str, Any], api_key: str | None) -> httpx.AsyncClient:
+    tenant_id = str(credential.get("tenant_id") or "")
+    anonymous = credential.get("kind") == "anonymous" and tenant_id.startswith("anon:")
+    return platform_client(api_key, tenant_id[len("anon:") :] if anonymous else None)
 
 
 # ---- inputs and results --------------------------------------------------
@@ -486,12 +496,14 @@ async def _attempt(job_id: str, item: dict[str, Any], runtime: Runtime) -> OpOut
     if op is None:
         raise OperationFailedError(f"unknown operation {item['operation']!r}")
     content = await asyncio.to_thread(read_input, item)
-    api_key = await asyncio.to_thread(
-        resolve_credential, await asyncio.to_thread(batch_store.job_credential, job_id)
-    )
-    factory = runtime.client_factory or platform_client
+    credential = await asyncio.to_thread(batch_store.job_credential, job_id)
+    api_key = await asyncio.to_thread(resolve_credential, credential)
     routes = (runtime.routes or available_routes)()
-    async with factory(api_key) as client:
+    if runtime.client_factory is not None:
+        client = runtime.client_factory(api_key)
+    else:
+        client = client_for(credential, api_key)
+    async with client:
         ctx = OpContext(
             client=client,
             routes=routes,

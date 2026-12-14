@@ -336,3 +336,33 @@ def test_bucket_objects_over_the_upload_limit_are_refused(
     with pytest.raises(batch_sources.SourceError) as fetched:
         batch_sources.fetch_object("s3://intake/in/", "in/big.pdf", client=FakeS3())
     assert fetched.value.status == 413
+
+
+def test_anonymous_job_calls_run_as_the_submitting_client(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from docie_bench import security
+    from docie_bench.security import TenantContext, TenantQuotaManager
+
+    monkeypatch.setattr(
+        security,
+        "get_quota_manager",
+        lambda: TenantQuotaManager(
+            api_keys={}, auth_required=False, requests_per_window=100,
+            window_seconds=60, max_concurrent=10,
+        ),
+    )
+    owner = TenantContext(tenant_id="anon:203.0.113.7", authenticated=False)
+    job = batch_store.create_job(
+        tenant_id=owner.tenant_id, name="x", operation="classify", params={}, source="upload",
+        credential=batch_runner.credential_for(owner), mode="inline",
+        files=[{"filename": "a.txt", "input_relkey": "k"}],
+    )
+
+    async def list_as_job_owner() -> Any:
+        credential = batch_store.job_credential(job["id"])
+        async with batch_runner.client_for(credential, None) as client:
+            return (await client.get("/v1/documents/batches")).json()
+
+    listed = asyncio.run(list_as_job_owner())
+    assert [j["id"] for j in listed["jobs"]] == [job["id"]]
