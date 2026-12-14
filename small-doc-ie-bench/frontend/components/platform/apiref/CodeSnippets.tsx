@@ -22,11 +22,11 @@ export function CodeSnippets({ input }: { input: SnippetInput }) {
     lang === "curl" ? curlSnippet(input) : lang === "python" ? pythonSnippet(input) : typescriptSnippet(input);
   const note =
     lang === "python"
-      ? hasSdk(input.op, "python")
+      ? hasSdk(input, "python")
         ? t("Uses the adbi_platform SDK.")
         : t("No SDK helper for this endpoint yet; plain httpx.")
       : lang === "typescript"
-        ? hasSdk(input.op, "typescript")
+        ? hasSdk(input, "typescript")
           ? t("Uses the @adbi/platform SDK.")
           : t("No SDK helper for this endpoint yet; plain fetch.")
         : t("Export ADBI_API_KEY in your shell first.");

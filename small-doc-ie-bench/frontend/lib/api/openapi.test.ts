@@ -6,6 +6,7 @@ import {
   fieldRows,
   formFields,
   groupByProduct,
+  hasSdk,
   listOperations,
   pythonSnippet,
   sendTryRequest,
@@ -214,6 +215,13 @@ describe("snippets", () => {
     expect(curl).toContain("curl -X POST 'https://adbi.example.com/v1/security/pii/detect'");
     expect(curl).toContain('-H "X-API-Key: $ADBI_API_KEY"');
     expect(curl).toContain('"text": "Jane"');
+  });
+
+  it("falls back to httpx when the body has a field the SDK method does not accept", () => {
+    const pii = snippetInput(op("POST /v1/security/pii/detect"), { body: { texts: ["a", "b"] } });
+    expect(hasSdk(pii, "python")).toBe(false);
+    expect(pythonSnippet(pii)).toContain("httpx.post(");
+    expect(typescriptSnippet(pii)).toContain("adbi.security.detectPii(");
   });
 
   it("passes path parameters positionally and falls back to httpx / fetch", () => {

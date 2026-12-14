@@ -395,6 +395,11 @@ const EXAMPLE_BODIES: Record<string, JsonValue> = {
     messages: [{ role: "user", content: "Hello" }],
   },
   "POST /v1/embeddings": { model: "lfm2.5-350m", input: ["first passage", "second passage"] },
+  "POST /v1/studio/extract": {
+    text: "Invoice INV-42, total 120.50 EUR, due 2026-01-31.",
+    schema_name: "invoice",
+    deployment: "nuextract3",
+  },
 };
 
 export function exampleValue(
@@ -497,6 +502,8 @@ interface SdkCall {
   call: string;
   /** How the request maps onto the call. */
   input: "none" | "body" | "query" | "file";
+  /** Keyword arguments the method accepts; omitted when it takes `**kwargs`. */
+  args?: string[];
 }
 
 // Hand-curated: only calls whose arguments mirror the wire format.
@@ -505,18 +512,38 @@ const PY_SDK: Record<string, SdkCall> = {
   "POST /v1/embeddings": { call: "client.embeddings.create", input: "body" },
   "POST /v1/rerank": { call: "client.rerank", input: "body" },
   "GET /v1/documents/parse/strategies": { call: "client.documents.parse_strategies", input: "none" },
-  "POST /v1/documents/parse": { call: "client.documents.parse", input: "file" },
+  "POST /v1/documents/parse": {
+    call: "client.documents.parse",
+    input: "file",
+    args: ["strategy", "filename", "pages", "language"],
+  },
   "GET /v1/documents/chunk/strategies": { call: "client.documents.chunk_strategies", input: "none" },
-  "POST /v1/documents/chunk": { call: "client.documents.chunk", input: "body" },
+  "POST /v1/documents/chunk": {
+    call: "client.documents.chunk",
+    input: "body",
+    args: ["text", "markdown", "pages", "strategy", "params"],
+  },
   "GET /v1/documents/embed/models": { call: "client.documents.embed_models", input: "none" },
-  "POST /v1/security/pii/detect": { call: "client.security.detect_pii", input: "body" },
-  "POST /v1/security/deanonymize": { call: "client.security.deanonymize", input: "body" },
-  "POST /v1/security/guardrails/check": { call: "client.security.check_guardrails", input: "body" },
-  "GET /v1/security/audit": { call: "client.security.audit", input: "query" },
+  "POST /v1/security/pii/detect": {
+    call: "client.security.detect_pii",
+    input: "body",
+    args: ["text", "entity_types", "analyzers", "model", "min_score"],
+  },
+  "POST /v1/security/deanonymize": { call: "client.security.deanonymize", input: "body", args: ["text", "vault_token"] },
+  "POST /v1/security/guardrails/check": {
+    call: "client.security.check_guardrails",
+    input: "body",
+    args: ["text", "checks", "model", "thresholds", "denylist"],
+  },
+  "GET /v1/security/audit": {
+    call: "client.security.audit",
+    input: "query",
+    args: ["action", "verdict", "since", "until", "key", "cursor", "limit"],
+  },
   "GET /v1/workflows": { call: "client.workflows.list", input: "none" },
   "GET /v1/workflows/{}": { call: "client.workflows.get", input: "none" },
-  "POST /v1/workflows/{}/runs": { call: "client.workflows.run", input: "body" },
-  "GET /v1/workflows/runs": { call: "client.workflows.runs", input: "query" },
+  "POST /v1/workflows/{}/runs": { call: "client.workflows.run", input: "body", args: ["input", "spec"] },
+  "GET /v1/workflows/runs": { call: "client.workflows.runs", input: "query", args: ["workflow", "status", "limit"] },
   "GET /v1/workflows/runs/{}": { call: "client.workflows.get_run", input: "none" },
   "POST /v1/workflows/runs/{}/cancel": { call: "client.workflows.cancel_run", input: "none" },
   "GET /v1/workflows/schedules": { call: "client.workflows.schedules.list", input: "none" },
@@ -550,8 +577,24 @@ const TS_SDK: Record<string, SdkCall> = {
   "POST /v1/workflows/schedules/{}/trigger": { call: "adbi.schedules.trigger", input: "none" },
 };
 
-export function hasSdk(op: ApiOperation, lang: "python" | "typescript"): boolean {
-  return normalizedKey(op) in (lang === "python" ? PY_SDK : TS_SDK);
+function sdkKeys(input: SnippetInput, sdk: SdkCall): string[] {
+  if (sdk.input === "body")
+    return input.body && typeof input.body === "object" && !Array.isArray(input.body) ? Object.keys(input.body) : [];
+  if (sdk.input === "query") return Object.keys(nonEmpty(input.query));
+  if (sdk.input === "file") return Object.keys(nonEmpty(input.form));
+  return [];
+}
+
+/** The SDK call for this request, or null when the endpoint (or this body) doesn't map onto one. */
+function sdkFor(input: SnippetInput, lang: "python" | "typescript"): SdkCall | null {
+  const sdk = (lang === "python" ? PY_SDK : TS_SDK)[normalizedKey(input.op)];
+  if (!sdk) return null;
+  if (sdk.args && sdkKeys(input, sdk).some((k) => !sdk.args!.includes(k))) return null;
+  return sdk;
+}
+
+export function hasSdk(input: SnippetInput, lang: "python" | "typescript"): boolean {
+  return sdkFor(input, lang) !== null;
 }
 
 const PLACEHOLDER_FILE = "document.pdf";
@@ -626,12 +669,17 @@ function pyCall(call: string, args: string[]): string {
 
 export function pythonSnippet(input: SnippetInput): string {
   const { op } = input;
-  const sdk = PY_SDK[normalizedKey(op)];
+  const sdk = sdkFor(input, "python");
   if (sdk) {
     const args = pathParamNames(op.path).map((n) => JSON.stringify(input.pathParams[n] || n));
     if (sdk.input === "body" && input.body && typeof input.body === "object" && !Array.isArray(input.body))
       args.push(...pyKwargs(input.body, 4));
-    if (sdk.input === "query") args.push(...pyKwargs(nonEmpty(input.query), 4));
+    if (sdk.input === "query") {
+      const typed = Object.fromEntries(
+        Object.entries(nonEmpty(input.query)).map(([k, v]) => [k, /^-?\d+(\.\d+)?$/.test(v) ? Number(v) : v]),
+      );
+      args.push(...pyKwargs(typed, 4));
+    }
     if (sdk.input === "file") {
       args.push(`open(${JSON.stringify(PLACEHOLDER_FILE)}, "rb")`);
       args.push(...pyKwargs(nonEmpty(input.form), 4));
@@ -677,7 +725,7 @@ function tsLiteral(value: JsonValue): string {
 
 export function typescriptSnippet(input: SnippetInput): string {
   const { op } = input;
-  const sdk = TS_SDK[normalizedKey(op)];
+  const sdk = sdkFor(input, "typescript");
   if (sdk) {
     const args = pathParamNames(op.path).map((n) => JSON.stringify(input.pathParams[n] || n));
     const lines = ['import { AdbiClient } from "@adbi/platform";'];

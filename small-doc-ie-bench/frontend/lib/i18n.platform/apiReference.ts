@@ -43,6 +43,7 @@ export const FR_API_REFERENCE: Record<string, string> = {
   "Query parameter": "Paramètre de requête",
   "Request body (JSON)": "Corps de la requête (JSON)",
   "Send request": "Envoyer la requête",
+  "Stop": "Arrêter",
   "Network error": "Erreur réseau",
   "Streaming…": "Diffusion en cours…",
   "Stream complete": "Flux terminé",
