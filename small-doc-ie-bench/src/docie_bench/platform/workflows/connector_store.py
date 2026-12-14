@@ -162,6 +162,16 @@ def _check_secret_keys(kind: str, secrets: dict[str, str | None]) -> None:
         raise ConnectorStoreError(f"unknown secret field(s) for {kind}: {unknown}")
 
 
+# Secrets a connector cannot work without (S3 must never use ambient credentials).
+_REQUIRED_SECRETS: dict[str, tuple[str, ...]] = {"s3": ("secret_access_key",)}
+
+
+def _check_required(kind: str, secrets: dict[str, str]) -> None:
+    missing = [k for k in _REQUIRED_SECRETS.get(kind, ()) if not secrets.get(k)]
+    if missing:
+        raise ConnectorStoreError(f"{kind} connectors need secret(s): {missing}")
+
+
 def _seal(secrets: dict[str, str]) -> str | None:
     # Encrypt before any session work: a missing API_KEY_ENCRYPTION_KEY fails
     # the request instead of storing a connector with credentials dropped.
@@ -181,6 +191,7 @@ def create_connector(
     given = secrets or {}
     _check_secret_keys(kind, given)
     kept = {k: v for k, v in given.items() if v}
+    _check_required(kind, kept)
     ciphertext = _seal(kept)
     with session_scope() as raw:
         session = _ready(raw)
@@ -228,6 +239,7 @@ def update_connector(
             current.update(changed)
             for key in clear_secrets or []:
                 current.pop(key, None)
+            _check_required(row.kind, current)
             row.secret_ciphertext = _seal(current)
             row.secret_fields_json = sorted(current)
         row.config_json = normalized

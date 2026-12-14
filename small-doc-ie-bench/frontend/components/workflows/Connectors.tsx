@@ -314,7 +314,7 @@ export function Connectors({ active: _active }: { active: boolean }) {
     },
     {
       key: "target",
-      header: "Target",
+      header: "Destination",
       render: (r) => (
         <span className="font-mono text-xs text-muted-foreground">{targetOf(r)}</span>
       ),
@@ -329,7 +329,7 @@ export function Connectors({ active: _active }: { active: boolean }) {
             Stored
           </Badge>
         ) : (
-          <span className="text-xs text-muted-foreground">{t("None")}</span>
+          <span className="text-xs text-muted-foreground">—</span>
         ),
     },
     {
@@ -358,10 +358,10 @@ export function Connectors({ active: _active }: { active: boolean }) {
             variant="secondary"
             loading={testing === r.name}
             onClick={() => void runTest(r.name)}
-            aria-label={t("Test {name}", { name: r.name })}
+            aria-label={t("Send a test to {name}", { name: r.name })}
           >
             {testing !== r.name && <Send className="h-3.5 w-3.5" />}
-            Test
+            Send test
           </Button>
           <IconButton label={t("Edit {name}", { name: r.name })} onClick={() => setEditing(r)}>
             <Pencil className="h-4 w-4" />
@@ -458,7 +458,7 @@ function DeliveriesTable({
   const columns: Column<DeliveryView>[] = [
     {
       key: "time",
-      header: "Time",
+      header: "Sent at",
       sortAccessor: (r) => r.created_at,
       render: (r) => <span className="whitespace-nowrap text-xs">{formatTime(r.created_at)}</span>,
     },
@@ -469,7 +469,7 @@ function DeliveriesTable({
       render: (r) => (
         <div className="flex items-center gap-2">
           <span className="font-medium">{r.connector}</span>
-          {r.test && <Badge>Test</Badge>}
+          {r.test && <Badge>Test run</Badge>}
         </div>
       ),
     },
@@ -490,7 +490,7 @@ function DeliveriesTable({
     },
     {
       key: "target",
-      header: "Target",
+      header: "Destination",
       render: (r) => (
         <div className="max-w-xs">
           <div className="truncate font-mono text-xs text-muted-foreground">{r.target || "—"}</div>
@@ -534,7 +534,7 @@ function DeliveriesTable({
       loading={loading}
       error={error}
       emptyLabel="No deliveries yet"
-      emptyDescription="Use Test on a connector, or run a workflow with a deliver step."
+      emptyDescription="Use Send test on a connector, or run a workflow with a deliver step."
       emptyIcon={<Send className="h-5 w-5" />}
     />
   );
@@ -699,10 +699,10 @@ export function ConnectorForm({
               htmlFor="connector-attempts"
               hint="Retries 5xx, 429 and network errors with exponential backoff."
             >
-              {text("max_attempts", "connector-attempts", { type: "number", min: 1, max: 8 })}
+              {text("max_attempts", "connector-attempts", { type: "number", min: 1, max: 5 })}
             </Field>
             <Field label="Timeout (seconds)" htmlFor="connector-timeout">
-              {text("timeout_seconds", "connector-timeout", { type: "number", min: 1, max: 120 })}
+              {text("timeout_seconds", "connector-timeout", { type: "number", min: 1, max: 30 })}
             </Field>
           </div>
         </>
@@ -737,7 +737,7 @@ export function ConnectorForm({
             <Field label="Region" htmlFor="connector-region">
               {text("region", "connector-region", { placeholder: "us-east-1" })}
             </Field>
-            <Field label="Access key ID" htmlFor="connector-access-key">
+            <Field label="Access key ID" htmlFor="connector-access-key" required>
               {text("access_key_id", "connector-access-key")}
             </Field>
           </div>
@@ -758,7 +758,7 @@ export function ConnectorForm({
             </Field>
           </div>
           <div className="grid grid-cols-2 gap-3">
-            <Field label="Security" htmlFor="connector-security">
+            <Field label="Connection security" htmlFor="connector-security">
               <Select
                 id="connector-security"
                 value={draft.security}
@@ -773,10 +773,10 @@ export function ConnectorForm({
               {text("username", "connector-username")}
             </Field>
           </div>
-          <Field label="From" htmlFor="connector-from" required>
+          <Field label="From address" htmlFor="connector-from" required>
             {text("from_address", "connector-from", { placeholder: "workflows@example.com" })}
           </Field>
-          <Field label="To" htmlFor="connector-to" required hint="Comma-separated addresses.">
+          <Field label="Recipients" htmlFor="connector-to" required hint="Comma-separated addresses.">
             {text("to", "connector-to", { placeholder: "finance@example.com" })}
           </Field>
           <div className="grid grid-cols-3 gap-3">

@@ -93,7 +93,17 @@ async def test_webhook_does_not_retry_a_client_error() -> None:
     assert result.attempts == 1
     assert len(calls) == 1
     assert result.response_status == 400
-    assert "bad payload" in (result.error or "")
+    assert result.error == "HTTP 400 Bad Request"  # body excerpt is never logged
+
+
+async def test_webhook_redirect_is_not_a_delivery() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(302, headers={"Location": "https://login.example.com"})
+
+    result = await deliver(_webhook(), {"a": 1}, transports=_transports(handler, []))
+
+    assert result.status == "failed"
+    assert result.attempts == 1
 
 
 async def test_s3_key_comes_from_the_prefix_template() -> None:
@@ -106,7 +116,12 @@ async def test_s3_key_comes_from_the_prefix_template() -> None:
     connector = Connector(
         name="archive",
         kind="s3",
-        config={"bucket": "docie-results", "prefix": "{workflow}/{date}/{run_id}", "format": "csv"},
+        config={
+            "bucket": "docie-results",
+            "access_key_id": "rustfs-key",
+            "prefix": "{workflow}/{date}/{run_id}",
+            "format": "csv",
+        },
         secrets={"secret_access_key": "rustfs-secret"},
     )
     ctx = DeliveryContext(workflow="invoices", run_id="wfr_9", filename="out.csv")
@@ -251,7 +266,7 @@ def test_secret_without_encryption_key_is_refused(
         json={
             "name": "archive",
             "kind": "s3",
-            "config": {"bucket": "docie-results"},
+            "config": {"bucket": "docie-results", "access_key_id": "rustfs-key"},
             "secrets": {"secret_access_key": "x"},
         },
     )
@@ -299,3 +314,24 @@ async def test_deliver_step_runner_goes_through_the_api(
     assert json.loads(posted[0])["run_id"] == "wfr_7"
     with pytest.raises(RuntimeError, match="connector 'missing'"):
         await runner({"connector": "missing", "payload": {}})
+
+
+def test_s3_connector_without_credentials_is_refused(
+    database: None, encryption_key: None
+) -> None:
+    acme = _client("acme")
+    no_key_id = acme.post(
+        "/v1/workflows/connectors",
+        json={"name": "archive", "kind": "s3", "config": {"bucket": "docie-results"}},
+    )
+    no_secret = acme.post(
+        "/v1/workflows/connectors",
+        json={
+            "name": "archive",
+            "kind": "s3",
+            "config": {"bucket": "docie-results", "access_key_id": "rustfs-key"},
+        },
+    )
+    assert no_key_id.status_code == 422
+    assert no_secret.status_code == 422
+    assert "secret_access_key" in no_secret.json()["detail"]

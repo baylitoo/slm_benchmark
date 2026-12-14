@@ -67,7 +67,7 @@ describe("Connectors", () => {
     renderPage();
     expect(await screen.findByText("erp-hook")).toBeInTheDocument();
     expect(screen.getByText("erp.example.com/hooks/in")).toBeInTheDocument();
-    await userEvent.click(screen.getByRole("button", { name: "Test erp-hook" }));
+    await userEvent.click(screen.getByRole("button", { name: "Send a test to erp-hook" }));
     await waitFor(() => expect(api.testConnector).toHaveBeenCalledWith("erp-hook"));
     expect(await screen.findByText("Test delivery to erp-hook succeeded")).toBeInTheDocument();
   });

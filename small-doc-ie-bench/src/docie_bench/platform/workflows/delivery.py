@@ -74,8 +74,8 @@ def _check_template(template: str) -> str:
 class WebhookConfig(BaseModel):
     url: str
     headers: dict[str, str] = Field(default_factory=dict)
-    timeout_seconds: float = Field(default=10.0, gt=0, le=120)
-    max_attempts: int = Field(default=3, ge=1, le=8)
+    timeout_seconds: float = Field(default=10.0, gt=0, le=30)
+    max_attempts: int = Field(default=3, ge=1, le=5)
 
     @field_validator("url")
     @classmethod
@@ -98,7 +98,9 @@ class S3Config(BaseModel):
     bucket: str = Field(min_length=3, max_length=63)
     endpoint_url: str | None = None
     region: str | None = None
-    access_key_id: str | None = None
+    # Required: without explicit keys boto3 would fall back to the server's own
+    # credentials (the model store's), letting a connector write anywhere they can.
+    access_key_id: str = Field(min_length=1)
     prefix: str = "{workflow}/{date}/{run_id}/"
     format: Literal["json", "jsonl", "csv"] = "json"
 
@@ -338,9 +340,11 @@ async def _send_webhook(
             else:
                 status = response.status_code
                 result.response_status = status
-                if status < 400:
+                if 200 <= status < 300:
                     return
-                error = f"HTTP {status}: {response.text[:200]}"
+                # No excerpt of the response body: it can echo the payload, and
+                # this error is persisted in the delivery log.
+                error = f"HTTP {status} {response.reason_phrase}".strip()
                 if not _retryable(status):
                     raise DeliveryError(error, response_status=status)
             if attempt == config.max_attempts:
@@ -361,8 +365,8 @@ def _boto3_client(config: S3Config, secrets: dict[str, str]) -> Any:
         "s3",
         endpoint_url=config.endpoint_url or None,
         region_name=config.region or "us-east-1",
-        aws_access_key_id=config.access_key_id or None,
-        aws_secret_access_key=secrets.get("secret_access_key") or None,
+        aws_access_key_id=config.access_key_id,
+        aws_secret_access_key=secrets["secret_access_key"],
         # Path-style addressing: RustFS and other self-hosted stores do not
         # serve virtual-host buckets.
         config=Config(s3={"addressing_style": "path"}, retries={"max_attempts": 3}),
@@ -377,12 +381,16 @@ async def _send_s3(
     result: DeliveryResult,
 ) -> None:
     config = S3Config.model_validate(connector.config)
+    if not connector.secrets.get("secret_access_key"):
+        raise DeliveryError("S3 connector has no secret access key")
     body, content_type, ext = serialize(payload, config.format)
     values = template_values(connector, ctx, transports.now())
     prefix = render(config.prefix, values)
     if prefix and not prefix.endswith("/"):
         prefix += "/"
-    filename = _safe_filename(ctx.filename or "") or f"{values['step_id']}-{values['time']}.{ext}"
+    unique = uuid.uuid4().hex[:8]
+    default_name = f"{values['step_id']}-{values['time']}-{unique}.{ext}"
+    filename = _safe_filename(ctx.filename or "") or default_name
     key = prefix + filename
     result.target = f"s3://{config.bucket}/{key}"
     result.bytes = len(body)
