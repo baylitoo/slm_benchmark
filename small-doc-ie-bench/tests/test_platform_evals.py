@@ -134,7 +134,8 @@ def test_inprocess_guardrails_when_heuristics_present() -> None:
 
 
 def test_http_target_shapes_and_failures() -> None:
-    seen: list[tuple[str, dict]] = []
+    seen: list[tuple[str, dict[str, object]]] = []
+    throttled = [True]
 
     def handler(request: httpx.Request) -> httpx.Response:
         is_json = request.headers.get("content-type") == "application/json"
@@ -146,20 +147,24 @@ def test_http_target_shapes_and_failures() -> None:
                     "score": 1.0, "analyzer": "regex"}
             return httpx.Response(200, json={"results": [{"index": 0, "spans": [span]}]})
         if request.url.path == "/v1/security/guardrails/check":
+            if throttled.pop() if throttled else False:
+                return httpx.Response(429, headers={"Retry-After": "7"})
             return httpx.Response(200, json={"verdict": "flag", "checks": []})
         if request.url.path == "/v1/security/anonymize":
             return httpx.Response(503, text="loading")
         return httpx.Response(404)
 
+    waits: list[float] = []
     target = HttpTarget(
         "http://platform:8000/", api_key="k", model="gliner-multi-pii",
-        transport=httpx.MockTransport(handler),
+        transport=httpx.MockTransport(handler), sleep=waits.append,
     )
     assert target.detect_pii("SIRET 73282932000074") == [
         Span("FR_SIRET", 6, 20, "73282932000074")
     ]
     assert seen[-1][1]["analyzers"] == ["regex", "model"]
     assert target.check_prompt("hi") == "flag"
+    assert waits == [7.0]  # rate-limited once, waited Retry-After, retried
     assert seen[-1][1]["checks"] == ["prompt_injection", "jailbreak"]
     assert target.pii_types is None  # entities route 404 -> unknown, not empty
     with pytest.raises(EvalTargetError, match="503"):

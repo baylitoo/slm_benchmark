@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -14,6 +15,7 @@ from docie_bench.platform.evals.datasets import Span
 from docie_bench.platform.evals.scorers import canonical_type
 
 GUARD_CHECKS = ["prompt_injection", "jailbreak"]
+RATE_LIMIT_RETRIES = 30
 
 
 class TargetUnavailableError(Exception):
@@ -122,8 +124,10 @@ class HttpTarget:
         parse_strategy: str | None = None,
         timeout: float = 60.0,
         transport: httpx.BaseTransport | None = None,
+        sleep: Callable[[float], None] = time.sleep,
     ) -> None:
         self.base_url = base_url.rstrip("/")
+        self._sleep = sleep
         self.model = model
         self.parse_strategy = parse_strategy
         headers = {"X-API-Key": api_key} if api_key else {}
@@ -142,10 +146,19 @@ class HttpTarget:
         }
 
     def _request(self, method: str, path: str, **kwargs: Any) -> Any:
-        try:
-            response = self._client.request(method, path, **kwargs)
-        except httpx.HTTPError as exc:
-            raise EvalTargetError(f"{method} {path}: {exc}") from exc
+        """One call; a 429 waits out ``Retry-After`` (tenant rate limit) and retries."""
+        for _ in range(RATE_LIMIT_RETRIES + 1):
+            try:
+                response = self._client.request(method, path, **kwargs)
+            except httpx.HTTPError as exc:
+                raise EvalTargetError(f"{method} {path}: {exc}") from exc
+            if response.status_code != 429:
+                break
+            try:
+                wait = float(response.headers.get("retry-after", "5"))
+            except ValueError:
+                wait = 5.0
+            self._sleep(min(max(wait, 0.0), 120.0))
         if response.status_code == 404:
             raise TargetUnavailableError(f"{method} {path} is not served by {self.base_url}")
         if response.status_code >= 400:
@@ -203,13 +216,12 @@ class HttpTarget:
         data: dict[str, str] = {"formats": "text"}
         if self.parse_strategy:
             data["strategy"] = self.parse_strategy
-        with path.open("rb") as handle:
-            body = self._request(
-                "POST",
-                "/v1/documents/parse",
-                files={"file": (path.name, handle, "application/pdf")},
-                data=data,
-            )
+        body = self._request(
+            "POST",
+            "/v1/documents/parse",
+            files={"file": (path.name, path.read_bytes(), "application/pdf")},
+            data=data,
+        )
         if not isinstance(body, dict):
             raise EvalTargetError("parse response is not an object")
         if isinstance(body.get("text"), str):

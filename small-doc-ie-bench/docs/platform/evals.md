@@ -51,21 +51,33 @@ A ratio whose denominator is zero is reported as `null` (`-` in tables).
 
 ## Baseline (in-process, no model)
 
-PII uses the regex analyzer plus the keyword-anchored French business identifiers
-of the PII detection service. Guardrails use the heuristic layer.
+The in-process target uses whatever the build has:
+- **PII:** `platform.security.detection.detect_regex` (regex plus the
+  keyword-anchored SIRET/SIREN/VAT rules), else `agents.pii.analyze`.
+- **Guardrails:** the `platform.security.guardrails` heuristics. Without them the
+  suite is skipped.
 
-| Suite | Headline |
-|---|---|
-| PII, supported types (overlap) | P 96.8%, R 97.6%, F1 97.2% |
-| PII, all gold types (overlap) | P 96.8%, R 42.9%, F1 59.5% (PERSON, ORGANIZATION and ADDRESS need a model) |
-| Anonymization | 56.0% of gold values leak, all of them names, organizations and addresses. Every checksum-bearing identifier is masked. |
-| Guardrails (flag or block) | attack recall 55.7%, benign FPR 1.7%, precision 97.1% |
-| Guardrails (block) | attack recall 42.6%, benign FPR 0.0% |
-| Parse (liteparse, text layer) | CER 0.0%, WER 0.0% |
+The report's `target.pii_analyzer` field records which PII analyzer ran. Numbers
+for both builds:
 
-Two gaps show up in these numbers:
+| Metric | `agents.pii` only | With PII detection service + guardrail heuristics |
+|---|---|---|
+| PII, supported types, overlap P / R / F1 | 90.1% / 97.3% / 93.6% | 96.8% / 97.6% / 97.2% |
+| PII, all 11 gold types, overlap P / R / F1 | 90.1% / 38.6% / 54.1% | 96.8% / 42.9% / 59.5% |
+| PII, NATIONAL_ID recall | 75.0% | 75.0% |
+| Anonymization, gold values leaked | 57.5% | 56.0% |
+| Guardrails, flag or block: attack recall / benign FPR | skipped | 55.7% / 1.7% |
+| Guardrails, block only: attack recall / benign FPR | skipped | 42.6% / 0.0% |
+| Parse (liteparse, text layer), CER / WER | 0.0% / 0.0% | 0.0% / 0.0% |
 
-- **NATIONAL_ID recall is 75%.** Some French NIRs are 15-digit strings that pass
-  Luhn, so the card pattern claims them first.
-- **Guardrail recall is about 56%.** Paraphrased attacks get past the keyword
-  heuristics. An encoder classifier (`--model`) is the lever for both gaps.
+What these numbers show:
+
+- **PERSON, ORGANIZATION and ADDRESS are not detected by the regex layer.** They
+  account for every leaked value once SIRET/SIREN rules are present. These types
+  need an encoder model (`--target http --model ...`).
+- **3 of the 8 French NIRs are missed.** Those three are 15-digit strings that also
+  pass Luhn, so the card pattern claims them first. This is a rule-priority issue,
+  not a model one: regex spans score 1.0 and are not displaced by model spans.
+- **Guardrail heuristics are precise but miss paraphrases.** They detect about
+  56% of attacks. The encoder classifier layer (`--model` on the HTTP target) is
+  the lever.
