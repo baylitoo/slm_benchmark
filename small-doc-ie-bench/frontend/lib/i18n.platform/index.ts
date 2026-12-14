@@ -25,9 +25,13 @@ import { FR_TRIGGERS } from "./triggers";
 import { FR_TEMPLATES } from "./templates";
 import { FR_CONNECTORS } from "./connectors";
 import { FR_SAVINGS } from "./savings";
+import { FR_API_REFERENCE } from "./apiReference";
+import { FR_GETTING_STARTED } from "./gettingStarted";
 
 export const FR_PLATFORM: Record<string, string> = {
   ...FR_SHELL,
+  ...FR_API_REFERENCE,
+  ...FR_GETTING_STARTED,
   ...FR_HOME,
   ...FR_DOCUMENTS_OVERVIEW,
   ...FR_SECURITY_OVERVIEW,

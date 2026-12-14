@@ -36,4 +36,6 @@ export const FR_SHELL: Record<string, string> = {
   "Triggers": "Déclencheurs",
   "Connectors": "Connecteurs",
   "Savings": "Économies",
+  "API reference": "Référence API",
+  "Getting started": "Bien démarrer",
 };

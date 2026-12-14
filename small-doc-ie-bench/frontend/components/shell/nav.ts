@@ -56,6 +56,8 @@ import {
   LayoutTemplate,
   Plug,
   PiggyBank,
+  BookOpen,
+  Rocket,
   type LucideIcon,
 } from "lucide-react";
 import type { ProductId } from "@/lib/products";
@@ -76,7 +78,9 @@ export type SectionId =
   | "documents"
   | "security"
   | "workflows"
-  | "savings";
+  | "savings"
+  | "api-reference"
+  | "getting-started";
 
 export interface NavItem {
   id: SectionId;
@@ -98,7 +102,10 @@ export const NAV_GROUPS: NavGroup[] = [
   {
     heading: "Platform",
     product: "platform",
-    items: [{ id: "home", label: "Home", icon: Home }],
+    items: [
+      { id: "home", label: "Home", icon: Home },
+      { id: "getting-started", label: "Getting started", icon: Rocket },
+    ],
   },
   {
     heading: "Document Intelligence",
@@ -200,7 +207,10 @@ export const NAV_GROUPS: NavGroup[] = [
     product: "platform",
     // A management surface, not a dashboard widget -- it was a card inside
     // Observability and did not belong there.
-    items: [{ id: "api-keys", label: "API keys", icon: KeyRound }],
+    items: [
+      { id: "api-keys", label: "API keys", icon: KeyRound },
+      { id: "api-reference", label: "API reference", icon: BookOpen },
+    ],
   },
   {
     heading: "Observability",
@@ -233,6 +243,8 @@ export const SECTIONS: SectionId[] = [
   "security",
   "workflows",
   "savings",
+  "api-reference",
+  "getting-started",
 ];
 
 /** Default sub-view applied when a section is entered via a view-less path. */
@@ -253,6 +265,8 @@ export const DEFAULT_VIEW: Record<SectionId, string> = {
   security: "overview",
   workflows: "overview",
   savings: "",
+  "api-reference": "",
+  "getting-started": "",
 };
 
 /** Which product a section belongs to; "platform" sections keep the current product. */
@@ -271,6 +285,8 @@ export const SECTION_PRODUCT: Record<SectionId, ProductId | "platform"> = {
   security: "security",
   workflows: "workflows",
   savings: "inference",
+  "api-reference": "platform",
+  "getting-started": "platform",
   home: "platform",
   "api-keys": "platform",
 };
