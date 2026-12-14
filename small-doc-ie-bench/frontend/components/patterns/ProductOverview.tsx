@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { Badge, Button, Card } from "../ui";
 import { API_BASE } from "@/lib/env";
+import { BRAND } from "@/lib/brand";
 import { listPlatformProducts } from "@/lib/api/platform";
 import { useI18n } from "@/lib/i18n";
 import type { ProductId } from "@/lib/products";
@@ -140,7 +141,7 @@ export function ProductOverview({
           <span className="grid h-7 w-7 place-items-center rounded-md bg-accent/10 text-accent">
             <Icon className="h-4 w-4" aria-hidden />
           </span>
-          {t("ADBI AI Platform")}
+          {t(BRAND.platform)}
         </div>
         <h1 className="mt-4 text-2xl font-semibold tracking-tight text-foreground">{t(config.name)}</h1>
         <p className="mt-2 max-w-2xl text-sm leading-6 text-muted-foreground">{t(config.valueProp)}</p>
