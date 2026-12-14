@@ -61,6 +61,22 @@ export interface GatewayChatBody {
   adbi?: GatewayOptions;
 }
 
+/** Durations in milliseconds; overhead = total - upstream (what the gateway added). */
+export interface GatewayTiming {
+  mask: number;
+  guardrails: number;
+  policy: number;
+  restore: number;
+  overhead: number;
+  upstream: number;
+  /** Time to the provider's first byte. */
+  upstream_ttfb?: number;
+  total: number;
+  input_chars: number;
+  /** characters / 4 */
+  input_tokens_estimate: number;
+}
+
 export interface GatewayExtension {
   upstream: string;
   model: string;
@@ -68,6 +84,7 @@ export interface GatewayExtension {
   masked_total: number;
   guardrails?: { verdict: string; flagged: string[] };
   dropped_params?: string[];
+  timing_ms?: GatewayTiming;
 }
 
 export interface GatewayCompletion {
@@ -90,6 +107,73 @@ export interface DryRun {
   };
   masked_counts: Record<string, number>;
   masked_total: number;
+  timing_ms?: GatewayTiming;
+}
+
+export interface LatencyLine {
+  intercept_ms: number;
+  slope_ms_per_1k: number;
+}
+
+/** ms = intercept + slope * tokens / 1000, fitted on the measured sizes. */
+export interface LatencyFit {
+  p50: LatencyLine | null;
+  p95: LatencyLine | null;
+  points: number;
+  /** Largest measured context: beyond it an estimate is an extrapolation. */
+  max_tokens: number;
+}
+
+export interface BenchmarkCell {
+  target_tokens: number;
+  status: "measured" | "not_measured" | "failed";
+  reason?: string;
+  tokens?: number;
+  chars?: number;
+  messages?: number;
+  repetitions?: number;
+  p50_ms?: number;
+  p95_ms?: number;
+  ms_per_1k_tokens?: number | null;
+  tokens_per_second?: number | null;
+  spans?: number;
+  phases_ms?: { guardrails: number; mask: number; restore: number };
+}
+
+export interface BenchmarkConfiguration {
+  id: string;
+  analyzer: "rules" | "rules+model";
+  guard_model: string | null;
+  guardrails: "off" | "heuristics" | "classifier";
+  classifier: string | null;
+  max_tokens: number | null;
+  /** False for classifier rows: the chat route runs heuristic guardrails only. */
+  applies_to_chat: boolean;
+  fit: LatencyFit | null;
+  results: BenchmarkCell[];
+}
+
+export interface BenchmarkRun {
+  id: string;
+  status: "running" | "completed" | "cancelled" | "failed";
+  cancel_requested: boolean;
+  progress: { done: number; total: number; current?: { configuration: string; tokens: number } | null };
+  error: string | null;
+  started_at: string | null;
+  finished_at: string | null;
+  /** Present once the run has results. */
+  configurations?: BenchmarkConfiguration[];
+  sizes?: number[];
+  notes?: string[];
+  duration_seconds?: number;
+  budget_exhausted?: boolean;
+  cancelled?: boolean;
+}
+
+export interface BenchmarkOverview {
+  /** Last run with results on this server; null before the first one. */
+  latest: BenchmarkRun | null;
+  current: BenchmarkRun | null;
 }
 
 const BASE = "/v1/security/gateway";
@@ -146,4 +230,17 @@ export function dryRunUpstream(name: string, body: GatewayChatBody): Promise<Dry
 
 export function gatewayChat(name: string, body: GatewayChatBody): Promise<GatewayCompletion> {
   return gatewayPost(`${gatewayPath(name)}/chat/completions`, body);
+}
+
+export function getLatencyBenchmark(): Promise<BenchmarkOverview> {
+  return request(`${BASE}/benchmark/latest`);
+}
+
+/** Starts the benchmark on the server (background, one at a time, no provider call). */
+export function startLatencyBenchmark(): Promise<{ run: BenchmarkRun }> {
+  return request(`${BASE}/benchmark`, { method: "POST", body: JSON.stringify({}) });
+}
+
+export function cancelLatencyBenchmark(id: string): Promise<{ run: BenchmarkRun }> {
+  return request(`${BASE}/benchmark/${encodeURIComponent(id)}/cancel`, { method: "POST" });
 }

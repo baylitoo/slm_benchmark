@@ -50,4 +50,47 @@ export const FR_GATEWAY: Record<string, string> = {
   "Any OpenAI SDK works: point base_url at the gateway.":
     "Tout SDK OpenAI fonctionne : pointez base_url vers la passerelle.",
   "Copy snippet": "Copier l'extrait",
+  Gateway: "Passerelle",
+  Latency: "Latence",
+  "Added latency by context length": "Latence ajoutée selon la taille du contexte",
+  "Time the gateway itself adds to a request on this server (guardrails, detection and masking, restore), measured on synthetic conversations without calling any provider. Tokens are estimated as characters / 4.":
+    "Temps que la passerelle ajoute elle-même à une requête sur ce serveur (garde-fous, détection et masquage, restauration), mesuré sur des conversations synthétiques sans appeler aucun fournisseur. Les tokens sont estimés à caractères / 4.",
+  "No benchmark run on this server yet": "Aucun benchmark exécuté sur ce serveur pour l'instant",
+  "Run the benchmark to measure what masking adds on this deployment.":
+    "Lancez le benchmark pour mesurer ce que le masquage ajoute sur ce déploiement.",
+  "Run benchmark": "Lancer le benchmark",
+  "Running {done} of {total}": "En cours : {done} sur {total}",
+  "Last run:": "Dernière exécution :",
+  "stopped at the time budget": "arrêté au budget de temps",
+  cancelled: "annulé",
+  "Context length": "Taille du contexte",
+  "Context length (tokens, log scale)": "Taille du contexte (tokens, échelle logarithmique)",
+  "Added latency (p50) by context length, one line per configuration":
+    "Latence ajoutée (p50) selon la taille du contexte, une ligne par configuration",
+  tokens: "tokens",
+  "Not measured": "Non mesuré",
+  "time budget reached": "budget de temps atteint",
+  "{n} values masked": "{n} valeurs masquées",
+  "Per 1k tokens (fit)": "Par millier de tokens (ajustement)",
+  "Rules only": "Règles seules",
+  "Rules + {model}": "Règles + {model}",
+  guardrails: "garde-fous",
+  "classifier {model}": "classifieur {model}",
+  masking: "masquage",
+  restore: "restauration",
+  "Estimate for your model": "Estimation pour votre modèle",
+  "The added latency depends on the context length and the analyzers, not on the provider's speed.":
+    "La latence ajoutée dépend de la taille du contexte et des analyseurs, pas de la vitesse du fournisseur.",
+  Analyzers: "Analyseurs",
+  "Context window (tokens)": "Fenêtre de contexte (tokens)",
+  "Enter a context window in tokens.": "Saisissez une fenêtre de contexte en tokens.",
+  "Estimated added latency per request:": "Latence ajoutée estimée par requête :",
+  "For a full {tokens}-token context sent to {model} through {upstream}.":
+    "Pour un contexte complet de {tokens} tokens envoyé à {model} via {upstream}.",
+  "the selected model": "le modèle sélectionné",
+  "the gateway": "la passerelle",
+  "Extrapolated: beyond the largest measured size ({tokens} tokens)":
+    "Extrapolé : au-delà de la plus grande taille mesurée ({tokens} tokens)",
+  "Classifier guardrails are not applied by the gateway chat route yet.":
+    "Les garde-fous par classifieur ne sont pas encore appliqués par la route de chat de la passerelle.",
 };

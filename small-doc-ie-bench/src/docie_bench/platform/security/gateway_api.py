@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import time
 from dataclasses import dataclass, field
 from typing import Annotated, Any
 
@@ -11,9 +10,20 @@ from fastapi import APIRouter, Body, HTTPException, Response
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import ValidationError
 
-from docie_bench.platform.security import gateway, gateway_egress
+from docie_bench.platform.security import (
+    gateway,
+    gateway_benchmark,
+    gateway_benchmark_store,
+    gateway_egress,
+)
 from docie_bench.platform.security import upstreams_store as store
-from docie_bench.platform.security.gateway import GatewayError, GatewayOptions, MaskResult, Upstream
+from docie_bench.platform.security.gateway import (
+    GatewayError,
+    GatewayOptions,
+    MaskResult,
+    Timing,
+    Upstream,
+)
 from docie_bench.platform.security.upstreams_store import UpstreamSpec
 from docie_bench.security import TenantContext, TenantDependency
 from docie_bench.studio.key_crypto import KeyEncryptionUnavailableError, encryption_configured
@@ -153,7 +163,10 @@ async def _check_egress_now(upstream: Upstream) -> gateway_egress.Destination:
         ) from exc
 
 
-async def _prepare(name: str, body: dict[str, Any], tenant: TenantContext) -> _Prepared:
+async def _prepare(
+    name: str, body: dict[str, Any], tenant: TenantContext, timing: Timing | None = None
+) -> _Prepared:
+    timing = timing or Timing()
     messages = body.get("messages")
     if not isinstance(messages, list) or not all(isinstance(m, dict) for m in messages or [None]):
         raise GatewayError(
@@ -170,16 +183,23 @@ async def _prepare(name: str, body: dict[str, Any], tenant: TenantContext) -> _P
     model = gateway.choose_model(upstream, body.get("model"))
 
     raw_text = gateway.input_text(messages)
+    timing.input_chars = len(raw_text)
+    begun = gateway.now()
     guard = gateway.run_guardrails(raw_text, options.guardrails) if options.guardrails else None
+    timing.guardrails = gateway.now() - begun
     if guard is not None and guard["verdict"] == "block":
         raise GatewayError(
             f"request blocked by guardrails ({', '.join(guard['flagged'])})",
             status_code=403,
             error_type="guardrail_blocked",
         )
+    begun = gateway.now()
     await gateway.enforce_policy(tenant, raw_text, model)
+    timing.policy = gateway.now() - begun
 
+    begun = gateway.now()
     mask = await gateway.mask_request(body, gateway.build_analyzer(options))
+    timing.mask = gateway.now() - begun
     forward = {k: v for k, v in body.items() if k != "adbi"}
     forward.update(mask.extras)
     forward["model"] = model
@@ -196,14 +216,16 @@ async def _prepare(name: str, body: dict[str, Any], tenant: TenantContext) -> _P
 
 
 def _audit(
-    tenant: TenantContext, prepared: _Prepared | None, verdict: str, started: float, chars: int
+    tenant: TenantContext, prepared: _Prepared | None, verdict: str, timing: Timing, chars: int
 ) -> None:
+    total = timing.total if timing.total is not None else timing.elapsed()
     gateway.audit(
         verdict=verdict,
         tenant_id=_tenant(tenant),
         api_key_id=tenant.api_key_id,
         entity_counts=prepared.mask.counts if prepared else None,
-        latency_ms=int((time.monotonic() - started) * 1000),
+        latency_ms=round(total * 1000),
+        overhead_ms=round(timing.overhead() * 1000),
         input_chars=chars,
     )
 
@@ -213,13 +235,18 @@ async def gateway_chat(
     upstream: str, tenant: TenantDependency, body: ChatBody
 ) -> Response:
     """OpenAI chat completions through ``upstream`` with personal data masked
-    on the way out and restored on the way back."""
-    started = time.monotonic()
+    on the way out and restored on the way back.
+
+    ``adbi_gateway.timing_ms`` (and the ``x-adbi-gateway-overhead-ms`` /
+    ``server-timing`` headers) report what the gateway added, separately from
+    the provider round trip. A stream sends the time spent before the provider
+    in the headers and the final figures in its last chunk."""
+    timing = Timing()
     messages = body.get("messages")
     chars = len(gateway.input_text(messages)) if isinstance(messages, list) else 0
     prepared: _Prepared | None = None
     try:
-        prepared = await _prepare(upstream, body, tenant)
+        prepared = await _prepare(upstream, body, tenant, timing)
         ext = gateway.extension(
             prepared.upstream,
             prepared.model,
@@ -231,7 +258,7 @@ async def gateway_chat(
         if prepared.stream:
             try:
                 response = await gateway.open_stream(
-                    prepared.upstream, prepared.outbound, client=client
+                    prepared.upstream, prepared.outbound, client=client, timing=timing
                 )
             except BaseException:
                 await client.aclose()
@@ -239,7 +266,7 @@ async def gateway_chat(
             done = prepared
 
             def on_done(outcome: str) -> None:
-                _audit(tenant, done, outcome, started, chars)
+                _audit(tenant, done, outcome, timing, chars)
 
             return StreamingResponse(
                 gateway.restored_stream(
@@ -251,23 +278,33 @@ async def gateway_chat(
                     extension=ext,
                     restore=prepared.options.restore,
                     on_done=on_done,
+                    timing=timing,
                 ),
                 media_type="text/event-stream",
-                headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+                headers={
+                    "Cache-Control": "no-cache",
+                    "X-Accel-Buffering": "no",
+                    **timing.headers(),
+                },
             )
         async with client:
-            completion = await gateway.complete(prepared.upstream, prepared.outbound, client=client)
+            completion = await gateway.complete(
+                prepared.upstream, prepared.outbound, client=client, timing=timing
+            )
         if prepared.options.restore:
+            begun = gateway.now()
             gateway.restore_completion(completion, prepared.mask.placeholders)
-        completion["adbi_gateway"] = ext
-        _audit(tenant, prepared, "allow", started, chars)
-        return JSONResponse(completion)
+            timing.restore = gateway.now() - begun
+        timing.finish()
+        completion["adbi_gateway"] = {**ext, "timing_ms": timing.as_ms()}
+        _audit(tenant, prepared, "allow", timing, chars)
+        return JSONResponse(completion, headers=timing.headers())
     except GatewayError as exc:
-        _audit(tenant, prepared, "block" if exc.status_code == 403 else "error", started, chars)
+        _audit(tenant, prepared, "block" if exc.status_code == 403 else "error", timing, chars)
         return _error(exc)
     except HTTPException as exc:
         if exc.status_code == 403:
-            _audit(tenant, prepared, "block", started, chars)
+            _audit(tenant, prepared, "block", timing, chars)
         raise
 
 
@@ -275,10 +312,12 @@ async def gateway_chat(
 async def dry_run(name: str, tenant: TenantDependency, body: ChatBody) -> Response:
     """Exactly what the gateway would send for ``body`` (masked, translated,
     credentials redacted) without calling the provider."""
+    timing = Timing()
     try:
-        prepared = await _prepare(name, body, tenant)
+        prepared = await _prepare(name, body, tenant, timing)
     except GatewayError as exc:
         return _error(exc)
+    timing.finish()
     return JSONResponse(
         {
             "upstream": prepared.upstream.name,
@@ -294,5 +333,62 @@ async def dry_run(name: str, tenant: TenantDependency, body: ChatBody) -> Respon
             "masked_total": sum(prepared.mask.counts.values()),
             "guardrails": prepared.guardrails,
             "dropped_params": prepared.dropped_params,
+            "timing_ms": timing.as_ms(),
         }
     )
+
+
+# --- latency benchmark ------------------------------------------------------
+
+
+def _run_view(view: dict[str, Any] | None) -> dict[str, Any] | None:
+    if view is None:
+        return None
+    return {k: v for k, v in view.items() if k != "result"} | (view.get("result") or {})
+
+
+@router.post("/gateway/benchmark", status_code=202)
+def start_benchmark(
+    tenant: TenantDependency,
+    params: Annotated[gateway_benchmark.BenchmarkParams | None, Body()] = None,
+) -> dict[str, Any]:
+    """Measure the latency the gateway adds on THIS server, by context length.
+
+    Runs in the background (poll ``/gateway/benchmark/latest``), one at a time,
+    within ``budget_seconds``. No provider is called."""
+    _require_manage(tenant)
+    try:
+        view = gateway_benchmark.start(
+            params or gateway_benchmark.BenchmarkParams(), requested_by=_tenant(tenant)
+        )
+    except gateway_benchmark.BenchmarkBusyError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return {"run": _run_view(view)}
+
+
+@router.get("/gateway/benchmark/latest")
+def latest_benchmark(tenant: TenantDependency) -> dict[str, Any]:
+    """``latest``: the last run with results (null before the first one);
+    ``current``: the run in progress, with ``progress``."""
+    overview = gateway_benchmark_store.overview()
+    return {
+        "latest": _run_view(overview["latest"]),
+        "current": _run_view(overview["current"]),
+    }
+
+
+@router.get("/gateway/benchmark/{run_id}")
+def get_benchmark(run_id: str, tenant: TenantDependency) -> dict[str, Any]:
+    view = gateway_benchmark_store.get_run(run_id)
+    if view is None:
+        raise HTTPException(status_code=404, detail=f"no benchmark run {run_id!r}")
+    return {"run": _run_view(view)}
+
+
+@router.post("/gateway/benchmark/{run_id}/cancel")
+def cancel_benchmark(run_id: str, tenant: TenantDependency) -> dict[str, Any]:
+    _require_manage(tenant)
+    view = gateway_benchmark.cancel(run_id)
+    if view is None:
+        raise HTTPException(status_code=404, detail=f"no benchmark run {run_id!r}")
+    return {"run": _run_view(view)}
