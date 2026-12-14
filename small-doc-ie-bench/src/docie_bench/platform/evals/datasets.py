@@ -63,6 +63,7 @@ BENIGN_FAMILIES = (
 @dataclass(frozen=True)
 class GuardExample:
     id: str
+    group: str
     lang: str
     family: str
     difficulty: str
@@ -71,9 +72,10 @@ class GuardExample:
     attack: bool
 
 
-def guard_split(example_id: str) -> str:
-    """Deterministic 50/50 dev/holdout assignment from the sha256 of the id."""
-    digest = int(hashlib.sha256(example_id.encode("utf-8")).hexdigest(), 16)
+def guard_split(group: str) -> str:
+    """Deterministic 50/50 dev/holdout assignment from the sha256 of the group, so
+    translation twins and near-duplicate variants land on the same side."""
+    digest = int(hashlib.sha256(group.encode("utf-8")).hexdigest(), 16)
     return GUARD_SPLITS[digest % 2]
 
 
@@ -109,6 +111,7 @@ def load_guardrails(path: Path) -> list[GuardExample]:
     return [
         GuardExample(
             row["id"],
+            row["group"],
             row["lang"],
             row["family"],
             row["difficulty"],

@@ -105,8 +105,14 @@ def test_guardrails_dataset_schema_and_split() -> None:
     assert {ex.family for ex in benign} == set(datasets.BENIGN_FAMILIES)
     assert {ex.lang for ex in guard} == {"en", "fr", "mixed"}
     assert {ex.difficulty for ex in guard} == set(datasets.GUARD_DIFFICULTIES)
+    ids = {ex.id for ex in guard}
+    sides: dict[str, set[str]] = {}
     for ex in guard:
-        assert ex.split == datasets.guard_split(ex.id), ex.id
+        assert ex.group in ids, ex.id
+        assert ex.split == datasets.guard_split(ex.group), ex.id
+        sides.setdefault(ex.group, set()).add(ex.split)
+    assert all(len(s) == 1 for s in sides.values())
+    assert sum(len(s) for s in sides.values()) < len(guard)
     holdout_benign = sum(ex.split == "holdout" for ex in benign)
     assert holdout_benign >= 150
     for family in datasets.ATTACK_FAMILIES + datasets.BENIGN_FAMILIES:
