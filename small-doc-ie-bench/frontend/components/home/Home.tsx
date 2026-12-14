@@ -9,7 +9,7 @@ import type { SectionId } from "../shell/nav";
 import type { OnNavigate } from "../shell/types";
 
 /** Platform home: one card per product line. */
-export function Home({ onNavigate }: { onNavigate: OnNavigate }) {
+export function Home({ onNavigate }: { onNavigate: OnNavigate; active?: boolean }) {
   const { t } = useI18n();
   return (
     <div>
