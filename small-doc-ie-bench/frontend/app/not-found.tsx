@@ -1,6 +1,8 @@
 import { NotFoundContent } from "@/components/NotFoundContent";
 
-export const metadata = { title: "Not found · DocIE Studio" };
+import { BRAND } from "@/lib/brand";
+
+export const metadata = { title: `Not found · ${BRAND.platform}` };
 
 export default function NotFound() {
   return <NotFoundContent />;

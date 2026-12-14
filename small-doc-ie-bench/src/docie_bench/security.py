@@ -53,6 +53,13 @@ class TenantContext:
     operator: bool = False
 
 
+def sees_all_tenants(tenant: TenantContext) -> bool:
+    """Operators, signed-in Studio users and an auth-disabled stack see every
+    tenant's agent runs and their reviews. A Studio-issued client key sees its
+    own tenant only."""
+    return tenant.operator or tenant.studio_user or not tenant.authenticated
+
+
 def parse_api_keys(raw: str) -> dict[str, str]:
     if not raw.strip():
         return {}
@@ -428,6 +435,20 @@ def _issued_key_lookup(api_key: str) -> tuple[str, str] | None:
     return lookup_by_secret(api_key)
 
 
+#: Lets an operator-tier key act as another tenant (workflow runs call the API
+#: for the tenant that started them), so quota, audit and usage land on it.
+ON_BEHALF_OF_HEADER = "x-docie-on-behalf-of"
+
+
+def _delegated(context: TenantContext, tenant_id: str | None) -> TenantContext:
+    """The delegated tenant's context, without operator rights; only operator keys
+    may delegate, and the header is ignored for any other caller."""
+    tenant_id = (tenant_id or "").strip()
+    if not tenant_id or not context.operator or tenant_id == context.tenant_id:
+        return context
+    return TenantContext(tenant_id=tenant_id[:128], authenticated=True)
+
+
 async def tenant_guard(
     request: Request,
     x_api_key: Annotated[str | None, Header()] = None,
@@ -436,6 +457,7 @@ async def tenant_guard(
     manager = get_quota_manager()
     client_host = request.client.host if request.client else None
     context = manager.authenticate(x_api_key, client_host)
+    context = _delegated(context, request.headers.get(ON_BEHALF_OF_HEADER))
     # Safe control-plane reads and polling use a deliberately larger, separate
     # budget. Authentication and concurrency limits still apply to all methods.
     quota = "read" if request.method in {"GET", "HEAD", "OPTIONS"} else "request"
