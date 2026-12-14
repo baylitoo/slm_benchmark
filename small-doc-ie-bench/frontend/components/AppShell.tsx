@@ -23,6 +23,9 @@ import { Home } from "./home/Home";
 import { Documents } from "./documents/Documents";
 import { Security } from "./security/Security";
 import { Workflows } from "./workflows/Workflows";
+import { Savings } from "./inference/Savings";
+import { ApiReference } from "./platform/ApiReference";
+import { GettingStarted } from "./platform/GettingStarted";
 
 function isSection(value: string | undefined): value is SectionId {
   return value != null && (SECTIONS as readonly string[]).includes(value);
@@ -145,7 +148,7 @@ export function AppShell() {
                   {id === "fleet" && <Fleet active={active === "fleet"} />}
                   {id === "routing" && <Routing active={active === "routing"} />}
                   {id === "api-keys" && <ApiKeys active={active === "api-keys"} />}
-                  {id === "home" && <Home onNavigate={onNavigate} />}
+                  {id === "home" && <Home active={active === "home"} onNavigate={onNavigate} />}
                   {id === "documents" && (
                     <Documents active={active === "documents"} view={viewFor(id)} onNavigate={onNavigate} />
                   )}
@@ -155,6 +158,9 @@ export function AppShell() {
                   {id === "workflows" && (
                     <Workflows active={active === "workflows"} view={viewFor(id)} onNavigate={onNavigate} />
                   )}
+                  {id === "api-reference" && <ApiReference active={active === "api-reference"} />}
+                  {id === "getting-started" && <GettingStarted active={active === "getting-started"} />}
+                  {id === "savings" && <Savings active={active === "savings"} />}
                   {id === "observability" && (
                     <Observability active={active === "observability"} onNavigate={onNavigate} />
                   )}

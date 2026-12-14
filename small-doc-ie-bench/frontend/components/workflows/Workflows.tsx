@@ -3,6 +3,9 @@
 import { Builder } from "./Builder";
 import { Schedules } from "./Schedules";
 import { Runs } from "./Runs";
+import { Triggers } from "./Triggers";
+import { Templates } from "./Templates";
+import { Connectors } from "./Connectors";
 import { Overview } from "./Overview";
 import type { OnNavigate } from "../shell/types";
 
@@ -19,5 +22,8 @@ export function Workflows({
   if (view === "builder") return <Builder active={active} />;
   if (view === "schedules") return <Schedules active={active} />;
   if (view === "runs") return <Runs active={active} />;
+  if (view === "triggers") return <Triggers active={active} />;
+  if (view === "templates") return <Templates active={active} />;
+  if (view === "connectors") return <Connectors active={active} />;
   return <Overview active={active} onNavigate={onNavigate} />;
 }
