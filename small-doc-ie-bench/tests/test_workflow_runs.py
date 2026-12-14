@@ -1,0 +1,129 @@
+"""Workflow executor, step runners and the /v1/workflows runs API."""
+
+from __future__ import annotations
+
+import asyncio
+from pathlib import Path
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+
+from docie_bench.api import app
+from docie_bench.platform.workflows import step_runners
+from docie_bench.platform.workflows.contracts import WorkflowSpec
+from docie_bench.platform.workflows.executor import execute, render
+from docie_bench.storage.db import dispose_engine, init_engine
+
+SPEC = {
+    "name": "invoice-intake",
+    "steps": [
+        {"id": "extract", "kind": "extract", "params": {"text": "{{input.text}}"}},
+        {
+            "id": "summary",
+            "kind": "chat",
+            "params": {
+                "model": "lfm2.5-350m",
+                "prompt": "Total is {{steps.extract.output.data.total}} for {{input.text}}",
+            },
+        },
+    ],
+}
+
+
+def _fakes(calls: list[tuple[str, Any]], fail: str | None = None) -> dict[str, Any]:
+    async def extract(params: dict[str, Any]) -> Any:
+        calls.append(("extract", params))
+        if fail == "extract":
+            raise RuntimeError("model nuextract3 is not loaded")
+        return {"data": {"total": 42.5, "lines": [{"sku": "A1"}]}}
+
+    async def chat(params: dict[str, Any]) -> Any:
+        calls.append(("chat", params))
+        return {"text": "ok"}
+
+    return {"extract": extract, "chat": chat}
+
+
+def test_render_keeps_whole_value_types_and_interpolates_strings() -> None:
+    context = {"input": {"doc": {"pages": 2}}, "steps": {"p": {"output": {"items": ["a", "b"]}}}}
+    assert render({"d": "{{ input.doc }}"}, context) == {"d": {"pages": 2}}
+    assert render(["first={{steps.p.output.items.0}} n={{input.doc.pages}}"], context) == [
+        "first=a n=2"
+    ]
+
+
+def test_execute_threads_outputs_and_stops_on_first_failure() -> None:
+    calls: list[tuple[str, Any]] = []
+    spec = WorkflowSpec.model_validate(SPEC)
+    run = asyncio.run(execute(spec, {"text": "INV-7"}, _fakes(calls)))
+    assert run.status == "succeeded"
+    assert calls[1][1]["prompt"] == "Total is 42.5 for INV-7"
+
+    calls.clear()
+    failed = asyncio.run(execute(spec, {"text": "INV-7"}, _fakes(calls, fail="extract")))
+    assert failed.status == "failed"
+    assert [c[0] for c in calls] == ["extract"]
+    assert [s.status for s in failed.steps] == ["failed"]
+    assert "nuextract3 is not loaded" in (failed.steps[0].error or "")
+
+
+def test_missing_template_path_fails_the_step_cleanly() -> None:
+    spec = WorkflowSpec.model_validate(
+        {"name": "x", "steps": [{"id": "a", "kind": "chat", "params": {"p": "{{input.nope}}"}}]}
+    )
+    run = asyncio.run(execute(spec, {}, _fakes([])))
+    assert run.status == "failed"
+    assert "input.nope" in (run.steps[0].error or "")
+
+
+def test_stub_platform_endpoint_is_a_clean_step_error() -> None:
+    runners = step_runners.build_runners()
+    spec = WorkflowSpec.model_validate(
+        {"name": "x", "steps": [{"id": "p", "kind": "parse", "params": {"url": "s3://a.pdf"}}]}
+    )
+    run = asyncio.run(execute(spec, {}, runners))
+    assert run.status == "failed"
+    assert "not available on this platform (HTTP 404)" in (run.steps[0].error or "")
+
+
+@pytest.fixture
+def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    init_engine(f"sqlite:///{tmp_path / 'runs.db'}")
+    monkeypatch.setenv("DOCIE_WORKFLOW_EXECUTION", "inline")
+    calls: list[tuple[str, Any]] = []
+    monkeypatch.setattr(step_runners, "build_runners", lambda: _fakes(calls))
+    try:
+        yield TestClient(app), calls
+    finally:
+        dispose_engine()
+
+
+def test_runs_api_runs_inline_spec_and_lists_it(client) -> None:
+    http, calls = client
+    started = http.post(
+        "/v1/workflows/invoice-intake/runs", json={"input": {"text": "INV-7"}, "spec": SPEC}
+    )
+    assert started.status_code == 202, started.text
+    body = started.json()
+    assert body["mode"] == "inline"
+
+    run = http.get(f"/v1/workflows/runs/{body['run_id']}").json()
+    assert run["status"] == "succeeded"
+    assert [s["id"] for s in run["steps"]] == ["extract", "summary"]
+    assert run["steps"][0]["output"]["data"]["total"] == 42.5
+    assert [c[0] for c in calls] == ["extract", "chat"]
+
+    listed = http.get("/v1/workflows/runs", params={"workflow": "invoice-intake"}).json()
+    assert [r["id"] for r in listed] == [body["run_id"]]
+    assert http.get("/v1/workflows/runs", params={"status": "failed"}).json() == []
+
+    # Cancelling a finished run leaves it as it was.
+    assert http.post(f"/v1/workflows/runs/{body['run_id']}/cancel").json()["status"] == "succeeded"
+
+
+def test_runs_api_404s_an_unknown_workflow_without_spec(client) -> None:
+    http, _ = client
+    response = http.post("/v1/workflows/never-saved/runs", json={"input": {}})
+    assert response.status_code == 404
+    assert http.get("/v1/workflows/runs/wfr_missing").status_code == 404
