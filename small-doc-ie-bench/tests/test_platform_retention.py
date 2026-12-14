@@ -432,3 +432,30 @@ def test_execute_claims_the_request_atomically(
     with session_scope() as session:
         assert session is not None
         assert session.get(ExtractionRunResult, "hit") is not None
+
+
+def test_a_truncated_search_never_completes_the_request(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from docie_bench.platform.security import retention
+
+    monkeypatch.setattr(retention, "MAX_REFS_PER_CLASS", 1)
+    with session_scope() as session:
+        assert session is not None
+        session.add_all(
+            [
+                _result("hit-1", "acme", 2, {"email": "jane.doe@example.com"}),
+                _result("hit-2", "acme", 2, {"email": "jane.doe@example.com"}),
+            ]
+        )
+    request = client.post(
+        "/v1/security/erasure",
+        headers=OPERATOR,
+        json={"tenant_id": "acme", "identifiers": [{"kind": "email", "value": EMAIL}]},
+    ).json()
+    assert request["findings"]["extraction_results"]["truncated"] is True
+    executed = client.post(
+        f"/v1/security/erasure/{request['id']}/execute?tenant_id=acme", headers=OPERATOR
+    ).json()
+    assert executed["status"] == "incomplete"
+    assert executed["certificate"]["incomplete_search"] == ["extraction_results"]

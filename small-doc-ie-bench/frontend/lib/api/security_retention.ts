@@ -95,6 +95,8 @@ export interface ErasureCertificate {
   classes: ErasureCertificateLine[];
   retained_under_legal_hold: string[];
   not_searchable: string[];
+  /** Classes whose search hit the reference cap: only partly erased. */
+  incomplete_search?: string[];
   total_erased: number;
   sha256: string;
 }
@@ -102,7 +104,7 @@ export interface ErasureCertificate {
 export interface ErasureRequest {
   id: string;
   tenant_id: string;
-  status: "review" | "completed";
+  status: "review" | "completed" | "incomplete";
   created_by: string | null;
   identifiers: { kind: IdentifierKind; digest: string }[];
   findings: Record<string, ErasureFinding>;

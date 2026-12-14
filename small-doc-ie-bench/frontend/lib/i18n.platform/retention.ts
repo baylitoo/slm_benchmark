@@ -103,4 +103,7 @@ export const FR_RETENTION: Record<string, string> = {
   "Items erased": "Éléments effacés",
   "{erased} of {found} erased": "{erased} sur {found} effacés",
   "Retained under legal hold: {classes}": "Conservé sous conservation légale : {classes}",
+  "Partly erased": "Effacé en partie",
+  "Search capped for {classes}: not every match was erased. Search again to erase the rest.":
+    "Recherche plafonnée pour {classes} : toutes les correspondances n'ont pas été effacées. Relancez une recherche pour effacer le reste.",
 };

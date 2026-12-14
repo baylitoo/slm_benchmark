@@ -445,7 +445,17 @@ function RulesPanel({ active, tenant }: { active: boolean; tenant?: string }) {
 
 // ---------------------------------------------------------------- erasure
 
-const STATUS_TONE: Record<string, BadgeTone> = { review: "warn", completed: "ok" };
+const STATUS_TONE: Record<string, BadgeTone> = {
+  review: "warn",
+  completed: "ok",
+  incomplete: "warn",
+};
+
+const STATUS_LABEL: Record<string, string> = {
+  review: "Awaiting review",
+  completed: "Erased",
+  incomplete: "Partly erased",
+};
 
 function ErasurePanel({ active, tenant }: { active: boolean; tenant?: string }) {
   const { t } = useI18n();
@@ -480,7 +490,7 @@ function ErasurePanel({ active, tenant }: { active: boolean; tenant?: string }) 
       header: "Status",
       render: (r) => (
         <Badge tone={STATUS_TONE[r.status] ?? "neutral"}>
-          {r.status === "review" ? "Awaiting review" : "Erased"}
+          {t(STATUS_LABEL[r.status] ?? r.status)}
         </Badge>
       ),
     },
@@ -569,9 +579,9 @@ export function ErasureWizard({
 
   const step: Step = !request
     ? "identifiers"
-    : request.status === "completed"
-      ? "certificate"
-      : "findings";
+    : request.status === "review"
+      ? "findings"
+      : "certificate";
 
   function update(index: number, patch: Partial<Identifier>) {
     setIdentifiers((list) => list.map((item, i) => (i === index ? { ...item, ...patch } : item)));
@@ -794,6 +804,16 @@ function CertificateView({ request }: { request: ErasureRequest }) {
           </li>
         ))}
       </ul>
+      {(cert.incomplete_search ?? []).length > 0 && (
+        <Alert tone="warn">
+          {t(
+            "Search capped for {classes}: not every match was erased. Search again to erase the rest.",
+            {
+              classes: (cert.incomplete_search ?? []).map((n) => t(classLabel(n))).join(", "),
+            },
+          )}
+        </Alert>
+      )}
       {cert.retained_under_legal_hold.length > 0 && (
         <Alert tone="warn">
           {t("Retained under legal hold: {classes}", {

@@ -274,7 +274,9 @@ def execute_request(request_id: str, *, tenant: str, actor: str | None) -> dict[
     """Erase every reviewed finding and issue the certificate.
 
     Classes under a legal hold at execution time are retained and listed on
-    the certificate as such.
+    the certificate as such. A class whose search hit the reference cap was
+    only partly erased: the request ends ``incomplete`` and a new search
+    finds the rest.
     """
     now = store.utcnow()
     with session_scope() as maybe:
@@ -300,6 +302,7 @@ def execute_request(request_id: str, *, tenant: str, actor: str | None) -> dict[
             _get(store.ready(maybe), request_id, tenant).status = "review"
         raise
     not_searchable = [c.name for c in engine.registry() if not engine.searchable(c)]
+    incomplete = sorted(name for name, f in findings.items() if f.get("truncated"))
     with session_scope() as maybe:
         session = store.ready(maybe)
         row = _get(session, request_id, tenant)
@@ -315,10 +318,11 @@ def execute_request(request_id: str, *, tenant: str, actor: str | None) -> dict[
                 "classes": lines,
                 "retained_under_legal_hold": retained,
                 "not_searchable": not_searchable,
+                "incomplete_search": incomplete,
                 "total_erased": sum(line["erased"] for line in lines),
             }
         )
-        row.status = "completed"
+        row.status = "incomplete" if incomplete else "completed"
         row.executed_at = now
         row.executed_by = actor
         row.certificate_json = certificate
