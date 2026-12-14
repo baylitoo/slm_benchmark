@@ -105,6 +105,8 @@ describe("proposal preview", () => {
     const user = userEvent.setup();
     renderEditor();
     await screen.findByTestId("step-extract");
+    expect(screen.queryByTestId("assistant-slot")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Assistant" }));
     const slot = screen.getByRole("complementary", { name: "Assistant" });
     expect(within(slot).getByTestId("slot-steps")).toHaveTextContent("parse,extract");
 
@@ -134,13 +136,15 @@ describe("proposal preview", () => {
     expect(screen.getByRole("button", { name: "Undo" })).toBeDisabled();
     // The preview never reached the draft kept on this device.
     await new Promise((resolve) => setTimeout(resolve, 500));
-    expect(window.localStorage.length).toBe(0);
+    const keys = Object.keys(window.localStorage);
+    expect(keys.filter((key) => key !== "adbi.workflows.assistantOpen")).toEqual([]);
   });
 
   it("applies a proposal as one undo step", async () => {
     const user = userEvent.setup();
     renderEditor();
     await screen.findByTestId("step-extract");
+    await user.click(screen.getByRole("button", { name: "Assistant" }));
     await user.click(screen.getByRole("button", { name: "Propose" }));
     await user.click(
       within(await screen.findByTestId("proposal-banner")).getByRole("button", { name: "Apply" }),
