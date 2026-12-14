@@ -40,6 +40,9 @@ from docie_bench.platform.workflows.watchers import (
 logger = logging.getLogger("docie_bench.workflows.triggers")
 
 MAX_FIRES_PER_TICK = 25
+# Objects that keep failing to read must not starve later arrivals, so failures
+# do not count toward the fire limit; this bounds the work of one tick instead.
+MAX_ATTEMPTS_PER_TICK = 100
 
 
 def safe_file_name(name: str | None, fallback: str = "upload") -> str:
@@ -163,7 +166,9 @@ async def poll_trigger(
         key=lambda o: o.modified,
     )
     error: str | None = None
-    for obj in new[:MAX_FIRES_PER_TICK]:
+    for obj in new[:MAX_ATTEMPTS_PER_TICK]:
+        if counts["fired"] >= MAX_FIRES_PER_TICK:
+            break
         if obj.size > MAX_FILE_BYTES:
             store.mark_seen(trigger["id"], [obj.fingerprint])
             error = f"Skipped {obj.key}: larger than {MAX_FILE_BYTES // (1024 * 1024)} MB"
@@ -255,8 +260,14 @@ def _poll_mailbox_blocking(
             if raw is None:
                 store.set_cursor(trigger_id, status.uidvalidity, uid)
                 continue
-            parsed = email_watch.parse_message(raw)
-            attachments = email_watch.selected_attachments(config, parsed)
+            try:
+                parsed = email_watch.parse_message(raw)
+                attachments = email_watch.selected_attachments(config, parsed)
+            except Exception as exc:  # noqa: BLE001 - a malformed message must not wedge the folder
+                error = f"Skipped message UID {uid}: could not be parsed ({exc})"
+                counts["failed"] += 1
+                store.set_cursor(trigger_id, status.uidvalidity, uid)
+                continue
             if attachments is None:
                 counts["seen"] += 1
                 store.set_cursor(trigger_id, status.uidvalidity, uid)

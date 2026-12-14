@@ -89,10 +89,7 @@ class TriggerUpdate(BaseModel):
 class ConnectionTest(BaseModel):
     kind: Literal["email_imap"] = "email_imap"
     config: dict[str, Any]
-    password: str | None = None
-    trigger_id: str | None = Field(
-        default=None, description="Reuse this trigger's stored password when none is sent."
-    )
+    password: str = Field(min_length=1)
 
 
 class TriggerWithSecret(BaseModel):
@@ -132,6 +129,14 @@ def validate_config(kind: str, config: dict[str, Any]) -> dict[str, Any]:
     except WatchError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     return {}
+
+
+_LOCATION_KEYS = ("endpoint_url", "bucket", "prefix", "path", "host", "port", "username", "folder")
+
+
+def _location(config: dict[str, Any]) -> tuple[Any, ...]:
+    """What a watcher reads from; filters and post-actions are not part of it."""
+    return tuple(config.get(key) for key in _LOCATION_KEYS)
 
 
 def _require_manager(tenant: TenantContext) -> None:
@@ -228,7 +233,9 @@ async def update_trigger_route(
     changes = {key: value for key, value in sent.items() if value is not None}
     if "config" in changes:
         changes["config"] = validate_config(current["kind"], changes["config"])
-        if current["kind"] != "webhook" and changes["config"] != current["config"]:
+        if current["kind"] != "webhook" and _location(current["config"]) != _location(
+            changes["config"]
+        ):
             # A new location starts from its own baseline, not the old one's.
             store.forget_seen(trigger_id)
             changes["baseline_at"] = None
@@ -338,13 +345,7 @@ async def test_connection_route(
     _require_manager(tenant)
     checked = validate_config(payload.kind, payload.config)
     config = email_watch.ImapWatchConfig.model_validate(checked)
-    password = payload.password
-    if not password and payload.trigger_id:
-        trigger = _get_or_404(payload.trigger_id, tenant)
-        password = trigger_credential(trigger) if trigger["kind"] == "email_imap" else None
-    if not password:
-        raise HTTPException(status_code=422, detail="password is required")
-    return await _probe_mailbox(config, password, None)
+    return await _probe_mailbox(config, payload.password, None)
 
 
 # ---------------------------------------------------------------------------

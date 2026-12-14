@@ -19,8 +19,11 @@ from fastapi.testclient import TestClient
 from docie_bench.platform.workflows import trigger_functions, trigger_store, triggers_api
 from docie_bench.platform.workflows.watchers import (
     S3WatchConfig,
+    WatchedObject,
+    WatchError,
     canonical_query,
     list_bucket,
+    read_bucket_object,
     sigv4_headers,
 )
 from docie_bench.security import get_quota_manager
@@ -317,6 +320,7 @@ class FakeImap:
     password = "app-password"  # noqa: S105 - the fake server's account
 
     def __init__(self, uidvalidity: int = 3_000_000_001) -> None:
+        self.caps = "IMAP4rev1 UIDPLUS MOVE"
         self.uidvalidity = uidvalidity
         self.folders: dict[str, dict[int, tuple[bytes, set[str]]]] = {"INBOX": {}, "Processed": {}}
         self.uidnext = {"INBOX": 1, "Processed": 1}
@@ -353,7 +357,15 @@ class FakeImap:
         return "BYE", [b""]
 
     def capability(self) -> tuple[str, list[bytes]]:
-        return "OK", [b"IMAP4rev1 UIDPLUS MOVE"]
+        return "OK", [self.caps.encode()]
+
+    def xatom(self, name: str, *args: str) -> tuple[str, list[bytes]]:
+        assert (name, args[0]) == ("UID", "EXPUNGE")
+        box = self.folders[self.selected]
+        uid = int(args[1])
+        if "\\Deleted" in box[uid][1]:
+            del box[uid]
+        return "OK", [b""]
 
     def status(self, mailbox: str, names: str) -> tuple[str, list[bytes]]:
         name = self._name(mailbox)
@@ -373,6 +385,9 @@ class FakeImap:
         return "OK", [str(len(self.folders[self.selected])).encode()]
 
     def uid(self, command: str, *args: Any) -> tuple[str, list[Any]]:
+        import imaplib
+
+        assert command in imaplib.Commands, f"imaplib would refuse {command}"
         box = self.folders[self.selected]
         if command == "SEARCH":
             start = int(args[1].split()[1].split(":")[0])
@@ -391,6 +406,9 @@ class FakeImap:
         assert not self.readonly, f"{command} on a read-only folder"
         if command == "STORE":
             box[uid][1].add(args[2].strip("()"))
+            return "OK", [b""]
+        if command == "COPY":
+            self.deliver(box[uid][0], self._name(args[1]))
             return "OK", [b""]
         if command == "MOVE":
             raw, _flags = box.pop(uid)
@@ -587,3 +605,108 @@ def test_mailbox_connection_test_and_validation(env: dict[str, Any], imap: FakeI
         json={**base, "password": "x", "config": {**config, "post_action": "move"}},
     )
     assert no_target.status_code == 422
+
+
+def test_mailbox_skips_unparseable_messages_and_moves_without_the_move_extension(
+    env: dict[str, Any], imap: FakeImap, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from docie_bench.platform.workflows import email_watch
+
+    imap.caps = "IMAP4rev1 UIDPLUS"
+    trigger = _mailbox_trigger(env["client"], post_action="move", move_to="Processed")
+    sender = FakeSender()
+    real_parse = email_watch.parse_message
+
+    def parse(raw: bytes) -> Any:
+        if b"Corrompu" in raw:
+            raise ValueError("bad MIME")
+        return real_parse(raw)
+
+    monkeypatch.setattr(email_watch, "parse_message", parse)
+
+    def poll() -> dict[str, int]:
+        return asyncio.run(trigger_functions.poll_all(client=sender))  # type: ignore[arg-type]
+
+    assert poll()["fired"] == 0
+    bad = imap.deliver(_mail("Corrompu"))
+    imap.deliver(_mail("Facture F"))
+    assert poll()["fired"] == 1
+    assert "could not be parsed" in (trigger_store.get_trigger(trigger["id"])["last_error"] or "")
+    assert poll()["fired"] == 0  # the bad message is not retried
+    assert list(imap.folders["INBOX"]) == [bad]
+    assert len(imap.folders["Processed"]) == 1
+
+
+def test_unreadable_objects_do_not_starve_later_arrivals(
+    env: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client: TestClient = env["client"]
+    inbox: Path = env["inbox"]
+    created = client.post(
+        "/v1/workflows/triggers",
+        json={
+            "name": "Scanner drop",
+            "workflow": "invoice-intake",
+            "kind": "folder_watch",
+            "config": {"path": str(inbox)},
+        },
+    )
+    assert created.status_code == 201, created.text
+    sender = FakeSender()
+
+    def poll() -> dict[str, int]:
+        return asyncio.run(trigger_functions.poll_all(client=sender))  # type: ignore[arg-type]
+
+    poll()
+    monkeypatch.setattr(trigger_functions, "MAX_FIRES_PER_TICK", 1)
+    real_read = trigger_functions.read_source
+
+    def read(trigger: dict[str, Any], obj: Any) -> bytes:
+        if obj.key.startswith("locked"):
+            raise WatchError("permission denied")
+        return real_read(trigger, obj)
+
+    monkeypatch.setattr(trigger_functions, "read_source", read)
+    for i, name in enumerate(["locked-1.pdf", "locked-2.pdf", "facture-10.pdf"]):
+        path = inbox / name
+        path.write_bytes(b"%PDF")
+        stamp = time.time() - 300 + i
+        os.utime(path, (stamp, stamp))
+    assert poll()["fired"] == 1
+    assert sender.events[0].data["input"]["_trigger"]["source"]["key"] == "facture-10.pdf"
+
+
+def test_bucket_read_is_pinned_to_the_listed_revision() -> None:
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        if request.headers.get("if-match") != '"abc"':
+            return httpx.Response(412, content=b"<Error><Code>PreconditionFailed</Code></Error>")
+        return httpx.Response(200, content=b"%PDF listed")
+
+    config = S3WatchConfig(endpoint_url="http://rustfs:9000", bucket="invoices", access_key_id="k")
+    listed = WatchedObject(
+        key="in/f.pdf", version="abc", size=11, modified=dt.datetime.now(dt.UTC)
+    )
+    transport = httpx.MockTransport(handler)
+    assert read_bucket_object(config, "s", listed, transport=transport, use_boto3=False) == (
+        b"%PDF listed"
+    )
+    overwritten = WatchedObject(key="in/f.pdf", version="old", size=11, modified=listed.modified)
+    with pytest.raises(WatchError, match="412"):
+        read_bucket_object(config, "s", overwritten, transport=transport, use_boto3=False)
+
+
+def test_public_webhook_router_is_mounted_outside_the_tenant_guard(
+    env: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from docie_bench.api import app
+
+    monkeypatch.setenv("AUTH_REQUIRED", "true")
+    get_settings.cache_clear()
+    get_quota_manager.cache_clear()
+    # No API key: the guard would answer 401; the hook route itself answers 404.
+    response = TestClient(app).post("/v1/workflows/hooks/trg_missing", content=b"{}")
+    assert response.status_code == 404
+    assert response.json()["detail"] == "trigger not found"

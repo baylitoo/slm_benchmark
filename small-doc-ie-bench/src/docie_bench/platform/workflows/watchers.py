@@ -204,14 +204,20 @@ def read_bucket_object(
     transport: httpx.BaseTransport | None = None,
     use_boto3: bool | None = None,
 ) -> bytes:
+    """The listed revision only: an object overwritten since the listing fails
+    with HTTP 412 and is read again, as its new revision, on the next poll."""
     boto = _boto3_available() if use_boto3 is None else use_boto3
+    match = {"IfMatch": f'"{obj.version}"'} if obj.version else {}
     try:
         if boto and transport is None:
             client = _boto3_client(config, secret_access_key)
-            body = client.get_object(Bucket=config.bucket, Key=obj.key)["Body"]
+            body = client.get_object(Bucket=config.bucket, Key=obj.key, **match)["Body"]
             return bytes(body.read())
         url, host, path = _object_url(config, obj.key)
-        response = _signed_get(config, secret_access_key, url, host, path, {}, transport)
+        extra = {"If-Match": match["IfMatch"]} if match else {}
+        response = _signed_get(
+            config, secret_access_key, url, host, path, {}, transport, extra_headers=extra
+        )
         return response.content
     except WatchError:
         raise
@@ -329,6 +335,7 @@ def _signed_get(
     transport: httpx.BaseTransport | None,
     *,
     now: dt.datetime | None = None,
+    extra_headers: dict[str, str] | None = None,
 ) -> httpx.Response:
     headers = sigv4_headers(
         method="GET",
@@ -343,7 +350,7 @@ def _signed_get(
     if query:
         url = f"{url}?{canonical_query(query)}"
     with httpx.Client(transport=transport, timeout=30.0) as client:
-        response = client.get(url, headers=headers)
+        response = client.get(url, headers={**headers, **(extra_headers or {})})
     if response.status_code >= 400:
         code = ""
         with contextlib.suppress(ET.ParseError):
