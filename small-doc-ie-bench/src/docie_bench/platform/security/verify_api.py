@@ -10,7 +10,12 @@ from pydantic import BaseModel, Field
 
 from docie_bench.llm.model_profiles import ModelProfile
 from docie_bench.platform.security import verification
-from docie_bench.serving.placement_resolver import PlacementNotFoundError, PlacementNotReadyError
+from docie_bench.serving.model_store import FAMILIES
+from docie_bench.serving.placement_resolver import (
+    STORE_PROFILE_PREFIX,
+    PlacementNotFoundError,
+    PlacementNotReadyError,
+)
 from docie_bench.serving.profile_resolver import (
     ProfileResolutionError,
     resolve_extraction_profile,
@@ -111,6 +116,30 @@ def _resolve(name: str) -> ModelProfile:
         ) from exc
 
 
+async def reranker_returns_logits(name: str | None) -> bool:
+    """Score contract of a reranker deployment: llama-server rerankers return
+    raw logits, multi_vector (ColBERT) retrievers a bounded similarity."""
+    from docie_bench.inngest.serving_api import list_deployments, list_store
+
+    bare = (name or "").removeprefix(STORE_PROFILE_PREFIX)
+    try:
+        deployments = await list_deployments()
+        store = await list_store()
+    except Exception:  # noqa: BLE001 - unknown contract: assume logits
+        return True
+    alias = bare
+    for record in deployments if isinstance(deployments, list) else []:
+        spec = (record.get("spec") or {}) if isinstance(record, dict) else {}
+        if spec.get("name") == bare:
+            alias = str((spec.get("launch") or {}).get("alias") or bare)
+            break
+    for entry in store if isinstance(store, list) else []:
+        if isinstance(entry, dict) and entry.get("name") in (alias, bare):
+            contract = FAMILIES.get(str(entry.get("family") or ""))
+            return not (contract is not None and contract.multi_vector)
+    return True
+
+
 def _evidence(items: list[verification.Evidence]) -> list[EvidenceOut]:
     return [
         EvidenceOut(source_id=e.source_id, quote=e.quote, start=e.start, end=e.end) for e in items
@@ -142,6 +171,7 @@ async def verify(payload: VerifyRequest) -> VerifyResponse:
             nli=nli,
             http_client=_client(),
             nli_threshold=payload.nli_threshold,
+            nli_logits=await reranker_returns_logits(nli_name) if nli else True,
         )
     except verification.VerificationError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc

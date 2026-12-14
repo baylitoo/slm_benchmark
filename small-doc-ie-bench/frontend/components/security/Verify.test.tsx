@@ -104,4 +104,15 @@ describe("Verify", () => {
     expect(screen.getByText("Paiement sous 30 jours.", { selector: "mark" })).toBeTruthy();
     expect(screen.getByText("50%")).toBeTruthy();
   });
+
+  it("never reuses a source id after a source is removed", async () => {
+    const user = userEvent.setup();
+    renderView();
+    await user.click(screen.getByRole("button", { name: "Add source" }));
+    await user.click(screen.getAllByRole("button", { name: "Remove source" })[0]);
+    await user.click(screen.getByRole("button", { name: "Add source" }));
+
+    const ids = screen.getAllByLabelText("Source id").map((el) => (el as HTMLInputElement).value);
+    expect(new Set(ids).size).toBe(ids.length);
+  });
 });

@@ -84,6 +84,13 @@ export function Verify({ active: _active }: { active: boolean }) {
   );
 }
 
+function unusedSourceId(sources: VerifySource[]): string {
+  const taken = new Set(sources.map((s) => s.id.trim()));
+  let n = sources.length + 1;
+  while (taken.has(`source-${n}`)) n += 1;
+  return `source-${n}`;
+}
+
 function AnswerVerify() {
   const { t } = useI18n();
   const [answer, setAnswer] = useState("");
@@ -109,7 +116,9 @@ function AnswerVerify() {
   const filledSources = sources
     .filter((s) => s.text.trim())
     .map((s, i) => ({ id: s.id.trim() || `source-${i + 1}`, text: s.text }));
-  const canRun = answer.trim().length > 0 && filledSources.length > 0 && !running;
+  const duplicateIds = new Set(filledSources.map((s) => s.id)).size !== filledSources.length;
+  const canRun =
+    answer.trim().length > 0 && filledSources.length > 0 && !duplicateIds && !running;
 
   async function run() {
     setRunning(true);
@@ -186,13 +195,12 @@ function AnswerVerify() {
         <Button
           variant="ghost"
           size="sm"
-          onClick={() =>
-            setSources((prev) => [...prev, { id: `source-${prev.length + 1}`, text: "" }])
-          }
+          onClick={() => setSources((prev) => [...prev, { id: unusedSourceId(prev), text: "" }])}
         >
           <Plus className="h-4 w-4" />
           {t("Add source")}
         </Button>
+        {duplicateIds && <Alert>{t("Source ids must be unique.")}</Alert>}
         <div className="grid gap-3 sm:grid-cols-3">
           <Field label="Method">
             <Select

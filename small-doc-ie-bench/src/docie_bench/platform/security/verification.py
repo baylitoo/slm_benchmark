@@ -161,8 +161,10 @@ _DATE_PATTERNS = (
     re.compile(rf"\b(\d{{1,2}})(?:er)?\s+({_MONTH_ALT})\.?\s+(\d{{4}})\b"),
     re.compile(rf"\b({_MONTH_ALT})\.?\s+(\d{{1,2}})(?:st|nd|rd|th)?,?\s+(\d{{4}})\b"),
 )
+# A leading minus counts only when it is not a range/hyphen ("10-20", "FA-118").
 _NUMBER = re.compile(
-    r"(?<![\w.,])\d{1,3}(?:[ .,]\d{3})+(?:[.,]\d+)?(?!\d)|(?<!\w)\d+(?:[.,]\d+)?(?!\d)"
+    r"(?:(?<![\w.,])-)?"
+    r"(?:(?<![\w.,])\d{1,3}(?:[ .,]\d{3})+(?:[.,]\d+)?(?!\d)|(?<!\w)\d+(?:[.,]\d+)?(?!\d))"
 )
 
 
@@ -199,8 +201,10 @@ def _dates(folded: str) -> tuple[set[str], str]:
 
 
 def _number_value(raw: str) -> str:
-    """'1 234,56', '1,234.56' and '1234.56' all become '1234.56'."""
+    """'1 234,56', '1,234.56' and '1234.56' all become '1234.56'; the sign is kept."""
     compact = raw.replace(" ", "")
+    sign = "-" if compact.startswith("-") else ""
+    compact = compact.lstrip("-")
     if "," in compact and "." in compact:
         decimal = "," if compact.rfind(",") > compact.rfind(".") else "."
     elif compact.count(",") == 1 and len(compact) - compact.rfind(",") - 1 != 3:
@@ -211,7 +215,7 @@ def _number_value(raw: str) -> str:
         decimal = ""
     integer, decimals = compact.rsplit(decimal, 1) if decimal else (compact, "")
     integer = re.sub(r"[.,]", "", integer) or "0"
-    value = float(f"{integer}.{decimals}" if decimals else integer)
+    value = float(f"{sign}{integer}.{decimals}" if decimals else f"{sign}{integer}")
     return f"{value:.4f}".rstrip("0").rstrip(".")
 
 
@@ -299,9 +303,13 @@ def _quote(span: Span) -> Evidence:
 # ---------------------------------------------------------------------------
 
 
-def _normalise_scores(scores: list[float]) -> list[float]:
-    """Reranker logits (llama-server) -> sigmoid; bounded meanmaxsim kept as is."""
-    if any(s < 0.0 or s > 1.0 for s in scores):
+def _normalise_scores(scores: list[float], *, logits: bool) -> list[float]:
+    """Reranker logits (llama-server) -> sigmoid; bounded meanmaxsim kept as is.
+
+    Chosen from the model's score contract, never from the observed values: a
+    batch of logits can all fall inside [0, 1].
+    """
+    if logits:
         return [1.0 / (1.0 + math.exp(-s)) for s in scores]
     return scores
 
@@ -313,6 +321,7 @@ async def nli_check(
     profile: ModelProfile,
     http_client: httpx.AsyncClient,
     threshold: float,
+    logits: bool = True,
 ) -> None:
     if not spans:
         return
@@ -330,7 +339,7 @@ async def nli_check(
             indexed.append((r["index"], float(score)))
     if not indexed:
         raise VerificationError("reranker results carry no index/relevance_score")
-    normalised = _normalise_scores([score for _, score in indexed])
+    normalised = _normalise_scores([score for _, score in indexed], logits=logits)
     best_index, best_score = max(
         zip((i for i, _ in indexed), normalised, strict=True), key=lambda item: item[1]
     )
@@ -344,8 +353,13 @@ async def nli_check(
         claim_dates, claim_numbers = facts(claim.text)
         span_dates, span_numbers = facts(best_span.text)
         figures_hold = (claim_dates | claim_numbers) <= (span_dates | span_numbers)
-        supported = best_score >= threshold and figures_hold
+        # Nor is a passage of opposite polarity: leave it to the judge.
+        same_polarity = _negated(claim.text) == _negated(best_span.text)
+        supported = best_score >= threshold and figures_hold and same_polarity
         claim.verdict = "supported" if supported else "unsupported"
+        if not same_polarity:
+            claim.decided = False
+            return
     margin = abs(best_score - threshold)
     claim.decided = margin >= 0.2
 
@@ -416,13 +430,16 @@ async def llm_check(
     quote = str(verdict_payload.get("evidence") or "")
     anchored = anchor_quote(quote, sources, spans) if quote else None
     claim.method = "llm"
-    claim.verdict = verdict
     claim.score = round(min(max(confidence, 0.0), 1.0), 4)
     claim.decided = True
-    if anchored is not None:
-        claim.evidence = [anchored]
-    elif verdict == "unsupported":
+    if anchored is None:
+        # A decisive verdict needs a quote found in the sources; never keep an
+        # earlier checker's evidence under the judge's verdict.
+        claim.verdict = "unsupported"
         claim.evidence = []
+        return
+    claim.verdict = verdict
+    claim.evidence = [anchored]
 
 
 def anchor_quote(quote: str, sources: dict[str, str], spans: list[Span]) -> Evidence | None:
@@ -480,6 +497,7 @@ async def verify_answer(
     nli: ModelProfile | None = None,
     http_client: httpx.AsyncClient | None = None,
     nli_threshold: float = 0.5,
+    nli_logits: bool = True,
 ) -> tuple[list[ClaimResult], list[str]]:
     """Claims with verdicts, plus warnings for escalations that failed under ``auto``."""
     claims = split_claims(answer)
@@ -510,7 +528,8 @@ async def verify_answer(
         await asyncio.gather(
             *(
                 bounded(nli_check(c, c.candidates[:NLI_TOP_K] or spans, profile=nli,
-                                  http_client=http_client, threshold=nli_threshold))
+                                  http_client=http_client, threshold=nli_threshold,
+                                  logits=nli_logits))
                 for c in pending
             )
         )
@@ -597,9 +616,18 @@ def _wrap(node: Any) -> Any:
     return {"value": node, "_leaf": True}
 
 
+_ENVELOPE_KEYS = frozenset({"value", "amount", "currency", "evidence_ids", "confidence"})
+
+
 def _is_field(node: dict[str, Any]) -> bool:
+    """A typed field envelope (TextField/MoneyField...), not a plain record with
+    an ``amount`` key among other values."""
     value = node.get("value", node.get("amount"))
-    return value is not None and not isinstance(value, (dict, list))
+    return (
+        value is not None
+        and not isinstance(value, (dict, list))
+        and set(node) <= _ENVELOPE_KEYS
+    )
 
 
 def _collect(
@@ -615,7 +643,8 @@ def _collect(
         return
     if not isinstance(node, dict):
         return
-    if "evidence_ids" in node:
+    value_of = node.get("value", node.get("amount"))
+    if "evidence_ids" in node and not isinstance(value_of, (dict, list)):
         ids = [i for i in node["evidence_ids"] if i in by_id]
         evidence: list[Evidence] = []
         if ids:
@@ -625,7 +654,7 @@ def _collect(
         out.append(
             FieldGrounding(
                 path=path,
-                value=node.get("value", node.get("amount")),
+                value=value_of,
                 grounded=bool(ids),
                 confidence=float(node.get("confidence") or 0.0),
                 evidence=evidence,
@@ -633,6 +662,9 @@ def _collect(
         )
         return
     for key, value in node.items():
-        if key == "_leaf":
+        # Grounding also tags a plain record that has an ``amount`` child with
+        # record-level evidence_ids/confidence: those are not fields.
+        record_tag = key in ("evidence_ids", "confidence") and not isinstance(value, dict)
+        if key == "_leaf" or record_tag:
             continue
         _collect(value, f"{path}.{key}" if path else key, by_id, source_text, out)

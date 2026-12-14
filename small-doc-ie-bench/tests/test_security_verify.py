@@ -139,3 +139,90 @@ def test_extraction_grounds_plain_scalar_results() -> None:
     # 250 is a substring of "1 250,00" but not the same amount.
     assert fields["vat"]["grounded"] is False
     assert response.json()["grounded_ratio"] == pytest.approx(0.5)
+
+
+# --- review follow-ups ---------------------------------------------------------
+
+from docie_bench.platform.security import verification as v  # noqa: E402
+
+RERANKER = ModelProfile(
+    name="bge-reranker", model="bge-reranker", base_url="http://r/v1", api_key="x"
+)
+JUDGE = ModelProfile(name="lfm2.5-350m", model="lfm2.5-350m", base_url="http://j/v1", api_key="x")
+
+
+def _client_returning(payload: dict) -> httpx.AsyncClient:
+    transport = httpx.MockTransport(lambda _r: httpx.Response(200, json=payload))
+    return httpx.AsyncClient(transport=transport)
+
+
+def _span(text: str) -> v.Span:
+    return v.Span(source_id="s", text=text, start=0, end=len(text))
+
+
+def test_signed_numbers_keep_their_sign() -> None:
+    assert v.facts("The balance is -100 EUR.")[1] == {"-100"}
+    assert v.facts("pages 10-20")[1] == {"10", "20"}
+    [field] = v.verify_extraction({"balance": -100}, "Balance: -100 EUR")
+    assert field.grounded is True
+
+
+def test_extraction_keeps_sibling_fields_of_a_plain_record() -> None:
+    result = {"amount": 100, "vendor": "Globex"}
+    fields = {f.path: f for f in v.verify_extraction(result, "Total: 100")}
+    assert fields["amount"].grounded is True
+    assert fields["vendor"].grounded is False
+
+
+async def test_nli_leaves_a_polarity_mismatch_undecided() -> None:
+    claim = v.ClaimResult(index=0, text="The payment is not due within 30 days.", start=0, end=0)
+    async with _client_returning({"results": [{"index": 0, "relevance_score": 3.0}]}) as client:
+        await v.nli_check(
+            claim, [_span("The payment is due within 30 days.")],
+            profile=RERANKER, http_client=client, threshold=0.5,
+        )
+    assert claim.verdict != "supported"
+    assert claim.decided is False
+
+
+async def test_nli_score_does_not_depend_on_other_candidates() -> None:
+    scores = []
+    for results in (
+        [{"index": 0, "relevance_score": 0.4}],
+        [{"index": 0, "relevance_score": 0.4}, {"index": 1, "relevance_score": -0.1}],
+    ):
+        claim = v.ClaimResult(index=0, text="Payment is due in 30 days.", start=0, end=0)
+        spans = [_span("Payment is due in 30 days."), _span("Shipping is free.")]
+        async with _client_returning({"results": results}) as client:
+            await v.nli_check(claim, spans, profile=RERANKER, http_client=client, threshold=0.5)
+        scores.append(claim.score)
+    assert scores[0] == scores[1]
+
+
+async def test_judge_verdict_without_anchored_evidence_is_not_supported() -> None:
+    claim = v.ClaimResult(index=0, text="The balance is 200 EUR.", start=0, end=0)
+    span = _span("The balance is 100 EUR.")
+    claim.evidence = [v._quote(span)]
+    verdict = {"verdict": "supported", "evidence": "", "confidence": 0.9}
+    payload = {"choices": [{"message": {"content": json.dumps(verdict)}}]}
+    async with _client_returning(payload) as client:
+        await v.llm_check(
+            claim, [span], profile=JUDGE, http_client=client, sources={"s": span.text}
+        )
+    assert claim.verdict == "unsupported"
+    assert claim.evidence == []
+
+
+async def test_reranker_score_contract_comes_from_the_family(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def deployments():
+        return [{"spec": {"name": "colbert-k2f9", "launch": {"alias": "lfm2.5-colbert-350m"}}}]
+
+    async def store():
+        return [{"name": "lfm2.5-colbert-350m", "family": "multi_vector"}]
+
+    monkeypatch.setattr("docie_bench.inngest.serving_api.list_deployments", deployments)
+    monkeypatch.setattr("docie_bench.inngest.serving_api.list_store", store)
+    assert await verify_api.reranker_returns_logits("colbert-k2f9") is False
+    assert await verify_api.reranker_returns_logits("bge-reranker") is True

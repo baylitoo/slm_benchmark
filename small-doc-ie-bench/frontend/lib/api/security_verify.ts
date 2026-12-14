@@ -91,7 +91,9 @@ export function partitionVerifierDeployments(
   const rerankers: DeploymentRecord[] = [];
   const judges: DeploymentRecord[] = [];
   for (const d of deployments) {
-    const entry = byName.get(d.spec?.name ?? "");
+    // Minted record names differ from the store name the group/alias keeps.
+    const entry =
+      byName.get(d.replica_group || d.spec?.launch?.alias || "") ?? byName.get(d.spec?.name ?? "");
     const runtime = d.spec?.launch?.runtime ?? "";
     if (entry?.reranker || runtime === "multi_vector") rerankers.push(d);
     else if (

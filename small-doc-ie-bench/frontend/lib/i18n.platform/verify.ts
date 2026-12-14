@@ -11,6 +11,7 @@ export const FR_VERIFY: Record<string, string> = {
   "Source passage": "Passage source",
   "Remove source": "Retirer la source",
   "Add source": "Ajouter une source",
+  "Source ids must be unique.": "Les identifiants de source doivent être uniques.",
   Method: "Méthode",
   "Auto (escalate)": "Auto (escalade)",
   Lexical: "Lexicale",
