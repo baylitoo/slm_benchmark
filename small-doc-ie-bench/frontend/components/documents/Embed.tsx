@@ -76,7 +76,8 @@ export function Embed({ active }: { active: boolean }) {
   const [result, setResult] = useState<EmbedResult | null>(null);
   const [query, setQuery] = useState("");
   const [probing, setProbing] = useState(false);
-  const [scores, setScores] = useState<(number | null)[] | null>(null);
+  const [scored, setScored] = useState<{ result: EmbedResult; values: (number | null)[] } | null>(null);
+  const scores = scored && scored.result === result ? scored.values : null;
 
   const available = useMemo(() => models.data ?? [], [models.data]);
   useEffect(() => {
@@ -96,7 +97,7 @@ export function Embed({ active }: { active: boolean }) {
   async function run() {
     setError(null);
     setNotice(null);
-    setScores(null);
+    setScored(null);
     setBusy(true);
     try {
       if (inputKind === "text") {
@@ -125,7 +126,7 @@ export function Embed({ active }: { active: boolean }) {
     try {
       const res = await embedDocuments({ model: result.model, texts: [query.trim()] });
       const q = res.items[0];
-      setScores(result.items.map((item) => (q ? similarity(q, item) : null)));
+      setScored({ result, values: result.items.map((item) => (q ? similarity(q, item) : null)) });
     } catch (e) {
       report(e);
     } finally {

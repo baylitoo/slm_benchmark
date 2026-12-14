@@ -60,4 +60,35 @@ describe("Embed", () => {
     const rows = screen.getAllByRole("row").slice(1);
     expect(within(rows[0]).getByText("Invoice total 5400 EUR")).toBeInTheDocument();
   });
+
+  it("drops a probe's scores when a new result lands before the probe returns", async () => {
+    let finishProbe: (value: EmbedResult) => void = () => {};
+    const pendingProbe = new Promise<EmbedResult>((resolve) => {
+      finishProbe = resolve;
+    });
+    const second: EmbedResult = {
+      ...RESULT,
+      items: [{ id: "item-9", source: { kind: "text" }, text: "Delivery address", vector: [0, 0, 1], norm: 1 }],
+    };
+    vi.mocked(embedApi.embedDocuments)
+      .mockResolvedValueOnce(RESULT)
+      .mockReturnValueOnce(pendingProbe)
+      .mockResolvedValueOnce(second);
+    const user = userEvent.setup();
+    render(<Embed active />);
+
+    await screen.findByRole("option", { name: /colqwen2\.5-v0\.2 · Document pages/ });
+    await user.type(screen.getByLabelText("Texts"), "Payment due within 30 days");
+    await user.click(screen.getByRole("button", { name: /Compute embeddings/ }));
+    await screen.findByText("Dimensions");
+
+    await user.type(screen.getByLabelText("Query"), "invoice total");
+    await user.click(screen.getByRole("button", { name: /Rank/ }));
+    await user.click(screen.getByRole("button", { name: /Compute embeddings/ }));
+    await screen.findByText("Delivery address");
+
+    finishProbe({ ...RESULT, items: [{ id: "q", source: { kind: "text" }, text: "q", vector: [1, 0, 0], norm: 1 }] });
+    await waitFor(() => expect(screen.getByRole("button", { name: /Rank/ })).not.toBeDisabled());
+    expect(screen.queryByText("Similarity")).not.toBeInTheDocument();
+  });
 });

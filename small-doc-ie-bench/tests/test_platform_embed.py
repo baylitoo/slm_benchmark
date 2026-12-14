@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import json
 
@@ -204,3 +205,35 @@ def test_models_route_lists_deployments(monkeypatch) -> None:
         ("colqwen2.5-v0.2", "document"),
         ("embeddinggemma-2", "text"),
     ]
+
+
+def test_store_selector_and_replica_alias_keep_the_document_modality(monkeypatch) -> None:
+    replica = {
+        "spec": {
+            "name": "page-retriever-2",
+            "launch": {"runtime": "llamacpp", "alias": "colpali-store"},
+        },
+        "state": "ready",
+    }
+    store = [{"name": "colpali-store", "family": "embedding", "source": "vidore/colqwen2.5-v0.2"}]
+    models = embed_models([replica], store)
+    assert [(m.name, m.modality) for m in models] == [("page-retriever-2", "document")]
+
+    async def fake_models():
+        return models
+
+    monkeypatch.setattr(embedding, "list_embed_models", fake_models)
+    assert asyncio.run(embedding._modality_of("store:colpali-store")) == "document"
+
+
+def test_multipage_tiff_embeds_every_frame_up_to_the_cap() -> None:
+    import io
+
+    from PIL import Image
+
+    frames = [Image.new("RGB", (8, 8), color) for color in ("red", "green", "blue")]
+    buffer = io.BytesIO()
+    frames[0].save(buffer, format="TIFF", save_all=True, append_images=frames[1:])
+    pages, total = embedding.render_pages(buffer.getvalue(), "scan.tiff", max_pages=2)
+    assert [page for page, _ in pages] == [1, 2]
+    assert total == 3

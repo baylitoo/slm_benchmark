@@ -26,6 +26,7 @@ from docie_bench.llm.model_profiles import ModelProfile
 from docie_bench.openai_protocol import openai_error
 from docie_bench.platform.documents.embedding_models import Modality, list_embed_models
 from docie_bench.serving import recency
+from docie_bench.serving.placement_resolver import STORE_PROFILE_PREFIX
 
 TEXT_BATCH = 32
 MAX_TEXTS = 1024
@@ -159,6 +160,21 @@ def _page_count(path: Path) -> int | None:
         return None
 
 
+def _tiff_frames(path: Path, max_pages: int) -> tuple[list[tuple[int, str]], int]:
+    from PIL import Image, ImageSequence
+
+    from docie_bench.vision import _image_to_png
+
+    with Image.open(path) as image:
+        total = int(getattr(image, "n_frames", 1))
+        pages = []
+        for index, frame in enumerate(ImageSequence.Iterator(image)):
+            if index >= max_pages:
+                break
+            pages.append((index + 1, _image_to_png(frame, page=index + 1).data_url()))
+    return pages, total
+
+
 def render_pages(
     raw: bytes, filename: str, max_pages: int
 ) -> tuple[list[tuple[int, str]], int]:
@@ -169,6 +185,8 @@ def render_pages(
 
     def _render(tmp: Path) -> tuple[list[tuple[int, str]], int]:
         pages = None
+        if suffix in {".tif", ".tiff"}:
+            return _tiff_frames(tmp, max_pages)
         count = _page_count(tmp) if suffix == ".pdf" else None
         if count:
             pages = list(range(1, min(count, max_pages) + 1))
@@ -319,8 +337,12 @@ async def _modality_of(model: str) -> Modality:
         candidates = await list_embed_models()
     except Exception:  # noqa: BLE001 - unknown modality falls back to text
         return "text"
+    bare = model.removeprefix(STORE_PROFILE_PREFIX)
     for candidate in candidates:
         if candidate.name == model:
+            return candidate.modality
+    for candidate in candidates:
+        if bare in (candidate.name, candidate.store_name):
             return candidate.modality
     return "text"
 

@@ -24,6 +24,7 @@ _IMAGE_HINTS = re.compile(r"clip|siglip|nomic-embed-vision", re.IGNORECASE)
 
 class EmbedModel(BaseModel):
     name: str
+    store_name: str | None = None
     family: str | None = None
     runtime: str | None = None
     modality: Modality
@@ -68,7 +69,9 @@ def embed_models(
             continue
         launch = spec.get("launch") or {}
         runtime = launch.get("runtime")
-        entry = by_name.get(str(name)) or {}
+        # Replicas and custom-named deployments keep the base store name as --alias.
+        store_name = str(launch.get("alias") or name)
+        entry = by_name.get(store_name) or by_name.get(str(name)) or {}
         family = entry.get("family")
         source = entry.get("source") or launch.get("model")
         if not _is_embedder(runtime, family, str(name), source):
@@ -76,6 +79,7 @@ def embed_models(
         state = record.get("state")
         models[str(name)] = EmbedModel(
             name=str(name),
+            store_name=store_name,
             family=family,
             runtime=runtime,
             modality=classify_modality(str(name), family, source),
