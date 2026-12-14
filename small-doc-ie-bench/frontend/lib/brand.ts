@@ -1,5 +1,5 @@
 // Brand identity in one place. The colors live in app/globals.css (CSS
-// variables); names, wordmark and logo paths live here. See docs/brand.md.
+// variables); names, wordmark and logo paths live here. See docs/platform/brand.md.
 
 export const BRAND = {
   company: "ADBI",
