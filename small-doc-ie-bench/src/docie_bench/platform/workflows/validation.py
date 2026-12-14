@@ -10,6 +10,7 @@ from typing import Any
 
 from pydantic import BaseModel, ValidationError
 
+from docie_bench.platform import egress
 from docie_bench.platform.workflows.contracts import WorkflowSpec
 from docie_bench.platform.workflows.step_catalog import STEPS_BY_KIND, StepParam
 
@@ -223,6 +224,36 @@ def _spec_issues(spec: WorkflowSpec) -> list[ValidationIssue]:
                     continue
                 issues.append(ValidationIssue(path=path, message=message))
         seen.add(step.id)
+    return issues
+
+
+# Params a runner may fetch or call as a URL.
+_URL_PARAMS = {("http", "url"), ("parse", "document"), ("embed", "input"), ("extract", "input")}
+
+
+def egress_issues(spec: WorkflowSpec) -> list[ValidationIssue]:
+    """Literal outbound URLs in step params that the egress policy refuses.
+    A templated URL is only known, and checked, when the step runs."""
+    issues: list[ValidationIssue] = []
+    for index, step in enumerate(spec.steps):
+        for key, value in step.params.items():
+            if not isinstance(value, str) or "{{" in value:
+                continue
+            url = value.strip()
+            outbound = (step.kind, key) in _URL_PARAMS
+            if not outbound or not url.lower().startswith(("http://", "https://")):
+                continue
+            if any(c.isspace() for c in url):
+                continue
+            try:
+                egress.check_url(url)
+            except egress.EgressError as exc:
+                issues.append(
+                    ValidationIssue(
+                        path=f"steps[{index}].params.{key}",
+                        message=f"is not an allowed destination: {exc}",
+                    )
+                )
     return issues
 
 

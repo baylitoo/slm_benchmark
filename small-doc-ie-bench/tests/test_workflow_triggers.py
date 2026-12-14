@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import datetime as dt
+import ipaddress
 import json
 import os
 import time
@@ -16,6 +17,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from docie_bench.platform import egress
 from docie_bench.platform.workflows import trigger_functions, trigger_store, triggers_api
 from docie_bench.platform.workflows.watchers import (
     S3WatchConfig,
@@ -237,6 +239,13 @@ def test_folder_watch_records_a_baseline_then_fires_each_new_file_once(
     assert trigger_store.list_triggers(None)[0]["fire_count"] == 1
 
 
+@pytest.fixture
+def rustfs(monkeypatch: pytest.MonkeyPatch) -> None:
+    """An in-cluster object store the operator allows over plain HTTP."""
+    monkeypatch.setenv(egress.CIDRS_ENV, "10.20.0.0/16;http")
+    monkeypatch.setattr(egress, "resolve", lambda host: [ipaddress.ip_address("10.20.0.9")])
+
+
 def test_sigv4_signature_matches_botocore() -> None:
     pytest.importorskip("botocore")
     from botocore.auth import S3SigV4Auth
@@ -268,7 +277,7 @@ def test_sigv4_signature_matches_botocore() -> None:
     assert ours["Authorization"].rsplit("Signature=", 1)[1] == theirs
 
 
-def test_bucket_listing_without_boto3_signs_with_sigv4() -> None:
+def test_bucket_listing_without_boto3_signs_with_sigv4(rustfs: None) -> None:
     seen: list[httpx.Request] = []
     xml = (
         '<?xml version="1.0" encoding="UTF-8"?>'
@@ -676,7 +685,7 @@ def test_unreadable_objects_do_not_starve_later_arrivals(
     assert sender.events[0].data["input"]["_trigger"]["source"]["key"] == "facture-10.pdf"
 
 
-def test_bucket_read_is_pinned_to_the_listed_revision() -> None:
+def test_bucket_read_is_pinned_to_the_listed_revision(rustfs: None) -> None:
     seen: list[httpx.Request] = []
 
     def handler(request: httpx.Request) -> httpx.Response:

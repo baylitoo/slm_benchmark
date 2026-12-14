@@ -38,3 +38,20 @@ def _reset_quota_cache():
     _clear()
     yield
     _clear()
+
+
+@pytest.fixture(autouse=True)
+def _no_real_dns(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The egress guard never resolves for real in tests: a hostname is one
+    public address, a literal IP is itself."""
+    import ipaddress
+
+    from docie_bench.platform import egress
+
+    def resolve(host: str) -> list[egress.IpAddress]:
+        try:
+            return [ipaddress.ip_address(host)]
+        except ValueError:
+            return [ipaddress.ip_address("93.184.216.34")]
+
+    monkeypatch.setattr(egress, "resolve", resolve)

@@ -26,6 +26,8 @@ from urllib.parse import quote, urlsplit
 import httpx
 from pydantic import BaseModel, Field, field_validator
 
+from docie_bench.platform import egress
+
 WATCH_ROOTS_ENV = "DOCIE_WORKFLOW_WATCH_ROOTS"
 MAX_LISTED = 10_000
 MAX_FILE_BYTES = 50 * 1024 * 1024
@@ -45,7 +47,7 @@ class S3WatchConfig(BaseModel):
     )
     bucket: str = Field(min_length=3, max_length=63, pattern=r"^[a-z0-9][a-z0-9.\-]+$")
     prefix: str = ""
-    region: str = "us-east-1"
+    region: str = Field(default="us-east-1", pattern=r"^[a-z0-9-]{0,32}$")
     access_key_id: str = ""
     suffixes: list[str] = Field(default_factory=list, description="e.g. ['.pdf', '.png']")
     path_style: bool = True
@@ -138,6 +140,9 @@ def list_folder(
     for path in candidates:
         if path.name.startswith(".") or not path.is_file():
             continue
+        # A link out of the watched folder is not part of it.
+        if root not in path.resolve().parents:
+            continue
         if not fnmatch.fnmatch(path.name, config.pattern or "*"):
             continue
         stat = path.stat()
@@ -170,6 +175,17 @@ def read_folder_object(config: FolderWatchConfig, obj: WatchedObject) -> bytes:
 # ---------------------------------------------------------------------------
 
 
+def check_bucket_endpoint(config: S3WatchConfig) -> None:
+    """Refuse a custom endpoint the egress policy does not allow (``WatchError``).
+    Without one the host is AWS's own, built from the validated bucket and region."""
+    if not config.endpoint_url:
+        return
+    try:
+        egress.check_url(_bucket_base(config)[0])
+    except egress.EgressError as exc:
+        raise WatchError(f"endpoint_url is not an allowed destination: {exc}") from exc
+
+
 def _boto3_available() -> bool:
     try:
         import boto3  # noqa: F401, PLC0415 - optional dependency
@@ -186,6 +202,7 @@ def list_bucket(
     use_boto3: bool | None = None,
 ) -> tuple[list[WatchedObject], bool]:
     boto = _boto3_available() if use_boto3 is None else use_boto3
+    check_bucket_endpoint(config)
     try:
         if boto and transport is None:
             return _list_boto3(config, secret_access_key)
@@ -208,6 +225,7 @@ def read_bucket_object(
     with HTTP 412 and is read again, as its new revision, on the next poll."""
     boto = _boto3_available() if use_boto3 is None else use_boto3
     match = {"IfMatch": f'"{obj.version}"'} if obj.version else {}
+    check_bucket_endpoint(config)
     try:
         if boto and transport is None:
             client = _boto3_client(config, secret_access_key)
@@ -349,8 +367,18 @@ def _signed_get(
     )
     if query:
         url = f"{url}?{canonical_query(query)}"
-    with httpx.Client(transport=transport, timeout=30.0) as client:
+    client = (
+        httpx.Client(transport=transport, timeout=30.0)
+        if transport is not None
+        else egress.sync_client(30.0)
+    )
+    with client:
         response = client.get(url, headers={**headers, **(extra_headers or {})})
+    if 300 <= response.status_code < 400:
+        raise WatchError(
+            f"HTTP {response.status_code}: the endpoint redirects to "
+            f"{egress.redirect_target(response)}; redirects are not followed"
+        )
     if response.status_code >= 400:
         code = ""
         with contextlib.suppress(ET.ParseError):

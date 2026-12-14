@@ -29,6 +29,8 @@ from urllib.parse import urlsplit, urlunsplit
 import httpx
 from pydantic import BaseModel, Field, field_validator
 
+from docie_bench.platform import egress
+
 ConnectorKind = Literal["webhook", "s3", "email"]
 KINDS: tuple[str, ...] = ("webhook", "s3", "email")
 DeliveryStatus = Literal["succeeded", "failed"]
@@ -105,12 +107,22 @@ class WebhookConfig(BaseModel):
 class S3Config(BaseModel):
     bucket: str = Field(min_length=3, max_length=63)
     endpoint_url: str | None = None
-    region: str | None = None
+    region: str | None = Field(default=None, pattern=r"^[a-z0-9-]{0,32}$")
     # Required: without explicit keys boto3 would fall back to the server's own
     # credentials (the model store's), letting a connector write anywhere they can.
     access_key_id: str = Field(min_length=1)
     prefix: str = "{workflow}/{date}/{run_id}/"
     format: Literal["json", "jsonl", "csv"] = "json"
+
+    @field_validator("endpoint_url")
+    @classmethod
+    def _endpoint(cls, value: str | None) -> str | None:
+        if not value or not value.strip():
+            return None
+        parts = urlsplit(value.strip())
+        if parts.scheme not in {"http", "https"} or not parts.netloc:
+            raise ValueError("endpoint_url must be an absolute http:// or https:// URL")
+        return value.strip().rstrip("/")
 
     @field_validator("prefix")
     @classmethod
@@ -160,6 +172,17 @@ def validate_config(kind: str, config: dict[str, Any]) -> dict[str, Any]:
     return model.model_validate(config).model_dump(mode="json")
 
 
+def check_destination(kind: str, config: dict[str, Any]) -> None:
+    """Refuse a connector target the egress policy does not allow (``EgressError``).
+    Run when a connector is saved and again before every delivery."""
+    if kind == "webhook":
+        egress.check_url(str(config.get("url") or ""))
+    elif kind == "s3" and config.get("endpoint_url"):
+        egress.check_url(str(config["endpoint_url"]))
+    elif kind == "email":
+        egress.check_host(str(config.get("host") or ""))
+
+
 @dataclass
 class Connector:
     name: str
@@ -196,7 +219,7 @@ class DeliveryError(RuntimeError):
 @dataclass
 class Transports:
     http_client: Callable[[float], httpx.AsyncClient] = field(
-        default=lambda timeout: httpx.AsyncClient(timeout=timeout)
+        default=lambda timeout: egress.async_client(timeout)
     )
     s3_client: Callable[[S3Config, dict[str, str]], Any] = field(
         default=lambda config, secrets: _boto3_client(config, secrets)
@@ -419,11 +442,9 @@ async def _send_s3(
 
 
 def _smtp_connection(config: EmailConfig) -> smtplib.SMTP:
-    if config.security == "ssl":
-        return smtplib.SMTP_SSL(
-            config.host, config.port, timeout=30, context=ssl.create_default_context()
-        )
-    return smtplib.SMTP(config.host, config.port, timeout=30)
+    return egress.smtp_connection(
+        config.host, config.port, implicit_tls=config.security == "ssl", timeout=30
+    )
 
 
 def build_email(
@@ -505,6 +526,10 @@ async def deliver(
     try:
         if sender is None:
             raise DeliveryError(f"unknown connector kind {connector.kind!r}")
+        try:
+            await asyncio.to_thread(check_destination, connector.kind, connector.config)
+        except egress.EgressError as exc:
+            raise DeliveryError(f"destination refused: {exc}") from exc
         await sender(connector, payload, ctx, transports, result)
         result.status = "succeeded"
     except DeliveryError as exc:

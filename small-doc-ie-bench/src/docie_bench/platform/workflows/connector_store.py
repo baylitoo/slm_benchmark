@@ -31,6 +31,7 @@ from docie_bench.platform.workflows.delivery import (
     Connector,
     DeliveryContext,
     DeliveryResult,
+    check_destination,
     deliver,
     validate_config,
 )
@@ -189,6 +190,7 @@ def create_connector(
     description: str = "",
 ) -> dict[str, Any]:
     normalized = validate_config(kind, config)
+    check_destination(kind, normalized)
     given = secrets or {}
     _check_secret_keys(kind, given)
     kept = {k: v for k, v in given.items() if v}
@@ -233,6 +235,7 @@ def update_connector(
         session = _ready(raw)
         row = _find(session, name, tenant_id)
         normalized = validate_config(row.kind, config)
+        check_destination(row.kind, normalized)
         _check_secret_keys(row.kind, {**given, **dict.fromkeys(clear_secrets or [])})
         changed = {k: v for k, v in given.items() if v}
         if changed or clear_secrets:

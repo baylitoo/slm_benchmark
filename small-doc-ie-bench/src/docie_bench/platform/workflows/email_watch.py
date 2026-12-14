@@ -23,6 +23,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
+from docie_bench.platform import egress
 from docie_bench.platform.workflows.watchers import WatchError
 
 IMAP_TIMEOUT_SECONDS = 30.0
@@ -125,15 +126,25 @@ def _text(value: Any) -> str:
 
 
 def connect(config: ImapWatchConfig) -> imaplib.IMAP4:
-    """Open a TLS connection (implicit TLS or STARTTLS). Tests replace this."""
-    context = ssl.create_default_context()
-    if config.security == "tls":
-        return imaplib.IMAP4_SSL(
-            config.host, config.port, ssl_context=context, timeout=IMAP_TIMEOUT_SECONDS
-        )
-    conn = imaplib.IMAP4(config.host, config.port, timeout=IMAP_TIMEOUT_SECONDS)
-    conn.starttls(ssl_context=context)
+    """Open a TLS connection (implicit TLS or STARTTLS) to the address the
+    egress policy validated. Tests replace this."""
+    conn = egress.imap_connection(
+        config.host,
+        config.port,
+        implicit_tls=config.security == "tls",
+        timeout=IMAP_TIMEOUT_SECONDS,
+    )
+    if config.security != "tls":
+        conn.starttls(ssl_context=ssl.create_default_context())
     return conn
+
+
+def check_mail_host(config: ImapWatchConfig) -> None:
+    """Refuse a mail server the egress policy does not allow (``WatchError``)."""
+    try:
+        egress.check_host(config.host)
+    except egress.EgressError as exc:
+        raise WatchError(f"host is not an allowed destination: {exc}") from exc
 
 
 class Mailbox:
@@ -229,9 +240,10 @@ class Mailbox:
 
 @contextlib.contextmanager
 def open_mailbox(config: ImapWatchConfig, password: str | None) -> Iterator[Mailbox]:
+    check_mail_host(config)
     try:
         conn = connect(config)
-    except (OSError, imaplib.IMAP4.error, ssl.SSLError) as exc:
+    except (OSError, imaplib.IMAP4.error, ssl.SSLError, egress.EgressError) as exc:
         raise WatchError(f"Could not connect to {config.host}:{config.port}: {_text(exc)}") from exc
     try:
         try:
