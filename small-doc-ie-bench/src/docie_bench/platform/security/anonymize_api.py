@@ -22,6 +22,9 @@ from docie_bench.studio.key_crypto import KeyEncryptionUnavailableError, encrypt
 router = APIRouter(prefix="/v1/security", tags=["AI Security"])
 
 _MAX_TEXT = 200_000
+# Replacements can outgrow short values (a 64-char hash for "a@b.fr"), so restore
+# accepts the worst-case expansion of an accepted input.
+_MAX_RESTORE_TEXT = 10 * _MAX_TEXT
 
 
 class AnonymizeRequest(BaseModel):
@@ -57,7 +60,7 @@ class AnonymizeResponse(BaseModel):
 
 
 class DeanonymizeRequest(BaseModel):
-    text: str = Field(max_length=_MAX_TEXT)
+    text: str = Field(max_length=_MAX_RESTORE_TEXT)
     vault_token: str = Field(min_length=1, max_length=64)
 
 
@@ -101,6 +104,8 @@ def anonymize(body: AnonymizeRequest, tenant: TenantDependency) -> AnonymizeResp
         operators=body.operators,
         default_operator=body.default_operator,
     )
+    if len(result.text) > _MAX_RESTORE_TEXT:
+        raise HTTPException(status_code=422, detail="anonymized text exceeds the restore limit")
     token: str | None = None
     expires_at: float | None = None
     if body.reversible:

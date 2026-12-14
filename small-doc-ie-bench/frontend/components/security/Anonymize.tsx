@@ -155,7 +155,7 @@ export function Anonymize({ active }: { active: boolean }) {
         ttl_seconds: Math.round(ttlMinutes * 60),
       });
       setResult({ source: text, data });
-      if (data.vault_token) setVaultToken(data.vault_token);
+      setVaultToken(data.vault_token ?? "");
       setRestored(null);
     } catch (err) {
       setError(errorText(err));

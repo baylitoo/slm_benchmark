@@ -223,16 +223,47 @@ def pseudonym(entity_type: str, value: str, key: bytes, attempt: int = 0) -> str
 # --- engine ------------------------------------------------------------------
 
 
+_LETTER = r"[^\W\d_]"
+
+
+def _edge_ok(edge: str, neighbour: str) -> bool:
+    """Whether :func:`restore` matches a token edge next to ``neighbour``."""
+    if not edge or not neighbour:
+        return True
+    return not (
+        (edge.isdigit() and neighbour.isdigit())
+        or (re.match(_LETTER, edge) and re.match(_LETTER, neighbour))
+    )
+
+
+def _guard(edge: str, *, ahead: bool) -> str:
+    if edge.isdigit():
+        cls = r"\d"
+    elif re.match(_LETTER, edge or "_"):
+        cls = _LETTER
+    else:
+        return ""
+    return f"(?!{cls})" if ahead else f"(?<!{cls})"
+
+
 @dataclass
 class _Tokens:
     """Per-request token bookkeeping so a token maps back to exactly one value."""
 
     key: bytes
     source: str = ""
-    placeholders: dict[str, str] = field(default_factory=dict)  # pii.anonymize mapping
+    counters: dict[str, int] = field(default_factory=dict)  # placeholder numbering per type
     by_value: dict[tuple[str, str, str], str] = field(default_factory=dict)
     owner: dict[str, str] = field(default_factory=dict)  # token -> original value
     originals: set[str] = field(default_factory=set)
+    # value -> (left, right) source neighbours of each occurrence
+    neighbours: dict[str, set[tuple[str, str]]] = field(default_factory=dict)
+
+    def _restorable(self, token: str, value: str) -> bool:
+        return all(
+            _edge_ok(token[:1], left) and _edge_ok(token[-1:], right)
+            for left, right in self.neighbours.get(value, ())
+        )
 
     def unique(self, op: str, entity_type: str, value: str, make: Callable[[int], str]) -> str:
         cache_key = (op, entity_type, value)
@@ -245,6 +276,7 @@ class _Tokens:
                 and token not in self.owner
                 and token not in self.originals
                 and token not in self.source
+                and self._restorable(token, value)
             ):
                 break
         else:
@@ -262,16 +294,19 @@ def _replace(
     if config.op == "mask":
         return mask_value(value, keep_last=config.keep_last, mask_char=config.mask_char)
     if config.op == "placeholder":
-        entity = pii.PiiEntity(entity_type, value, 0, len(value))
-        placeholder, _ = pii.anonymize(value, [entity], placeholders=tokens.placeholders)
-        tokens.owner[placeholder] = value
-        return placeholder
+        index = tokens.counters.get(entity_type, 0)
+
+        def numbered(attempt: int) -> str:
+            tokens.counters[entity_type] = index + 1 + attempt
+            return f"[{entity_type}_{index + 1 + attempt}]"
+
+        return tokens.unique("placeholder", entity_type, value, numbered)
     if config.op == "hash":
         return tokens.unique(
             "hash",
             entity_type,
             value,
-            lambda attempt: _digest(tokens.key, entity_type, value)[: config.length + attempt],
+            lambda attempt: _digest(tokens.key, entity_type, value, attempt)[: config.length],
         )
     return tokens.unique(
         "pseudonymize",
@@ -297,6 +332,10 @@ def anonymize_text(
     fallback = default_operator or OperatorConfig()
     tokens = _Tokens(key=tenant_key(tenant_id), source=text)
     tokens.originals = {text[s.start : s.end] for s in spans}
+    for s in spans:
+        tokens.neighbours.setdefault(text[s.start : s.end], set()).add(
+            (text[s.start - 1 : s.start], text[s.end : s.end + 1])
+        )
 
     pieces: list[str] = []
     items: list[AnonymizedItem] = []
@@ -328,17 +367,15 @@ def restore(text: str, mapping: dict[str, str]) -> tuple[str, int]:
     """Single-pass restore of every token in ``text``; returns (text, count).
 
     One alternation (longest token first) so a restored value is never
-    rescanned for another token; word-edged tokens (pseudonyms, hashes) only
-    match as whole words, so "York" is not restored inside "New Yorker".
+    rescanned for another token. A token edge that is a letter (digit) must
+    not touch another letter (digit), so "York" is not restored inside
+    "New Yorker" while "+33 6 ... 78now" still restores.
     """
     if not mapping:
         return text, 0
 
     def _alternative(token: str) -> str:
-        escaped = re.escape(token)
-        head = r"(?<!\w)" if token[:1].isalnum() else ""
-        tail = r"(?!\w)" if token[-1:].isalnum() else ""
-        return f"{head}{escaped}{tail}"
+        return f"{_guard(token[:1], ahead=False)}{re.escape(token)}{_guard(token[-1:], ahead=True)}"
 
     ordered = sorted(mapping, key=len, reverse=True)
     pattern = re.compile("|".join(_alternative(t) for t in ordered))

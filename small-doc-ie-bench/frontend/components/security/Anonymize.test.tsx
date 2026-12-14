@@ -69,4 +69,21 @@ describe("Anonymize", () => {
     await waitFor(() => expect(api.deanonymize).toHaveBeenCalledWith("Write to [EMAIL_1]", "vlt_abc"));
     expect(screen.getByTestId("restored-text").textContent).toBe("Write to jane.doe@acme.fr");
   });
+
+  it("clears the previous vault token when a run returns none", async () => {
+    const user = userEvent.setup();
+    render(
+      <SWRConfig value={{ provider: () => new Map() }}>
+        <Anonymize active />
+      </SWRConfig>,
+    );
+    fireEvent.change(screen.getByLabelText("Text to anonymize"), { target: { value: SOURCE } });
+    await user.click(screen.getByRole("button", { name: /Anonymize text/ }));
+    const token = screen.getByLabelText("Vault token") as HTMLInputElement;
+    await waitFor(() => expect(token.value).toBe("vlt_abc"));
+
+    vi.mocked(api.anonymize).mockResolvedValueOnce({ text: "Mail [EMAIL_1]", items: [], vault_token: null, expires_at: null });
+    await user.click(screen.getByRole("button", { name: /Anonymize text/ }));
+    await waitFor(() => expect(token.value).toBe(""));
+  });
 });

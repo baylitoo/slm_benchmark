@@ -106,6 +106,20 @@ def test_restore_matches_word_tokens_as_whole_words() -> None:
     assert restore("York and New Yorker", {"York": "Leeds"}) == ("Leeds and New Yorker", 1)
 
 
+def test_placeholder_skips_tokens_already_in_source() -> None:
+    result = anonymize_text("[EMAIL_1] jane@acme.fr", tenant_id="acme")
+    assert result.text == "[EMAIL_1] [EMAIL_2]"
+    assert restore(result.text, result.mapping)[0] == "[EMAIL_1] jane@acme.fr"
+
+
+@pytest.mark.parametrize("op", ["hash", "pseudonymize"])
+def test_word_adjacent_spans_round_trip(encryption_key: None, op: str) -> None:
+    text = "Call+33 6 12 34 56 78now"
+    result = anonymize_text(text, tenant_id="acme", default_operator=OperatorConfig(op=op))
+    assert result.items
+    assert restore(result.text, result.mapping) == (text, 1)
+
+
 def test_restore_is_single_pass() -> None:
     # A restored value that looks like another token must not be re-replaced.
     text, count = restore("[A_1] and [A_10]", {"[A_1]": "[A_10]", "[A_10]": "x"})
@@ -165,6 +179,20 @@ def test_api_anonymize_then_deanonymize_llm_output(encryption_key: None) -> None
     }
     missing = client.post("/v1/security/deanonymize", json={"text": "x", "vault_token": "vlt_nope"})
     assert missing.status_code == 404
+
+
+def test_api_restores_output_longer_than_the_input_limit(encryption_key: None) -> None:
+    from docie_bench.api import app
+
+    client = TestClient(app)
+    text = " " * 199_994 + "a@b.fr"
+    body = client.post("/v1/security/anonymize", json={"text": text, "reversible": True}).json()
+    assert len(body["text"]) > 200_000
+    restored = client.post(
+        "/v1/security/deanonymize", json={"text": body["text"], "vault_token": body["vault_token"]}
+    )
+    assert restored.status_code == 200, restored.text
+    assert restored.json()["text"] == text
 
 
 def test_api_reversible_without_encryption_key_is_503(no_encryption_key: None) -> None:
