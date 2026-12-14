@@ -209,6 +209,9 @@ class RepoSignals:
     # From the GGUF header, when hf_hub read it (see read_gguf_decision_type).
     gguf_decision_type: str | None = None
     gguf_header_read: bool = False
+    # config.json ``architectures`` (``DebertaV2ForSequenceClassification``):
+    # the head, which ``arch`` (the model_type) does not carry.
+    architectures: tuple[str, ...] = ()
 
 
 def _is_gliformer(signals: RepoSignals) -> bool:
@@ -258,6 +261,39 @@ DECISION_RUNTIME_NOTE = (
     "--ubatch-size 4096, since some (laya, clef, lfm2-d1-omni) evaluate the "
     "whole prompt in one batch."
 )
+
+
+def _text_classifier_backend(signals: RepoSignals, *, has_gguf: bool) -> str | None:
+    """``gliclass`` / ``classifier`` for a safetensors text classifier the encoder
+    server can load (Prompt Guard 2, ProtectAI's prompt-injection DeBERTa,
+    GLiClass), else None.
+
+    A fixed-head classifier needs the ``*ForSequenceClassification`` head in
+    config.json, or an encoder backbone tagged ``text-classification``. GGUF
+    repos stay with the decision path (llama.cpp serves those), and cross-encoder
+    rerankers, which carry the same head, keep their family.
+    """
+    if has_gguf or signals.gguf_decision_type:
+        return None
+    tag_set = {str(t).strip().lower() for t in signals.tags or ()}
+    if DECISION_HUB_TAG in tag_set:
+        return None
+    if (
+        "gliclass" in signals.arch
+        or (signals.library_name or "").strip().lower() == "gliclass"
+        or any(a.lower().startswith("gliclass") for a in signals.architectures)
+    ):
+        return "gliclass"
+    if _reranker_confidence(signals) is not None or _multi_vector_confidence(signals):
+        return None
+    if any(a.endswith("ForSequenceClassification") for a in signals.architectures):
+        return "classifier"
+    if signals.arch in ENCODER_ARCHS and signals.pipeline_tag == "text-classification":
+        return "classifier"
+    return None
+
+
+TEXT_CLASSIFIER_FAMILIES = {"classifier": "encoder_classifier", "gliclass": "encoder_gliclass"}
 
 
 def _decision_confidence(signals: RepoSignals) -> Confidence | None:
@@ -422,6 +458,7 @@ def resolve_family(
     library_name: str | None = None,
     gguf_decision_type: str | None = None,
     gguf_header_read: bool = False,
+    architectures: tuple[str, ...] = (),
 ) -> SupportVerdict:
     """Map a detected architecture (+ repo shape) to a family and a verdict.
 
@@ -446,6 +483,7 @@ def resolve_family(
         library_name=library_name,
         gguf_decision_type=gguf_decision_type,
         gguf_header_read=gguf_header_read,
+        architectures=tuple(architectures),
     )
 
     # EmbeddingGemma 2 has optional media towers upstream, but our embeddings
@@ -491,6 +529,19 @@ def resolve_family(
     if _is_gliformer(signals):
         return SupportVerdict(
             "supported", "encoder_gliformer", "GLiFormer analyzer (library_name=gliformer)"
+        )
+
+    # Text classifiers share encoder backbones with decision models and, for
+    # GLiClass, would otherwise fall to the transformers last resort. Both are
+    # served by the encoder runtime.
+    classifier_backend = _text_classifier_backend(signals, has_gguf=has_gguf)
+    if classifier_backend is not None:
+        classifier_family = TEXT_CLASSIFIER_FAMILIES[classifier_backend]
+        return SupportVerdict(
+            "supported",
+            classifier_family,
+            f"text classifier ({architecture!r}) → {classifier_family} (encoder runtime, "
+            f"--backend {classifier_backend})",
         )
 
     # Decision models before every arch-based branch: Kev and lev report
