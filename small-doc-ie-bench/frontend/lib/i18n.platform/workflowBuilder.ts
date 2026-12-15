@@ -95,8 +95,8 @@ export const FR_WORKFLOW_BUILDER: Record<string, string> = {
   "Workflow input": "Entrée du workflow",
   "Declare the fields a run receives.": "Déclarez les champs que reçoit une exécution.",
   "Sticky note": "Note",
-  "Branch: add two steps after the same step. Merge: link several steps into one. Condition: set “Only if” on a step.":
-    "Branche : ajoutez deux étapes après la même étape. Fusion : reliez plusieurs étapes à une seule. Condition : renseignez « Seulement si » sur une étape.",
+  "Branch: add a Condition and link each of its branches. Parallel: add two steps after the same step. Merge: link several steps into one.":
+    "Branche : ajoutez une Condition et reliez chacune de ses branches. Parallèle : ajoutez deux étapes après la même étape. Fusion : reliez plusieurs étapes à une seule.",
 
   // Canvas
   "Workflow canvas": "Canevas du workflow",
@@ -361,4 +361,61 @@ export const FR_WORKFLOW_BUILDER: Record<string, string> = {
   "HTTP status of the response.": "Statut HTTP de la réponse.",
   "Response body (JSON when it parses, else text).":
     "Corps de la réponse (JSON s'il est lisible, sinon texte).",
+
+  // Canvas v2: trigger node, condition branches, delay
+  Canvas: "Canevas",
+  Zoom: "Zoom",
+  "{kind} +{count}": "{kind} +{count}",
+  "Add a step on branch {branch} of {step}": "Ajouter une étape sur la branche {branch} de {step}",
+  Condition: "Condition",
+  Delay: "Délai",
+  Deliver: "Livrer",
+  "Send the run down the first branch whose expression holds.":
+    "Oriente l'exécution vers la première branche dont l'expression est vraie.",
+  "Wait before the steps that follow.": "Attend avant les étapes suivantes.",
+  "Send results through a saved connector: webhook, S3 bucket or email.":
+    "Envoie les résultats via un connecteur enregistré : webhook, bucket S3 ou e-mail.",
+  "Tried in order; the first expression that holds wins.":
+    "Évaluées dans l'ordre ; la première expression vraie l'emporte.",
+  "Name of the branch taken when no expression holds.":
+    "Nom de la branche prise quand aucune expression n'est vraie.",
+  "How long to wait: 30s, 15m, 2h or 3d.": "Durée de l'attente : 30s, 15m, 2h ou 3d.",
+  "Name of the branch that was taken.": "Nom de la branche prise.",
+  "The wait, as written.": "L'attente, telle qu'écrite.",
+  "The wait in seconds.": "L'attente en secondes.",
+  Branches: "Branches",
+  "Branch name": "Nom de la branche",
+  "Remove branch": "Supprimer la branche",
+  "Add branch": "Ajouter une branche",
+  "Branch of {step}": "Branche de {step}",
+  "The step runs only when the condition takes this branch.":
+    "L'étape ne s'exécute que si la condition prend cette branche.",
+  "Any branch": "Toutes les branches",
+  "{branch} (removed)": "{branch} (supprimée)",
+  "Shown on the trigger node.": "Affiché sur le nœud déclencheur.",
+  "Input example": "Exemple de valeur",
+  "Example value (shown on the trigger node)": "Valeur d'exemple (affichée sur le nœud déclencheur)",
+  "Waits {duration}.": "Attend {duration}.",
+  "“{step}” needs at least one branch.": "« {step} » a besoin d'au moins une branche.",
+  "The default branch of “{step}” needs a name made of letters, digits, spaces, dashes and underscores.":
+    "La branche par défaut de « {step} » doit avoir un nom fait de lettres, chiffres, espaces, tirets et underscores.",
+  "A branch of “{step}” needs a name made of letters, digits, spaces, dashes and underscores.":
+    "Une branche de « {step} » doit avoir un nom fait de lettres, chiffres, espaces, tirets et underscores.",
+  "“{step}” has two branches named “{branch}”.": "« {step} » a deux branches nommées « {branch} ».",
+  "Branch “{branch}” of “{step}” needs an expression.":
+    "La branche « {branch} » de « {step} » a besoin d'une expression.",
+  "The expression of branch “{branch}” of “{step}” must reference a value, such as {{input.plan}} == pro.":
+    "L'expression de la branche « {branch} » de « {step} » doit référencer une valeur, par exemple {{input.plan}} == pro.",
+  "“{step}” is on branch “{branch}” of “{condition}”, which no longer exists.":
+    "« {step} » est sur la branche « {branch} » de « {condition} », qui n'existe plus.",
+  "“{step}” needs a duration such as 30s, 15m, 2h or 3d.":
+    "« {step} » a besoin d'une durée comme 30s, 15m, 2h ou 3d.",
+  "Skipped: its branch was not taken.": "Ignorée : sa branche n'a pas été prise.",
+  "Previewing a proposal": "Aperçu d'une proposition",
+  "The canvas shows the proposed workflow. Nothing is changed until you apply it.":
+    "Le canevas montre le workflow proposé. Rien n'est modifié tant que vous ne l'appliquez pas.",
+  Apply: "Appliquer",
+  Assistant: "Assistant",
+  "Default branch": "Branche par défaut",
+  "Simulated: the test did not wait.": "Simulée : le test n'a pas attendu.",
 };

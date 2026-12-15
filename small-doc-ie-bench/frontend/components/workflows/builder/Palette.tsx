@@ -6,7 +6,16 @@ import type { StepKindInfo, WorkflowStepKind } from "@/lib/api/workflows";
 import { cn } from "@/lib/cn";
 import { useI18n } from "@/lib/i18n";
 import { TextInput } from "../../ui";
-import { GROUP_LABELS, GROUP_ORDER, StartIcon, groupOf, kindIcon } from "./kinds";
+import {
+  GROUP_LABELS,
+  GROUP_ORDER,
+  StartIcon,
+  TRIGGER_TONE,
+  groupOf,
+  kindIcon,
+  toneOf,
+} from "./kinds";
+import { IconTile } from "./StepCard";
 
 export const STEP_DRAG_TYPE = "application/x-adbi-workflow-step";
 
@@ -58,12 +67,12 @@ function StepEntry({
       title={t(info.description)}
       aria-label={t("Add step: {label}", { label: t(info.label) })}
       className={cn(
-        "flex w-full select-none items-start gap-2 rounded border border-transparent px-2 text-left transition hover:border-border hover:bg-muted focus-visible:border-accent focus-visible:outline-none",
+        "flex w-full select-none items-center gap-2 rounded border border-transparent px-2 text-left transition hover:border-border hover:bg-muted focus-visible:border-accent focus-visible:outline-none",
         compact ? "py-1" : "py-1.5",
         draggable ? "cursor-grab active:cursor-grabbing" : "cursor-pointer",
       )}
     >
-      <Icon className="mt-0.5 h-4 w-4 shrink-0 text-accent" />
+      <IconTile icon={Icon} tone={toneOf(info)} size={compact ? 20 : 24} />
       <span className="min-w-0 flex-1">
         <span className="flex items-center gap-1 text-xs font-medium text-foreground">
           <span className="truncate">{t(info.label)}</span>
@@ -130,9 +139,9 @@ export function Palette({
             <button
               type="button"
               onClick={onSelectStart}
-              className="flex w-full items-start gap-2 rounded border border-transparent px-2 py-1.5 text-left transition hover:border-border hover:bg-muted"
+              className="flex w-full items-center gap-2 rounded border border-transparent px-2 py-1.5 text-left transition hover:border-border hover:bg-muted"
             >
-              <StartIcon className="mt-0.5 h-4 w-4 shrink-0 text-accent" />
+              <IconTile icon={StartIcon} tone={TRIGGER_TONE} />
               <span className="min-w-0 flex-1">
                 <span className="block text-xs font-medium text-foreground">
                   {t("Workflow input")}
@@ -154,10 +163,10 @@ export function Palette({
         ))}
         {showStatic("Sticky note") && (
           <>
-            <GroupTitle>Logic</GroupTitle>
+            <GroupTitle>Canvas</GroupTitle>
             <p className="px-2 pb-1 text-[11px] leading-4 text-muted-foreground">
               {t(
-                "Branch: add two steps after the same step. Merge: link several steps into one. Condition: set “Only if” on a step.",
+                "Branch: add a Condition and link each of its branches. Parallel: add two steps after the same step. Merge: link several steps into one.",
               )}
             </p>
             <button

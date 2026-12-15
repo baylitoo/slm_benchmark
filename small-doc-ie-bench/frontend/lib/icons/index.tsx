@@ -10,6 +10,7 @@ import {
   ArrowRight as PhArrowRight,
   ArrowSquareOut as PhArrowSquareOut,
   ArrowUUpLeft as PhArrowUUpLeft,
+  ArrowUpRight as PhArrowUpRight,
   ArrowUp as PhArrowUp,
   ArrowsClockwise as PhArrowsClockwise,
   ArrowsSplit as PhArrowsSplit,
@@ -42,6 +43,7 @@ import {
   Columns as PhColumns,
   Compass as PhCompass,
   Copy as PhCopy,
+  CornersOut as PhCornersOut,
   Cpu as PhCpu,
   Cube as PhCube,
   Database as PhDatabase,
@@ -167,6 +169,7 @@ export const ArrowDown = wrap(PhArrowDown, "ArrowDown");
 export const ArrowLeft = wrap(PhArrowLeft, "ArrowLeft");
 export const ArrowRight = wrap(PhArrowRight, "ArrowRight");
 export const ArrowUp = wrap(PhArrowUp, "ArrowUp");
+export const ArrowUpRight = wrap(PhArrowUpRight, "ArrowUpRight");
 export const BadgeCheck = wrap(PhSealCheck, "BadgeCheck");
 export const Ban = wrap(PhProhibit, "Ban");
 export const BarChart3 = wrap(PhChartBar, "BarChart3");
@@ -240,6 +243,7 @@ export const ListOrdered = wrap(PhListNumbers, "ListOrdered");
 export const ListTree = wrap(PhTreeStructure, "ListTree");
 export const Loader2 = wrap(PhCircleNotch, "Loader2");
 export const Lock = wrap(PhLock, "Lock");
+export const Maximize = wrap(PhCornersOut, "Maximize");
 export const LogIn = wrap(PhSignIn, "LogIn");
 export const LogOut = wrap(PhSignOut, "LogOut");
 export const Mail = wrap(PhEnvelope, "Mail");

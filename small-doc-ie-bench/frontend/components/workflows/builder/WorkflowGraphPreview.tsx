@@ -1,11 +1,20 @@
 "use client";
 
 import { useMemo } from "react";
+import type { StepKindInfo } from "@/lib/api/workflows";
 import { cn } from "@/lib/cn";
 import { useI18n } from "@/lib/i18n";
-import { StatusDot } from "../../ui";
-import { edgePath, edgesOf, fromSpec, layoutGraph, START, type NodeRunStatus } from "./graph";
-import { RUN_STATUS_LABEL, RUN_STATUS_TONE, kindIcon } from "./kinds";
+import {
+  edgesOf,
+  fromSpec,
+  isDimmed,
+  layoutGraph,
+  START,
+  stepPath,
+  type NodeRunStatus,
+} from "./graph";
+import { RUN_STATUS_LABEL, kindIcon, toneOf } from "./kinds";
+import { IconTile, StatusRing } from "./StepCard";
 
 export interface PreviewStep {
   id: string;
@@ -18,19 +27,23 @@ const W = 168;
 const H = 36;
 
 /**
- * A compact, read-only, top-down drawing of a workflow: one small card per
- * step, laid out by the Builder's layout. Takes a spec's steps as they are
- * saved (a step without `needs` follows the one before it); `statuses` tints
- * the steps of a run.
+ * A compact, read-only, top-down drawing of a workflow: one small node per
+ * step, laid out by the Builder's layout and drawn like the canvas. Takes a
+ * spec's steps as they are saved (a step without `needs` follows the one
+ * before it); `statuses` shows a run: its ring on each step, and the steps it
+ * did not reach receding.
  */
 export function WorkflowGraphPreview({
   steps,
   statuses,
   className,
+  catalog,
 }: {
   steps: PreviewStep[];
   statuses?: Record<string, NodeRunStatus>;
   className?: string;
+  /** The step catalog, when the caller has it: gives each step its catalog hue. */
+  catalog?: StepKindInfo[];
 }) {
   const { t } = useI18n();
   const { nodes, layout, edges } = useMemo(() => {
@@ -53,16 +66,20 @@ export function WorkflowGraphPreview({
 
   if (nodes.length === 0) return null;
   const pad = 4;
+  const dimmed = (id: string) => {
+    const status = statuses?.[id];
+    return !!status && isDimmed({ status });
+  };
 
   return (
     <div
       role="img"
       aria-label={t("Workflow graph: {steps}", { steps: nodes.map((n) => n.id).join(", ") })}
-      className={cn("relative shrink-0", className)}
+      className={cn("workflow-canvas relative shrink-0", className)}
       style={{ width: layout.width + pad * 2, height: layout.height + pad * 2 }}
     >
       <svg
-        className="pointer-events-none absolute inset-0 text-border"
+        className="pointer-events-none absolute inset-0"
         width={layout.width + pad * 2}
         height={layout.height + pad * 2}
         aria-hidden
@@ -71,46 +88,53 @@ export function WorkflowGraphPreview({
           const a = layout.nodes[edge.source];
           const b = layout.nodes[edge.target];
           if (!a || !b) return null;
-          const d = edgePath(
+          const route = layout.routes[edge.id];
+          const { d } = stepPath(
             { x: a.x + W / 2 + pad, y: a.y + H + pad },
             { x: b.x + W / 2 + pad, y: b.y + pad },
-            layout.routes[edge.id] && {
-              waypoints: layout.routes[edge.id].waypoints.map((w) => ({
+            route && {
+              waypoints: route.waypoints.map((w) => ({
                 in: { x: w.in.x + pad, y: w.in.y + pad },
                 out: { x: w.out.x + pad, y: w.out.y + pad },
               })),
             },
             false,
+            { radius: 6 },
           );
-          const conditional = !!nodes.find((n) => n.id === edge.target)?.when;
+          const target = nodes.find((n) => n.id === edge.target);
           return (
             <path
               key={edge.id}
               d={d}
               fill="none"
-              stroke="currentColor"
-              strokeWidth={1.5}
-              strokeDasharray={conditional ? "4 3" : undefined}
+              stroke="rgb(var(--wf-edge))"
+              strokeWidth={1.25}
+              strokeDasharray={target?.when ? "4 3" : undefined}
+              opacity={dimmed(edge.target) || dimmed(edge.source) ? 0.38 : 1}
             />
           );
         })}
       </svg>
       {nodes.map((node) => {
         const at = layout.nodes[node.id];
-        const Icon = kindIcon(node.kind);
         const status = statuses?.[node.id];
         return (
           <div
             key={node.id}
             title={status ? `${node.id} · ${t(RUN_STATUS_LABEL[status])}` : node.id}
-            className="absolute flex items-center gap-1.5 rounded border border-border bg-card px-2"
+            data-dimmed={dimmed(node.id) || undefined}
+            className={cn(
+              "wf-node absolute flex items-center gap-2 px-2",
+              dimmed(node.id) && "wf-dimmed",
+            )}
             style={{ left: at.x + pad, top: at.y + pad, width: W, height: H }}
           >
-            <Icon className="h-3.5 w-3.5 shrink-0 text-accent" />
-            <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-foreground">
-              {node.id}
-            </span>
-            {status && <StatusDot tone={RUN_STATUS_TONE[status]} pulse={status === "running"} />}
+            <IconTile icon={kindIcon(node.kind)} tone={toneOf(
+                catalog?.find((c) => c.kind === node.kind),
+                node.kind,
+              )} size={20} />
+            <span className="min-w-0 flex-1 truncate text-xs font-semibold">{node.id}</span>
+            {status && <StatusRing status={status} size={14} />}
           </div>
         );
       })}

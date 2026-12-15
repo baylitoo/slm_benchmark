@@ -10,10 +10,29 @@ from pydantic import BaseModel, Field
 
 from docie_bench.platform.workflows.contracts import STEP_KINDS
 
-ParamType = Literal["string", "text", "template", "integer", "boolean", "select", "string_list"]
+ParamType = Literal[
+    "string",
+    "text",
+    "template",
+    "integer",
+    "boolean",
+    "select",
+    "string_list",
+    "branches",  # [{"name": ..., "when": <condition>}], see logic_steps
+    "duration",  # "30s", "15m", "2h", "3d"
+]
 # Which list the Builder offers for a string param (free text stays allowed).
 ParamPicker = Literal["model", "schema", "agent", "connector"]
-PaletteGroup = Literal["documents", "security", "models", "output"]
+PaletteGroup = Literal["documents", "security", "models", "output", "logic"]
+# Hue of the step's icon on the canvas.
+Tone = Literal["orange", "violet", "blue", "teal", "rose", "amber"]
+GROUP_TONES: dict[str, Tone] = {
+    "documents": "blue",
+    "security": "amber",
+    "models": "teal",
+    "output": "rose",
+    "logic": "violet",
+}
 
 
 class StepParam(BaseModel):
@@ -37,10 +56,12 @@ class StepOutput(BaseModel):
 class StepKindInfo(BaseModel):
     kind: str
     label: str
-    category: Literal["documents", "security", "inference", "integration"]
+    category: Literal["documents", "security", "inference", "integration", "logic"]
     description: str
     params: list[StepParam]
     group: PaletteGroup = "documents"
+    # Defaults to the group's tone.
+    tone: Tone | None = None
     outputs: list[StepOutput] = Field(default_factory=list)
     # The step sends data outside the platform (or may, for an agent with tools).
     writes_external: bool = False
@@ -291,7 +312,53 @@ STEP_CATALOG: list[StepKindInfo] = [
         ],
         writes_external=True,
     ),
+    StepKindInfo(
+        kind="condition",
+        label="Condition",
+        category="logic",
+        description="Send the run down the first branch whose expression holds.",
+        params=[
+            _p(
+                "branches",
+                "branches",
+                "Tried in order; the first expression that holds wins.",
+                required=True,
+                default=[{"name": "yes", "when": ""}],
+            ),
+            _p(
+                "default",
+                "string",
+                "Name of the branch taken when no expression holds.",
+                default="else",
+            ),
+        ],
+        group="logic",
+        outputs=[_o("branch", "string", "Name of the branch that was taken.")],
+    ),
+    StepKindInfo(
+        kind="delay",
+        label="Delay",
+        category="logic",
+        description="Wait before the steps that follow.",
+        params=[
+            _p(
+                "duration",
+                "duration",
+                "How long to wait: 30s, 15m, 2h or 3d.",
+                required=True,
+                default="1h",
+            ),
+        ],
+        group="logic",
+        tone="amber",
+        outputs=[
+            _o("duration", "string", "The wait, as written."),
+            _o("seconds", "number", "The wait in seconds."),
+        ],
+    ),
 ]
+for _info in STEP_CATALOG:
+    _info.tone = _info.tone or GROUP_TONES[_info.group]
 
 STEPS_BY_KIND: dict[str, StepKindInfo] = {info.kind: info for info in STEP_CATALOG}
 assert set(STEPS_BY_KIND) == set(STEP_KINDS), "step catalog out of sync with STEP_KINDS"

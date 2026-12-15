@@ -29,6 +29,8 @@ STEP_KINDS = (
     "agent",  # /v1/agents/{name}
     "http",  # outbound webhook
     "deliver",  # send results through a saved connector (webhook, S3, email)
+    "condition",  # pick the first branch whose expression holds
+    "delay",  # wait before the steps that follow
 )
 StepKind = Literal[
     "parse",
@@ -42,6 +44,8 @@ StepKind = Literal[
     "agent",
     "http",
     "deliver",
+    "condition",
+    "delay",
 ]
 
 

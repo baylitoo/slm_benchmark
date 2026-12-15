@@ -22,6 +22,8 @@ export interface InputField {
   type: InputType;
   required?: boolean;
   description?: string;
+  /** A sample value, shown on the trigger node. */
+  example?: string;
 }
 
 export interface XY {
@@ -38,14 +40,28 @@ export interface NoteItem {
   h: number;
 }
 
+/** The branch of a condition step that a step sits on. */
+export interface BranchLink {
+  /** Id of the condition step; always one of the step's `needs`. */
+  of: string;
+  name: string;
+}
+
+export interface BranchSpec {
+  name: string;
+  when: string;
+}
+
 export interface BuilderStep {
   id: string;
   kind: WorkflowStepKind;
   params: Record<string, unknown>;
   /** Always explicit in the editor: [] is a root (runs right after Start). */
   needs: string[];
-  /** "" means unconditional. */
+  /** "" means unconditional. Never holds the branch test: that is `branch`. */
   when: string;
+  /** Saved as `when: {{steps.<of>.output.branch}} == <name>`. */
+  branch?: BranchLink | null;
 }
 
 export interface BuilderDoc {
@@ -58,6 +74,8 @@ export interface BuilderDoc {
   /** Only nodes the user placed by hand; everything else follows the layout. */
   positions: Record<string, XY>;
   autoLayout: boolean;
+  /** Display names of nodes (step ids, START) that differ from their id. */
+  labels?: Record<string, string>;
 }
 
 /** What `WorkflowSpec.layout` holds. */
@@ -67,6 +85,7 @@ export interface BuilderLayout {
   inputs: InputField[];
   notes: NoteItem[];
   positions: Record<string, XY>;
+  labels?: Record<string, string>;
 }
 
 export const STEP_ID_RE = /^[a-z][a-z0-9_]{0,39}$/;
@@ -117,6 +136,7 @@ function parseLayout(raw: unknown): Omit<BuilderLayout, "version"> {
           ...(typeof f.description === "string" && f.description
             ? { description: f.description }
             : {}),
+          ...(typeof f.example === "string" && f.example ? { example: f.example } : {}),
         }))
     : [];
   const notes: NoteItem[] = Array.isArray(layout.notes)
@@ -137,7 +157,103 @@ function parseLayout(raw: unknown): Omit<BuilderLayout, "version"> {
       if (isXY(value)) positions[id] = { x: value.x, y: value.y };
     }
   }
-  return { auto: layout.auto !== false, inputs, notes, positions };
+  const labels: Record<string, string> = {};
+  if (isRecord(layout.labels)) {
+    for (const [id, value] of Object.entries(layout.labels)) {
+      if (typeof value === "string" && value.trim()) labels[id] = value.trim();
+    }
+  }
+  return { auto: layout.auto !== false, inputs, notes, positions, labels };
+}
+
+// ---------------------------------------------------------------------------
+// Names, condition branches, delays
+// ---------------------------------------------------------------------------
+
+/** `send_welcome_mail` as "Send welcome mail". */
+export function humanizeId(id: string): string {
+  const text = id.replace(/_+/g, " ").trim();
+  return text ? text[0].toUpperCase() + text.slice(1) : id;
+}
+
+/** The name a node shows: its label, else its id made readable. */
+export function titleOf(doc: Pick<BuilderDoc, "labels">, id: string): string {
+  return doc.labels?.[id] ?? (id === START ? "Start" : humanizeId(id));
+}
+
+/** Sets a node's display name; a name that says no more than the id is dropped. */
+export function setLabel(doc: BuilderDoc, id: string, label: string): BuilderDoc {
+  const labels = { ...(doc.labels ?? {}) };
+  const text = label.trim();
+  if (!text || text === id || (id !== START && text === humanizeId(id))) delete labels[id];
+  else labels[id] = text.slice(0, 80);
+  return labels[id] === doc.labels?.[id] ? doc : { ...doc, labels };
+}
+
+export const DEFAULT_BRANCH = "else";
+export const BRANCH_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9 _-]{0,39}$/;
+export const DURATION_RE = /^(?:\s*\d+(?:\.\d+)?\s*[smhd])+\s*$/i;
+const BARE_WORD_RE = /^[A-Za-z_][A-Za-z0-9_-]*$/;
+const CONDITION_WORDS = ["and", "or", "not", "in", "true", "false", "null", "none"];
+const BRANCH_WHEN_RE =
+  /^\{\{\s*steps\.([A-Za-z0-9_-]+)\.output\.branch\s*\}\}\s*==\s*(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'|([A-Za-z0-9_][A-Za-z0-9_-]*))\s*(?:and\s*\(([\s\S]*)\)\s*)?$/;
+
+export function isCondition(step: Pick<BuilderStep, "kind"> | undefined): boolean {
+  return step?.kind === "condition";
+}
+
+/** The branches a condition step declares, in the order they are tried. */
+export function branchesOf(step: Pick<BuilderStep, "params">): BranchSpec[] {
+  const raw = step.params.branches;
+  if (!Array.isArray(raw)) return [];
+  return raw.filter(isRecord).map((b) => ({
+    name: typeof b.name === "string" ? b.name : "",
+    when: typeof b.when === "string" ? b.when : "",
+  }));
+}
+
+export function defaultBranchOf(step: Pick<BuilderStep, "params">): string {
+  const name = step.params.default;
+  return typeof name === "string" && name.trim() ? name.trim() : DEFAULT_BRANCH;
+}
+
+/** Every branch a condition step can take, the default one last. */
+export function branchNames(step: Pick<BuilderStep, "params">): string[] {
+  return [...branchesOf(step).map((b) => b.name.trim()), defaultBranchOf(step)];
+}
+
+/** The `when` that puts a step on a branch. */
+export function branchWhen(link: BranchLink): string {
+  const bare = BARE_WORD_RE.test(link.name) && !CONDITION_WORDS.includes(link.name.toLowerCase());
+  return `{{steps.${link.of}.output.branch}} == ${bare ? link.name : JSON.stringify(link.name)}`;
+}
+
+/** Reads a `when` written by `branchWhen`, with the free condition that may follow it. */
+export function parseBranchWhen(when: string): (BranchLink & { rest: string }) | null {
+  const m = BRANCH_WHEN_RE.exec(when.trim());
+  if (!m) return null;
+  const quoted = m[2] ?? m[3];
+  const name = quoted !== undefined ? quoted.replace(/\\(.)/g, "$1") : m[4];
+  return { of: m[1], name, rest: (m[5] ?? "").trim() };
+}
+
+/** The `when` saved for a step: its branch test, then its own condition. */
+export function savedWhen(step: Pick<BuilderStep, "when" | "branch">): string {
+  const own = step.when.trim();
+  if (!step.branch) return own;
+  const test = branchWhen(step.branch);
+  return own ? `${test} and (${own})` : test;
+}
+
+/** Seconds in "30s", "15m", "2h", "3d" or "1h 30m"; null when it is not a duration. */
+export function durationSeconds(text: string): number | null {
+  if (!DURATION_RE.test(text)) return null;
+  const unit: Record<string, number> = { s: 1, m: 60, h: 3600, d: 86400 };
+  let total = 0;
+  for (const m of text.matchAll(/(\d+(?:\.\d+)?)\s*([smhd])/gi)) {
+    total += Number(m[1]) * unit[m[2].toLowerCase()];
+  }
+  return total > 0 ? total : null;
 }
 
 /** Field names used as `{{input.<name>}}` anywhere in the steps, in first-use order. */
@@ -180,9 +296,19 @@ export function fromSpec(spec: Partial<WorkflowDefinitionInput>): BuilderDoc {
     });
     previous = raw.id;
   }
+  for (const step of steps) {
+    const link = step.when ? parseBranchWhen(step.when) : null;
+    if (!link || !step.needs.includes(link.of)) continue;
+    if (!isCondition(steps.find((s) => s.id === link.of))) continue;
+    step.branch = { of: link.of, name: link.name };
+    step.when = link.rest;
+  }
   const layout = parseLayout(spec.layout);
   const ids = new Set(steps.map((s) => s.id));
   const hasLayout = isRecord(spec.layout);
+  const labels = Object.fromEntries(
+    Object.entries(layout.labels ?? {}).filter(([id]) => ids.has(id) || id === START),
+  );
   return {
     name: spec.name ?? "",
     description: spec.description ?? "",
@@ -199,6 +325,7 @@ export function fromSpec(spec: Partial<WorkflowDefinitionInput>): BuilderDoc {
       Object.entries(layout.positions).filter(([id]) => ids.has(id) || id === START),
     ),
     autoLayout: layout.auto,
+    ...(Object.keys(labels).length ? { labels } : {}),
   };
 }
 
@@ -223,7 +350,7 @@ export function toSpec(doc: BuilderDoc): WorkflowDefinitionInput {
       kind: step.kind,
       params: cleanParams(step.params),
       needs: [...step.needs],
-      ...(step.when.trim() ? { when: step.when.trim() } : {}),
+      ...(savedWhen(step) ? { when: savedWhen(step) } : {}),
     };
   });
   const layout: BuilderLayout = {
@@ -232,6 +359,7 @@ export function toSpec(doc: BuilderDoc): WorkflowDefinitionInput {
     inputs: doc.inputs,
     notes: doc.notes,
     positions: doc.positions,
+    ...(Object.keys(doc.labels ?? {}).length ? { labels: doc.labels } : {}),
   };
   return {
     name: doc.name.trim(),
@@ -336,6 +464,8 @@ export interface GraphEdge {
   id: string;
   source: string;
   target: string;
+  /** The branch of the source condition this edge leaves from. */
+  branch?: string;
 }
 
 export function edgeId(source: string, target: string): string {
@@ -343,7 +473,7 @@ export function edgeId(source: string, target: string): string {
 }
 
 /** The edges drawn on the canvas. Start -> root edges are derived from `needs: []`, never stored. */
-export function edgesOf(steps: NeedsOnly[]): GraphEdge[] {
+export function edgesOf(steps: (NeedsOnly & Pick<BuilderStep, "branch">)[]): GraphEdge[] {
   const ids = new Set(steps.map((s) => s.id));
   const edges: GraphEdge[] = [];
   for (const step of steps) {
@@ -352,7 +482,12 @@ export function edgesOf(steps: NeedsOnly[]): GraphEdge[] {
       edges.push({ id: edgeId(START, step.id), source: START, target: step.id });
     }
     for (const need of needs) {
-      edges.push({ id: edgeId(need, step.id), source: need, target: step.id });
+      edges.push({
+        id: edgeId(need, step.id),
+        source: need,
+        target: step.id,
+        ...(step.branch?.of === need ? { branch: step.branch.name } : {}),
+      });
     }
   }
   return edges;
@@ -386,7 +521,11 @@ export function updateStep(
   id: string,
   patch: Partial<Pick<BuilderStep, "params" | "when" | "needs">>,
 ): BuilderDoc {
-  return replaceStep(doc, id, (s) => ({ ...s, ...patch }));
+  return replaceStep(doc, id, (s) => {
+    const next = { ...s, ...patch };
+    // A step that no longer waits for its condition is no longer on its branch.
+    return next.branch && !next.needs.includes(next.branch.of) ? { ...next, branch: null } : next;
+  });
 }
 
 export function setParam(doc: BuilderDoc, id: string, name: string, value: unknown): BuilderDoc {
@@ -396,6 +535,8 @@ export function setParam(doc: BuilderDoc, id: string, name: string, value: unkno
 export interface AddStepOptions {
   /** Wire the new step after this node (a step id or START). */
   after?: string;
+  /** With `after` naming a condition step: the branch the new step sits on. */
+  branch?: string;
   /** Insert the new step in the middle of this edge. */
   onEdge?: { source: string; target: string };
   /** Where the node was dropped; kept only when the layout is manual. */
@@ -426,19 +567,55 @@ export function addStep(
   const upstream = options.onEdge ? options.onEdge.source : options.after;
   const needs = upstream && upstream !== START ? [upstream] : [];
   const hasParam = (name: string) => info?.params.some((p) => p.name === name) ?? false;
-  if (needs.length && hasParam("input")) {
-    params.input = `{{steps.${needs[0]}.output}}`;
-  } else if (!needs.length) {
+  // Logic steps (condition, delay) carry no data: read the step before them.
+  const isLogic = (stepKind: string) => {
+    const found = catalog.find((c) => c.kind === stepKind);
+    return found?.group === "logic" || found?.category === "logic";
+  };
+  let data = needs[0] as string | undefined;
+  for (let hops = 0; data !== undefined && hops <= doc.steps.length; hops++) {
+    const step = doc.steps.find((s) => s.id === data);
+    if (!step || !isLogic(step.kind)) break;
+    data = step.needs[0];
+  }
+  if (data !== undefined && hasParam("input")) {
+    params.input = `{{steps.${data}.output}}`;
+  } else if (data === undefined) {
     const file = doc.inputs.find((f) => f.type === "file");
     if (file && hasParam("document")) params.document = `{{input.${file.name}}}`;
   }
-  let steps: BuilderStep[] = [...doc.steps, { id, kind, params, needs, when: "" }];
+  const source = needs.length ? doc.steps.find((s) => s.id === needs[0]) : undefined;
+  const moved = options.onEdge
+    ? doc.steps.find((s) => s.id === options.onEdge!.target)?.branch
+    : undefined;
+  const free = source && isCondition(source) ? branchNames(source) : [];
+  const firstFree =
+    free.find((name) => !doc.steps.some((s) => s.branch?.of === source!.id && s.branch.name === name)) ??
+    free[0];
+  const branchName =
+    moved && moved.of === needs[0]
+      ? moved.name
+      : options.onEdge
+        ? undefined
+        : (options.branch ?? firstFree);
+  const branch: BranchLink | null =
+    source && isCondition(source) && branchName !== undefined
+      ? { of: source.id, name: branchName }
+      : null;
+  let steps: BuilderStep[] = [
+    ...doc.steps,
+    { id, kind, params, needs, when: "", ...(branch ? { branch } : {}) },
+  ];
   if (options.onEdge) {
-    const { source, target } = options.onEdge;
+    const { source: from, target } = options.onEdge;
     steps = steps.map((s) => {
       if (s.id !== target) return s;
-      const rest = s.needs.filter((n) => n !== source);
-      return { ...s, needs: source === START ? [id] : [...rest, id] };
+      const rest = s.needs.filter((n) => n !== from);
+      return {
+        ...s,
+        needs: from === START ? [id] : [...rest, id],
+        ...(s.branch?.of === from ? { branch: null } : {}),
+      };
     });
   }
   const positions =
@@ -463,6 +640,8 @@ export function removeSteps(doc: BuilderDoc, ids: string[]): BuilderDoc {
               needs: [...new Set(s.needs.flatMap((n) => (n === id ? gone.needs : [n])))].filter(
                 (n) => n !== s.id,
               ),
+              // It takes over the removed step's place on a branch, or leaves the removed condition's.
+              branch: (s.branch?.of === id ? null : s.branch) ?? gone.branch ?? null,
             }
           : s,
       );
@@ -470,7 +649,10 @@ export function removeSteps(doc: BuilderDoc, ids: string[]): BuilderDoc {
   const positions = Object.fromEntries(
     Object.entries(doc.positions).filter(([id]) => !ids.includes(id)),
   );
-  return { ...doc, steps, positions };
+  const labels = Object.fromEntries(
+    Object.entries(doc.labels ?? {}).filter(([id]) => !ids.includes(id)),
+  );
+  return { ...doc, steps, positions, ...(doc.labels ? { labels } : {}) };
 }
 
 function escapeRe(text: string): string {
@@ -515,30 +697,109 @@ export function renameStep(doc: BuilderDoc, from: string, to: string): BuilderDo
   const renames = new Map([[from, to]]);
   const steps = doc.steps.map((s) =>
     retargetRefs(
-      { ...s, id: s.id === from ? to : s.id, needs: s.needs.map((n) => (n === from ? to : n)) },
+      {
+        ...s,
+        id: s.id === from ? to : s.id,
+        needs: s.needs.map((n) => (n === from ? to : n)),
+        ...(s.branch?.of === from ? { branch: { ...s.branch, of: to } } : {}),
+      },
       renames,
     ),
   );
-  const positions = Object.fromEntries(
-    Object.entries(doc.positions).map(([id, p]) => [id === from ? to : id, p]),
-  );
-  return { ...doc, steps, positions };
+  const rekey = <T,>(map: Record<string, T>) =>
+    Object.fromEntries(Object.entries(map).map(([id, v]) => [id === from ? to : id, v]));
+  return {
+    ...doc,
+    steps,
+    positions: rekey(doc.positions),
+    ...(doc.labels ? { labels: rekey(doc.labels) } : {}),
+  };
 }
 
-/** Makes `target` wait for `source`. Connecting from Start makes it a root. Refuses loops. */
-export function connect(doc: BuilderDoc, source: string, target: string): BuilderDoc {
+/**
+ * Makes `target` wait for `source`. Connecting from Start makes it a root.
+ * From a condition step, `branch` puts the target on that branch (and moves it
+ * there if it was on another one). Refuses loops.
+ */
+export function connect(
+  doc: BuilderDoc,
+  source: string,
+  target: string,
+  branch?: string,
+): BuilderDoc {
   if (target === START || !doc.steps.some((s) => s.id === target)) return doc;
-  if (source === START) return replaceStep(doc, target, (s) => ({ ...s, needs: [] }));
-  if (!doc.steps.some((s) => s.id === source)) return doc;
+  if (source === START) {
+    return replaceStep(doc, target, (s) => ({ ...s, needs: [], branch: null }));
+  }
+  const from = doc.steps.find((s) => s.id === source);
+  if (!from) return doc;
   if (wouldCreateCycle(doc.steps, source, target)) return doc;
-  return replaceStep(doc, target, (s) =>
-    s.needs.includes(source) ? s : { ...s, needs: [...s.needs, source] },
-  );
+  const link = isCondition(from) && branch !== undefined ? { of: source, name: branch } : null;
+  return replaceStep(doc, target, (s) => {
+    const same = s.branch?.of === link?.of && s.branch?.name === link?.name;
+    if (s.needs.includes(source) && (!link || same)) return s;
+    return {
+      ...s,
+      needs: s.needs.includes(source) ? s.needs : [...s.needs, source],
+      ...(link ? { branch: link } : {}),
+    };
+  });
 }
 
 export function disconnect(doc: BuilderDoc, source: string, target: string): BuilderDoc {
   if (source === START) return doc;
-  return replaceStep(doc, target, (s) => ({ ...s, needs: s.needs.filter((n) => n !== source) }));
+  return replaceStep(doc, target, (s) => ({
+    ...s,
+    needs: s.needs.filter((n) => n !== source),
+    ...(s.branch?.of === source ? { branch: null } : {}),
+  }));
+}
+
+/** Puts a step on a branch of a condition it waits for, or on none (`null`). */
+export function setBranch(doc: BuilderDoc, id: string, link: BranchLink | null): BuilderDoc {
+  return replaceStep(doc, id, (s) =>
+    link && !s.needs.includes(link.of) ? s : { ...s, branch: link },
+  );
+}
+
+/**
+ * Replaces a condition step's branches. `renamed` maps old names to new ones
+ * (branches and the default alike): steps on a renamed branch follow it.
+ */
+export function setBranches(
+  doc: BuilderDoc,
+  id: string,
+  branches: BranchSpec[],
+  renamed: Record<string, string> = {},
+): BuilderDoc {
+  return {
+    ...doc,
+    steps: doc.steps.map((s) => {
+      if (s.id === id) return { ...s, params: { ...s.params, branches } };
+      if (s.branch?.of === id && Object.hasOwn(renamed, s.branch.name)) {
+        return { ...s, branch: { of: id, name: renamed[s.branch.name] } };
+      }
+      return s;
+    }),
+  };
+}
+
+/** Renames a condition step's default branch; steps on it follow. */
+export function setDefaultBranch(doc: BuilderDoc, id: string, name: string): BuilderDoc {
+  const step = doc.steps.find((s) => s.id === id);
+  if (!step) return doc;
+  const previous = defaultBranchOf(step);
+  const next = name.trim() || DEFAULT_BRANCH;
+  return {
+    ...doc,
+    steps: doc.steps.map((s) => {
+      if (s.id === id) return { ...s, params: { ...s.params, default: name } };
+      if (s.branch?.of === id && s.branch.name === previous) {
+        return { ...s, branch: { of: id, name: next } };
+      }
+      return s;
+    }),
+  };
 }
 
 /**
@@ -560,10 +821,13 @@ export function pasteSteps(
     renames.set(step.id, id);
   }
   const positions = { ...doc.positions };
+  const labels = { ...(doc.labels ?? {}) };
   const added = copied.map((step) => {
     const id = renames.get(step.id)!;
     const from = doc.positions[step.id];
     if (from) positions[id] = { x: from.x + offset.x, y: from.y + offset.y };
+    if (doc.labels?.[step.id]) labels[id] = doc.labels[step.id];
+    const kept = step.branch && (renames.has(step.branch.of) || existing.has(step.branch.of));
     return retargetRefs(
       {
         ...step,
@@ -572,12 +836,24 @@ export function pasteSteps(
         needs: step.needs
           .filter((n) => renames.has(n) || existing.has(n))
           .map((n) => renames.get(n) ?? n),
+        ...(step.branch
+          ? {
+              branch: kept
+                ? { ...step.branch, of: renames.get(step.branch.of) ?? step.branch.of }
+                : null,
+            }
+          : {}),
       },
       renames,
     );
   });
   return {
-    doc: { ...doc, steps: [...doc.steps, ...added], positions },
+    doc: {
+      ...doc,
+      steps: [...doc.steps, ...added],
+      positions,
+      ...(Object.keys(labels).length ? { labels } : {}),
+    },
     ids: added.map((s) => s.id),
   };
 }
@@ -614,6 +890,13 @@ export interface LayoutOptions {
   lane?: number;
   /** Omit the Start node (previews of a bare step list). */
   noStart?: boolean;
+  /** Left-to-right only: the height of the steps that are not `nodeH` tall. */
+  heights?: Record<string, number>;
+  /**
+   * Left-to-right only: how far below the source's top the edge to `target`
+   * leaves (a condition's branch rows). Keeps targets in the order of the rows.
+   */
+  anchor?: (source: string, target: string) => number | undefined;
 }
 
 export interface EdgeRoute {
@@ -668,7 +951,7 @@ export function layoutGraph(steps: NeedsOnly[], options: LayoutOptions = {}): Gr
   };
   steps.forEach((s) => depthOf(s.id));
 
-  type Item = { key: string; step: boolean; prev: string[] };
+  type Item = { key: string; step: boolean; prev: { key: string; offset?: number }[] };
   const levelCount = Math.max(1, ...steps.map((s) => depth.get(s.id)! + 1));
   const levels: Item[][] = Array.from({ length: levelCount }, () => []);
   const items = new Map<string, Item>();
@@ -682,33 +965,46 @@ export function layoutGraph(steps: NeedsOnly[], options: LayoutOptions = {}): Gr
   for (const s of steps) {
     for (const p of parents(s)) {
       const via: string[] = [];
-      let before = p;
+      let before: Item["prev"][number] = {
+        key: p,
+        offset: lr ? options.anchor?.(p, s.id) : undefined,
+      };
       for (let lv = depth.get(p)! + 1; lv < depth.get(s.id)!; lv++) {
         const waypoint: Item = { key: `~${p}>${s.id}@${lv}`, step: false, prev: [before] };
         levels[lv].push(waypoint);
         items.set(waypoint.key, waypoint);
         via.push(waypoint.key);
-        before = waypoint.key;
+        before = { key: waypoint.key };
       }
       items.get(s.id)!.prev.push(before);
       chains.push({ source: p, target: s.id, via });
     }
   }
 
-  const crossSize = (it: Item) => (it.step ? (lr ? nodeH : nodeW) : lane);
+  const crossSize = (it: Item) =>
+    it.step ? (lr ? (options.heights?.[it.key] ?? nodeH) : nodeW) : lane;
   const slot = new Map<string, number>();
+  const top = new Map<string, number>();
+  // Levels are centred on one axis, so positions compare across levels once
+  // each is measured from its own middle.
+  const middle = (list: Item[]) =>
+    (list.reduce((sum, it) => sum + crossSize(it), 0) + Math.max(0, list.length - 1) * gapCross) /
+    2;
   levels.forEach((list, lv) => {
     if (lv > 0) {
+      const at = (prev: Item["prev"][number]) =>
+        prev.offset !== undefined
+          ? (top.get(prev.key) ?? 0) + prev.offset
+          : (slot.get(prev.key) ?? 0);
       const mean = (it: Item) =>
-        it.prev.length
-          ? it.prev.reduce((sum, k) => sum + (slot.get(k) ?? 0), 0) / it.prev.length
-          : 0;
+        it.prev.length ? it.prev.reduce((sum, k) => sum + at(k), 0) / it.prev.length : 0;
       const keyed = list.map((it, index) => ({ it, index, mean: mean(it) }));
       keyed.sort((a, b) => a.mean - b.mean || a.index - b.index);
       list.splice(0, list.length, ...keyed.map((k) => k.it));
     }
-    let cursor = 0;
+    let cursor = -middle(list);
     for (const it of list) {
+      top.set(it.key, cursor);
       slot.set(it.key, cursor + crossSize(it) / 2);
       cursor += crossSize(it) + gapCross;
     }
@@ -767,6 +1063,144 @@ export function layoutGraph(steps: NeedsOnly[], options: LayoutOptions = {}): Gr
     startH,
     orientation,
   };
+}
+
+/**
+ * SVG path of an orthogonal edge with rounded corners: out of the source along
+ * the flow, across, then into the target; through its lanes if it has any.
+ * `bend` moves the first crossing run along the flow (to keep sibling edges
+ * apart). `mid` is a point on the path for a control.
+ */
+export function stepPath(
+  from: XY,
+  to: XY,
+  route: EdgeRoute | undefined,
+  lr: boolean,
+  options: { radius?: number; bend?: number } = {},
+): { d: string; mid: XY } {
+  const radius = options.radius ?? 8;
+  const lead = 16;
+  // Work left-to-right; a top-down path is the same with the axes swapped.
+  const flip = (p: XY): XY => (lr ? p : { x: p.y, y: p.x });
+  const points: XY[] = [flip(from)];
+  let mid: XY | null = null;
+  const hop = (a: XY, b: XY, bend: number) => {
+    if (Math.abs(a.y - b.y) < 0.5) {
+      mid ??= { x: (a.x + b.x) / 2, y: a.y };
+    } else if (b.x - a.x >= lead * 2) {
+      const half = (b.x - a.x) / 2;
+      const x = a.x + Math.max(lead, Math.min(b.x - a.x - lead, half + bend));
+      points.push({ x, y: a.y }, { x, y: b.y });
+      mid ??= { x, y: (a.y + b.y) / 2 };
+    } else {
+      // The target is behind the source: go around.
+      const y = (a.y + b.y) / 2;
+      points.push(
+        { x: a.x + lead, y: a.y },
+        { x: a.x + lead, y },
+        { x: b.x - lead, y },
+        { x: b.x - lead, y: b.y },
+      );
+      mid ??= { x: (a.x + b.x) / 2, y };
+    }
+    points.push(b);
+  };
+  let at = flip(from);
+  let first = true;
+  for (const w of route?.waypoints ?? []) {
+    hop(at, flip(w.in), first ? (options.bend ?? 0) : 0);
+    first = false;
+    points.push(flip(w.out));
+    at = flip(w.out);
+  }
+  hop(at, flip(to), first ? (options.bend ?? 0) : 0);
+
+  const corners = points.filter(
+    (p, i) => i === 0 || Math.abs(p.x - points[i - 1].x) > 0.5 || Math.abs(p.y - points[i - 1].y) > 0.5,
+  );
+  const out = (p: XY) => {
+    const q = flip(p);
+    return `${Math.round(q.x * 10) / 10},${Math.round(q.y * 10) / 10}`;
+  };
+  let d = `M${out(corners[0])}`;
+  for (let i = 1; i < corners.length; i++) {
+    const p = corners[i];
+    const before = corners[i - 1];
+    const after = corners[i + 1];
+    const into = Math.hypot(p.x - before.x, p.y - before.y);
+    const straight =
+      !after ||
+      (Math.abs(before.x - p.x) < 0.5 && Math.abs(after.x - p.x) < 0.5) ||
+      (Math.abs(before.y - p.y) < 0.5 && Math.abs(after.y - p.y) < 0.5);
+    if (straight) {
+      d += ` L${out(p)}`;
+      continue;
+    }
+    const away = Math.hypot(after.x - p.x, after.y - p.y);
+    const r = Math.min(radius, into / 2, away / 2);
+    const a = { x: p.x - ((p.x - before.x) / into) * r, y: p.y - ((p.y - before.y) / into) * r };
+    const b = { x: p.x + ((after.x - p.x) / away) * r, y: p.y + ((after.y - p.y) / away) * r };
+    d += ` L${out(a)} Q${out(p)} ${out(b)}`;
+  }
+  return { d, mid: flip(mid ?? { x: (corners[0].x + at.x) / 2, y: corners[0].y }) };
+}
+
+// --- Node geometry on the canvas (the layout needs it before anything renders)
+
+export const NODE_W = 208;
+export const NODE_H = 48;
+export const BRANCH_ROW_H = 26;
+const BRANCH_PAD = 5;
+const TRIGGER_BODY_H = 37;
+
+/** Height of a step node: a condition grows by one row per branch. */
+export function stepHeight(step: Pick<BuilderStep, "kind" | "params">): number {
+  if (!isCondition(step)) return NODE_H;
+  return NODE_H + 1 + BRANCH_PAD * 2 + branchNames(step).length * BRANCH_ROW_H;
+}
+
+/** How far below a condition node's top the row of `branch` is centred. */
+export function branchOffset(
+  step: Pick<BuilderStep, "kind" | "params">,
+  branch: string | undefined,
+): number | undefined {
+  const index = branch === undefined ? -1 : branchNames(step).indexOf(branch);
+  if (index < 0) return undefined;
+  return NODE_H + 1 + BRANCH_PAD + index * BRANCH_ROW_H + BRANCH_ROW_H / 2;
+}
+
+/** What the trigger node shows of the incoming payload: example values, else field names. */
+export function triggerSample(doc: Pick<BuilderDoc, "inputs">): string {
+  const examples = doc.inputs.map((f) => f.example?.trim()).filter((e): e is string => !!e);
+  return examples.length ? examples.join(" · ") : doc.inputs.map((f) => f.name).join(", ");
+}
+
+export function startHeight(doc: Pick<BuilderDoc, "inputs">): number {
+  return NODE_H + (triggerSample(doc) ? TRIGGER_BODY_H : 0);
+}
+
+/** The canvas layout of a document: compact nodes, branch rows feeding the order. */
+export function canvasLayout(doc: Pick<BuilderDoc, "steps" | "inputs">): GraphLayout {
+  const byId = new Map(doc.steps.map((s) => [s.id, s]));
+  const heights: Record<string, number> = {};
+  for (const step of doc.steps) {
+    if (isCondition(step)) heights[step.id] = stepHeight(step);
+  }
+  return layoutGraph(doc.steps, {
+    nodeW: NODE_W,
+    nodeH: NODE_H,
+    startW: NODE_W,
+    startH: startHeight(doc),
+    gapMain: 72,
+    gapCross: 24,
+    heights,
+    anchor: (source, target) => {
+      const from = byId.get(source);
+      const link = byId.get(target)?.branch;
+      if (!from || !isCondition(from)) return undefined;
+      return branchOffset(from, link?.of === source ? link.name : undefined) ?? NODE_H / 2;
+    },
+  });
 }
 
 /** SVG path of an edge between two anchor points, through its lanes if it has any. */
@@ -957,6 +1391,8 @@ export type ProblemCode =
   | "not_upstream_ref"
   | "self_ref"
   | "condition"
+  | "branch"
+  | "duration"
   | "input_field"
   | "undeclared_input"
   | "server";
@@ -1139,6 +1575,74 @@ export function validateDoc(doc: BuilderDoc, catalog: StepKindInfo[]): Problem[]
       const message = conditionProblem(step.when);
       if (message) error({ code: "condition", message, field: "when", ...at });
     }
+    if (isCondition(step)) {
+      const branches = branchesOf(step);
+      const fallback = defaultBranchOf(step);
+      const taken = new Set<string>();
+      if (branches.length === 0) {
+        error({ code: "branch", message: "“{step}” needs at least one branch.", field: "branches", ...at });
+      }
+      if (!BRANCH_NAME_RE.test(fallback)) {
+        error({
+          code: "branch",
+          message: "The default branch of “{step}” needs a name made of letters, digits, spaces, dashes and underscores.",
+          field: "default",
+          ...at,
+        });
+      }
+      for (const branch of branches) {
+        const name = branch.name.trim();
+        const vars = { step: step.id, branch: name };
+        const here = { nodeId: step.id, field: "branches", vars };
+        if (!BRANCH_NAME_RE.test(name)) {
+          error({
+            code: "branch",
+            message: "A branch of “{step}” needs a name made of letters, digits, spaces, dashes and underscores.",
+            ...here,
+          });
+        } else if (taken.has(name) || name === fallback) {
+          error({ code: "branch", message: "“{step}” has two branches named “{branch}”.", ...here });
+        }
+        taken.add(name);
+        if (!branch.when.trim()) {
+          error({
+            code: "branch",
+            message: "Branch “{branch}” of “{step}” needs an expression.",
+            ...here,
+          });
+        } else if (conditionProblem(branch.when)) {
+          error({
+            code: "branch",
+            message: "The expression of branch “{branch}” of “{step}” must reference a value, such as {{input.plan}} == pro.",
+            ...here,
+          });
+        }
+      }
+    }
+    const of = step.branch ? doc.steps.find((s) => s.id === step.branch!.of) : undefined;
+    if (step.branch && of && !branchNames(of).includes(step.branch.name)) {
+      error({
+        code: "branch",
+        message: "“{step}” is on branch “{branch}” of “{condition}”, which no longer exists.",
+        nodeId: step.id,
+        field: "needs",
+        vars: { step: step.id, branch: step.branch.name, condition: of.id },
+      });
+    }
+    const duration = step.kind === "delay" ? step.params.duration : undefined;
+    if (
+      typeof duration === "string" &&
+      duration.trim() &&
+      !duration.includes("{{") &&
+      durationSeconds(duration) === null
+    ) {
+      error({
+        code: "duration",
+        message: "“{step}” needs a duration such as 30s, 15m, 2h or 3d.",
+        field: "duration",
+        ...at,
+      });
+    }
   }
   return problems;
 }
@@ -1212,12 +1716,24 @@ export function planStepTest(
   for (const result of run?.steps ?? []) {
     if (result.status === "succeeded") outputs[result.id] = { output: result.output };
   }
+  const alone = { ...step, needs: [], when: "", branch: null };
+  if (isCondition(step)) {
+    // Branch expressions must keep their references: the recorded outputs
+    // travel in the run input and the expressions read them from there.
+    const missing = renderTemplates(step.params, { steps: outputs }).missing;
+    const params = mapStrings(step.params, (text) =>
+      text.replace(/\{\{\s*steps\./g, "{{input._steps."),
+    ) as Record<string, unknown>;
+    return {
+      spec: toSpec({ ...doc, steps: [{ ...alone, params }] }),
+      input: { ...(run?.input ?? {}), _steps: outputs },
+      missing,
+    };
+  }
   const rendered = renderTemplates(step.params, { steps: outputs });
   const single: BuilderDoc = {
     ...doc,
-    steps: [
-      { ...step, params: rendered.value as Record<string, unknown>, needs: [], when: "" },
-    ],
+    steps: [{ ...alone, params: rendered.value as Record<string, unknown> }],
   };
   return { spec: toSpec(single), input: run?.input ?? {}, missing: rendered.missing };
 }
@@ -1249,6 +1765,18 @@ export function durationMs(start?: string | null, end?: string | null): number |
   return Number.isFinite(ms) && ms >= 0 ? ms : null;
 }
 
+/** A wait in words: "3 d", "1 h 30 min", "45 s". */
+export function describeWait(seconds: number): string {
+  const parts: string[] = [];
+  let rest = Math.round(seconds);
+  for (const [unit, size] of [["d", 86400], ["h", 3600], ["min", 60], ["s", 1]] as const) {
+    const count = Math.floor(rest / size);
+    if (count) parts.push(`${count} ${unit}`);
+    rest -= count * size;
+  }
+  return parts.join(" ") || "0 s";
+}
+
 export function formatDuration(ms: number | null): string {
   if (ms === null) return "";
   if (ms < 1000) return `${Math.round(ms)} ms`;
@@ -1258,9 +1786,11 @@ export function formatDuration(ms: number | null): string {
 
 /**
  * The state of every step for one run. The executor only reports steps it
- * ran, so the rest is derived: while the run is active the next step in run
- * order is running and later ones are queued; once it is over, a step that
- * never ran is skipped, with the reason.
+ * ran, so the rest is derived: while the run is active a step whose
+ * dependencies are all back is running and later ones are queued; once it is
+ * over, a step that never ran is skipped, with the reason. A branch that was
+ * not taken, and whatever only it leads to, is skipped whatever else is known
+ * about its steps (a dry run leaves some of them out).
  */
 export function runOverlay(
   doc: BuilderDoc,
@@ -1272,16 +1802,44 @@ export function runOverlay(
   const failed = run.steps.some((s) => s.status === "failed");
   const { order, cyclic } = topoOrder(doc.steps);
   const overlay: Record<string, NodeRunState> = {};
-  let nextAssigned = run.status === "queued";
+  const taken = new Map<string, string>();
+  for (const result of run.steps) {
+    const branch = isRecord(result.output) ? result.output.branch : undefined;
+    const step = doc.steps.find((s) => s.id === result.id);
+    if (result.status === "succeeded" && isCondition(step) && typeof branch === "string") {
+      taken.set(result.id, branch);
+    }
+  }
+  const untaken = new Set<string>();
+  for (const id of taken.size ? order : []) {
+    const step = doc.steps.find((s) => s.id === id)!;
+    const status = results.get(id)?.status;
+    if (status !== undefined && status !== "skipped") continue;
+    const offBranch =
+      !!step.branch && taken.has(step.branch.of) && taken.get(step.branch.of) !== step.branch.name;
+    if (offBranch || (step.needs.length > 0 && step.needs.every((n) => untaken.has(n)))) {
+      untaken.add(id);
+    }
+  }
   for (const id of [...order, ...cyclic]) {
     const result = results.get(id);
     const step = doc.steps.find((s) => s.id === id)!;
-    if (result) {
+    if (untaken.has(id)) {
       overlay[id] = {
-        status: result.status,
+        status: "skipped",
+        durationMs: null,
+        reason: "Skipped: its branch was not taken.",
+      };
+    } else if (result) {
+      // A dry run reports a delay it did not wait as succeeded, marked simulated.
+      const simulated =
+        result.status === "succeeded" && isRecord(result.output) && result.output.simulated === true;
+      overlay[id] = {
+        status: simulated ? "simulated" : result.status,
         durationMs: durationMs(result.started_at, result.finished_at),
         output: result.output,
         error: result.error,
+        ...(simulated ? { reason: "Simulated: the test did not wait." } : {}),
         ...(result.status === "skipped"
           ? { reason: step.when ? "Skipped: its condition was not met." : "Skipped." }
           : {}),
@@ -1299,8 +1857,8 @@ export function runOverlay(
         reason: "Skipped: it waits for a simulated step.",
       };
     } else if (active) {
-      overlay[id] = { status: nextAssigned ? "queued" : "running", durationMs: null };
-      nextAssigned = true;
+      const ready = run.status !== "queued" && step.needs.every((n) => results.has(n));
+      overlay[id] = { status: ready ? "running" : "queued", durationMs: null };
     } else {
       overlay[id] = {
         status: "skipped",
@@ -1317,6 +1875,11 @@ export function runOverlay(
     }
   }
   return overlay;
+}
+
+/** Whether a node recedes on the canvas while a run is shown: not taken, or not reached yet. */
+export function isDimmed(state: Pick<NodeRunState, "status"> | undefined): boolean {
+  return !!state && ["skipped", "queued", "cancelled"].includes(state.status);
 }
 
 // ---------------------------------------------------------------------------

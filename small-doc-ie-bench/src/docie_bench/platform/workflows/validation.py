@@ -1,7 +1,8 @@
 """Checks a workflow spec beyond its pydantic shape: unique step ids, params
 known to the step catalog, a dependency graph (``needs``) without unknown
-steps or cycles, ``{{steps.<id>...}}`` refs only to steps that run before, and
-well-formed ``when`` conditions."""
+steps or cycles, ``{{steps.<id>...}}`` refs only to steps that run before,
+well-formed ``when`` conditions, condition branches (unique names, valid
+expressions, steps joining a branch that exists) and delay durations."""
 
 from __future__ import annotations
 
@@ -11,7 +12,8 @@ from typing import Any
 from pydantic import BaseModel, ValidationError
 
 from docie_bench.platform import egress
-from docie_bench.platform.workflows.contracts import WorkflowSpec
+from docie_bench.platform.workflows import conditions, logic_steps
+from docie_bench.platform.workflows.contracts import StepSpec, WorkflowSpec
 from docie_bench.platform.workflows.step_catalog import STEPS_BY_KIND, StepParam
 
 # Names that would collide with sibling routes under /v1/workflows/.
@@ -53,8 +55,10 @@ def _type_error(param: StepParam, value: Any) -> str | None:
         isinstance(value, list) and all(isinstance(v, str) for v in value)
     ):
         return "must be a list of strings"
-    if param.type in ("string", "text", "template") and not isinstance(value, str):
+    if param.type in ("string", "text", "template", "duration") and not isinstance(value, str):
         return "must be a string"
+    if param.type == "branches" and not isinstance(value, list):
+        return "must be a list of branches"
     if param.type == "select" and value not in param.options:
         return f"must be one of {', '.join(param.options)}"
     return None
@@ -147,7 +151,46 @@ def _when_issues(when: str) -> list[str]:
         return ["has a malformed {{...}} reference"]
     if not templates:
         return ["must reference a value, e.g. {{steps.check.output.verdict}} == allow"]
+    try:
+        conditions.parse(when)
+    except conditions.ConditionError as exc:
+        return [str(exc)]
     return []
+
+
+def _logic_issues(step: StepSpec, where: str) -> list[ValidationIssue]:
+    """A condition step's branches, a delay step's literal duration."""
+    if step.kind == "condition" and isinstance(step.params.get("branches"), list):
+        return [
+            ValidationIssue(path=f"{where}.params.{path}", message=message)
+            for path, message in logic_steps.branch_issues(step.params)
+        ]
+    duration = step.params.get("duration")
+    if step.kind == "delay" and isinstance(duration, str) and duration and "{{" not in duration:
+        try:
+            logic_steps.delay_seconds(step.params)
+        except logic_steps.LogicError as exc:
+            return [ValidationIssue(path=f"{where}.params.duration", message=str(exc))]
+    return []
+
+
+def _branch_issues(when: str, by_id: dict[str, StepSpec]) -> list[str]:
+    """Branches a ``when`` joins that the condition step does not have."""
+    try:
+        node = conditions.parse(when)
+    except conditions.ConditionError:
+        return []
+    messages = []
+    for step_id, branch in logic_steps.branch_targets(node):
+        source = by_id.get(step_id)
+        if source is None or source.kind != "condition":
+            continue
+        names = logic_steps.branch_names(source.params)
+        if branch not in names:
+            messages.append(
+                f"{branch!r} is not a branch of {step_id!r} (its branches: {', '.join(names)})"
+            )
+    return messages
 
 
 def _spec_issues(spec: WorkflowSpec) -> list[ValidationIssue]:
@@ -157,6 +200,9 @@ def _spec_issues(spec: WorkflowSpec) -> list[ValidationIssue]:
     needs = resolve_needs(spec)
     cyclic = _on_cycle(needs)
     seen: set[str] = set()
+    by_id: dict[str, StepSpec] = {}
+    for step in spec.steps:
+        by_id.setdefault(step.id, step)
     for index, step in enumerate(spec.steps):
         where = f"steps[{index}]"
         if step.id in seen:
@@ -204,10 +250,11 @@ def _spec_issues(spec: WorkflowSpec) -> list[ValidationIssue]:
             error = _type_error(spec_param, value)
             if error:
                 issues.append(ValidationIssue(path=f"{where}.params.{key}", message=error))
+        issues.extend(_logic_issues(step, where))
         if step.when is not None:
             issues.extend(
                 ValidationIssue(path=f"{where}.when", message=message)
-                for message in _when_issues(step.when)
+                for message in [*_when_issues(step.when), *_branch_issues(step.when, by_id)]
             )
         # A duplicate id shares the first occurrence's graph position.
         upstream = _ancestors(needs, step.id) if step.id not in seen else set()

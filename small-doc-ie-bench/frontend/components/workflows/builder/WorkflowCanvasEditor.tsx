@@ -10,7 +10,7 @@ import {
   Save,
   Upload,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { getAgents } from "@/lib/api/agents";
 import { ApiUnavailable } from "@/lib/api/core";
 import { listModelProfiles } from "@/lib/api/modelProfiles";
@@ -40,13 +40,13 @@ import {
   WORKFLOW_NAME_RE,
   addNote,
   addStep,
+  canvasLayout,
   disconnect,
   externalWriteSteps,
   fromSpec,
   isNoteId,
   isRunActive,
   lastStepId,
-  layoutGraph,
   parseSpecJson,
   pasteSteps,
   planRun,
@@ -54,7 +54,9 @@ import {
   removeSteps,
   renameStep,
   runOverlay,
+  sanitizeStepId,
   serverProblem,
+  setLabel,
   toSpec,
   validateDoc,
   type AddStepOptions,
@@ -65,7 +67,7 @@ import {
   type RunPlan,
   type XY,
 } from "./graph";
-import { TemplateDialog, TriggersPopover } from "./HeaderExtras";
+import { TemplateDialog, TriggersPopover, useTriggerInfo } from "./HeaderExtras";
 import { Inspector, type InspectorTab } from "./Inspector";
 import { Palette } from "./Palette";
 import type { PickerOptions } from "./ParamField";
@@ -113,7 +115,7 @@ interface History {
 }
 
 const structureOf = (doc: BuilderDoc) =>
-  doc.steps.map((s) => `${s.id}<${s.needs.join(",")}`).join("|");
+  doc.steps.map((s) => `${s.id}<${s.needs.join(",")}@${s.branch?.name ?? ""}`).join("|");
 
 function errorText(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
@@ -173,7 +175,28 @@ function isTyping(target: EventTarget | null): boolean {
   );
 }
 
-/** The canvas editor of one workflow: palette, canvas, inspector, and the panel under them. */
+/** What a panel docked beside the inspector gets to read and do. */
+export interface EditorSlotApi {
+  /** The workflow as it is on the canvas (unsaved edits included). */
+  spec: WorkflowDefinitionInput;
+  catalog: StepKindInfo[];
+  /** Replaces the workflow with `spec`, as one undo step. Ends any preview. */
+  apply: (spec: WorkflowDefinitionInput) => void;
+  /** Shows `spec` on the canvas as a proposal, read-only; `null` ends the preview. */
+  preview: (spec: WorkflowDefinitionInput | null) => void;
+  /** The proposal on the canvas, if any. */
+  previewing: WorkflowDefinitionInput | null;
+}
+
+/**
+ * The canvas editor of one workflow: palette, canvas, inspector, and the panel
+ * under them.
+ *
+ * A proposal (`previewSpec`, or `preview()` from the docked panel) is drawn in
+ * place of the workflow, read-only, under a banner with Apply and Discard. It
+ * never touches the undo history or the saved draft: Discard shows the
+ * workflow again exactly as it was, Apply replaces it as one undo step.
+ */
 export function WorkflowCanvasEditor({
   initial,
   version: initialVersion,
@@ -181,6 +204,10 @@ export function WorkflowCanvasEditor({
   active,
   onClose,
   onSaved,
+  previewSpec,
+  onPreviewApply,
+  onPreviewDiscard,
+  assistantSlot,
 }: {
   initial: WorkflowDefinitionInput;
   /** null for a workflow that was never saved. */
@@ -189,6 +216,12 @@ export function WorkflowCanvasEditor({
   active: boolean;
   onClose: () => void;
   onSaved: (saved: WorkflowDefinition) => void;
+  /** A proposed workflow to preview, owned by the caller; wins over `preview()`. */
+  previewSpec?: WorkflowDefinitionInput | null;
+  onPreviewApply?: (spec: WorkflowDefinitionInput) => void;
+  onPreviewDiscard?: () => void;
+  /** A side panel docked to the right of the inspector (the workflow assistant). */
+  assistantSlot?: (api: EditorSlotApi) => ReactNode;
 }) {
   const { t } = useI18n();
   const pickers = usePickers();
@@ -232,6 +265,7 @@ export function WorkflowCanvasEditor({
   const clipboard = useRef<BuilderStep[]>([]);
   const importRef = useRef<HTMLInputElement>(null);
 
+  const trigger = useTriggerInfo(savedName);
   const [inspectorWidth, setInspectorWidth] = useState(360);
   useEffect(() => {
     const stored = Number(window.localStorage.getItem(WIDTH_KEY));
@@ -240,7 +274,10 @@ export function WorkflowCanvasEditor({
 
   // --- document edits, undo/redo -------------------------------------------------
 
-  const commit = useCallback((next: BuilderDoc, key?: string) => {
+  // While a proposal is previewed the workflow is frozen: only applying the
+  // proposal (commitNow) may change it.
+  const previewLock = useRef(false);
+  const commitNow = useCallback((next: BuilderDoc, key?: string) => {
     setHistory((h) => {
       if (next === h.present) return h;
       // With auto layout on, a change of structure re-tidies the whole graph.
@@ -259,6 +296,12 @@ export function WorkflowCanvasEditor({
     setServerProblems([]);
     setPendingDraft(null);
   }, []);
+  const commit = useCallback(
+    (next: BuilderDoc, key?: string) => {
+      if (!previewLock.current) commitNow(next, key);
+    },
+    [commitNow],
+  );
 
   const undo = useCallback(() => {
     coalesce.current = null;
@@ -289,6 +332,50 @@ export function WorkflowCanvasEditor({
   const errorCount = problems.filter((p) => p.level === "error").length;
   const writers = useMemo(() => externalWriteSteps(doc, catalog), [doc, catalog]);
 
+  // --- proposal preview ----------------------------------------------------------
+
+  const [ownProposal, setOwnProposal] = useState<WorkflowDefinitionInput | null>(null);
+  const proposal = previewSpec ?? ownProposal;
+  const previewing = proposal !== null;
+  previewLock.current = previewing;
+  const previewDoc = useMemo(
+    () => (proposal ? { ...fromSpec(proposal), name: doc.name } : null),
+    [proposal, doc.name],
+  );
+  const previewProblems = useMemo(
+    () => (previewDoc ? validateDoc(previewDoc, catalog) : []),
+    [previewDoc, catalog],
+  );
+  const shown = previewDoc ?? doc;
+  const noCommit = useCallback(() => {}, []);
+
+  const applySpec = useCallback(
+    (next: WorkflowDefinitionInput) => {
+      const current = docRef.current;
+      commitNow({ ...fromSpec(next), name: current.name });
+      setOwnProposal(null);
+      setSelection([]);
+      setSelectedEdge(null);
+    },
+    [commitNow],
+  );
+  const applyPreview = useCallback(() => {
+    if (!proposal) return;
+    applySpec(proposal);
+    onPreviewApply?.(proposal);
+  }, [applySpec, onPreviewApply, proposal]);
+  const discardPreview = useCallback(() => {
+    setOwnProposal(null);
+    setSelection([]);
+    setSelectedEdge(null);
+    onPreviewDiscard?.();
+  }, [onPreviewDiscard]);
+  const startPreview = useCallback((next: WorkflowDefinitionInput | null) => {
+    setOwnProposal(next);
+    setSelection([]);
+    setSelectedEdge(null);
+  }, []);
+
   const select = useCallback((nodes: string[], edge: string | null) => {
     setSelection(nodes);
     setSelectedEdge(edge);
@@ -313,14 +400,14 @@ export function WorkflowCanvasEditor({
           ? { ...options }
           : { ...options, after: single ? selection[0] : (lastStepId(current) ?? START) };
       if (!current.autoLayout && !resolved.position) {
-        const layout = layoutGraph(current.steps, { nodeW: NODE_W, nodeH: NODE_H });
+        const layout = canvasLayout(current);
         const at = (id: string): XY =>
           current.positions[id] ?? (id === START ? layout.start : (layout.nodes[id] ?? { x: 0, y: 0 }));
         const source = resolved.onEdge?.source ?? resolved.after ?? START;
-        const spot = { x: at(source).x + NODE_W + 96, y: at(source).y };
+        const spot = { x: at(source).x + NODE_W + 72, y: at(source).y };
         const taken = [START, ...current.steps.map((s) => s.id)].map(at);
         while (taken.some((p) => Math.abs(p.x - spot.x) < NODE_W && Math.abs(p.y - spot.y) < NODE_H)) {
-          spot.y += NODE_H + 32;
+          spot.y += NODE_H + 24;
         }
         resolved.position = spot;
       }
@@ -332,17 +419,19 @@ export function WorkflowCanvasEditor({
     [catalog, commit, focusOn, selection],
   );
 
+  // The name typed on a node is its label; the step id follows it when it can.
   const handleRename = useCallback(
-    (from: string, to: string) => {
-      const next = renameStep(docRef.current, from, to);
-      if (next === docRef.current) {
+    (from: string, typed: string) => {
+      const to = sanitizeStepId(typed);
+      const renamed = to && to !== from ? renameStep(docRef.current, from, to) : docRef.current;
+      if (!to || (to !== from && renamed === docRef.current)) {
         setNotice({
           tone: "err",
-          text: t("“{name}” is already used or is not a valid step name.", { name: to }),
+          text: t("“{name}” is already used or is not a valid step name.", { name: typed }),
         });
         return;
       }
-      commit(next);
+      commit(setLabel(renamed, to, typed));
       setSelection((ids) => ids.map((id) => (id === from ? to : id)));
     },
     [commit, t],
@@ -597,6 +686,8 @@ export function WorkflowCanvasEditor({
   // --- import / export / templates ----------------------------------------------
 
   function replaceWith(next: BuilderDoc) {
+    // A proposal is on the canvas: decide on it first.
+    if (previewing) return;
     const current = docRef.current;
     commit({ ...next, name: savedName ?? (next.name || current.name) });
     setSelection([]);
@@ -635,6 +726,10 @@ export function WorkflowCanvasEditor({
         return;
       }
       if (isTyping(e.target) || runDialog || templateOpen) return;
+      if (previewing) {
+        if (e.key === "Escape") discardPreview();
+        return;
+      }
       const current = docRef.current;
       // Keys that remove things only act from the canvas, not from a focused button or tab.
       const onCanvas =
@@ -677,6 +772,8 @@ export function WorkflowCanvasEditor({
     active,
     commit,
     dirty,
+    discardPreview,
+    previewing,
     duplicate,
     redo,
     removeSelected,
@@ -713,7 +810,7 @@ export function WorkflowCanvasEditor({
   }
 
   return (
-    <div className="-mx-6 -my-5 flex h-[calc(100dvh-3.5rem)] min-h-[32rem] flex-col bg-background">
+    <div className="workflow-canvas -mx-6 -my-5 flex h-[calc(100dvh-3.5rem)] min-h-[32rem] flex-col bg-background">
       <header className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b border-border bg-card px-3 py-2">
         <Button size="sm" variant="ghost" onClick={onClose} aria-label="Back to workflows">
           <ArrowLeft className="h-4 w-4" />
@@ -854,25 +951,49 @@ export function WorkflowCanvasEditor({
           <Alert tone={notice.tone}>{notice.text}</Alert>
         </div>
       )}
+      {previewing && (
+        <div
+          role="status"
+          data-testid="proposal-banner"
+          className="flex flex-wrap items-center gap-3 border-b border-accent/40 bg-accent/10 px-3 py-1.5 text-xs text-foreground"
+        >
+          <span className="font-semibold">{t("Previewing a proposal")}</span>
+          <span className="text-muted-foreground">
+            {t("The canvas shows the proposed workflow. Nothing is changed until you apply it.")}
+          </span>
+          <span className="ml-auto flex gap-2">
+            <Button size="sm" onClick={applyPreview}>
+              Apply
+            </Button>
+            <Button size="sm" variant="secondary" onClick={discardPreview}>
+              Discard
+            </Button>
+          </span>
+        </div>
+      )}
 
       <div className="flex min-h-0 flex-1">
         <Palette
           catalog={catalog}
-          onAdd={(kind) => handleAdd(kind, {})}
+          onAdd={(kind) => {
+            if (!previewing) handleAdd(kind, {});
+          }}
           onSelectStart={() => focusOn(START)}
           onAddNote={() => commit(addNote(doc, { x: 0, y: -160 }).doc)}
         />
         <div className="flex min-w-0 flex-1 flex-col">
           {active && (
             <Canvas
-              doc={doc}
+              key={previewing ? "proposal" : "workflow"}
+              doc={shown}
               catalog={catalog}
-              problems={problems}
-              overlay={overlay}
+              problems={previewing ? previewProblems : problems}
+              overlay={previewing ? null : overlay}
+              readOnly={previewing}
               selection={selection}
               selectedEdge={selectedEdge}
               onSelect={select}
-              commit={commit}
+              commit={previewing ? noCommit : commit}
               onAddStep={handleAdd}
               onRename={handleRename}
               onEditCondition={(id) => focusOn(id, "when")}
@@ -881,6 +1002,7 @@ export function WorkflowCanvasEditor({
               canUndo={history.past.length > 0}
               canRedo={history.future.length > 0}
               focusNode={focusNode}
+              trigger={trigger}
             />
           )}
           <BottomDock
@@ -932,29 +1054,43 @@ export function WorkflowCanvasEditor({
                   {t("{count} items selected", { count: selection.length })}
                 </h2>
                 <div className="flex gap-2">
-                  <Button size="sm" variant="secondary" onClick={() => duplicate(selection)}>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    disabled={previewing}
+                    onClick={() => duplicate(selection)}
+                  >
                     Duplicate
                   </Button>
-                  <Button size="sm" variant="secondary" onClick={() => removeSelected(selection)}>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    disabled={previewing}
+                    onClick={() => removeSelected(selection)}
+                  >
                     Delete
                   </Button>
                 </div>
               </div>
             ) : (
               <Inspector
-                doc={doc}
+                doc={shown}
                 catalog={catalog}
                 selectedId={selectedId}
-                problems={problems}
+                problems={previewing ? previewProblems : problems}
                 pickers={pickers}
                 tab={tab}
                 onTab={setTab}
                 runState={selectedId ? overlay?.[selectedId] : undefined}
                 hasRun={run !== null}
                 focus={focus}
-                commit={commit}
-                onDelete={(id) => removeSelected([id])}
-                onDuplicate={(id) => duplicate([id])}
+                commit={previewing ? noCommit : commit}
+                onDelete={(id) => {
+                  if (!previewing) removeSelected([id]);
+                }}
+                onDuplicate={(id) => {
+                  if (!previewing) duplicate([id]);
+                }}
                 onTestStep={(id) => void testStep(id)}
                 testBusy={testing !== null}
                 testNote={testNote}
@@ -962,6 +1098,21 @@ export function WorkflowCanvasEditor({
             )}
           </div>
         </aside>
+        {assistantSlot && (
+          <aside
+            aria-label={t("Assistant")}
+            data-testid="assistant-slot"
+            className="flex w-[22rem] shrink-0 flex-col border-l border-border bg-card"
+          >
+            {assistantSlot({
+              spec,
+              catalog,
+              apply: applySpec,
+              preview: startPreview,
+              previewing: proposal,
+            })}
+          </aside>
+        )}
       </div>
 
       {runDialog && (

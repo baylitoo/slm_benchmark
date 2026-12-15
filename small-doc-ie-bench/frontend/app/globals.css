@@ -162,3 +162,177 @@
   );
   background-size: 22px 22px;
 }
+
+/*
+ * Workflow canvas. Its own surfaces (near-black and slightly warm in dark,
+ * paper in light) and the only colour on it: one hue per step category, used
+ * for the small icon tile, plus the run status. Everything under
+ * `.workflow-canvas` reads these; components never hardcode a colour.
+ */
+.workflow-canvas {
+  --wf-canvas: 247 246 243; /* #f7f6f3 paper */
+  --wf-dot: 204 200 191;
+  --wf-node: 255 255 255;
+  --wf-node-border: 226 223 215;
+  --wf-node-hover: 205 201 192;
+  --wf-divider: 232 229 222;
+  --wf-chip: 244 243 239;
+  --wf-text: 28 27 25;
+  --wf-muted: 122 118 110;
+  --wf-edge: 168 164 155;
+  --wf-handle: 140 136 127;
+  --wf-ring: 190 186 177;
+  --wf-ok: 22 128 78;
+  --wf-err: 200 48 48;
+  --wf-warn: 176 112 12;
+  --wf-orange: 214 96 20;
+  --wf-violet: 118 76 200;
+  --wf-blue: 44 108 214;
+  --wf-teal: 14 136 128;
+  --wf-rose: 208 58 92;
+  --wf-amber: 180 118 10;
+}
+.dark .workflow-canvas {
+  --wf-canvas: 17 16 15; /* #11100f */
+  --wf-dot: 52 50 46;
+  --wf-node: 28 27 25; /* #1c1b19 */
+  --wf-node-border: 48 46 42;
+  --wf-node-hover: 74 71 65;
+  --wf-divider: 50 48 44;
+  --wf-chip: 38 36 33;
+  --wf-text: 245 244 241;
+  --wf-muted: 146 142 134;
+  --wf-edge: 132 128 120;
+  --wf-handle: 214 211 204;
+  --wf-ring: 96 93 86;
+  --wf-ok: 74 200 130;
+  --wf-err: 240 104 100;
+  --wf-warn: 232 176 72;
+  --wf-orange: 248 142 62;
+  --wf-violet: 172 140 250;
+  --wf-blue: 104 164 250;
+  --wf-teal: 64 204 190;
+  --wf-rose: 246 112 140;
+  --wf-amber: 238 184 76;
+}
+.wf-surface {
+  background-color: rgb(var(--wf-canvas));
+}
+.wf-node {
+  background-color: rgb(var(--wf-node));
+  border: 1px solid rgb(var(--wf-node-border));
+  border-radius: 8px;
+  color: rgb(var(--wf-text));
+  transition:
+    border-color 120ms,
+    opacity 160ms;
+}
+.wf-node:hover {
+  border-color: rgb(var(--wf-node-hover));
+}
+.wf-node[data-selected] {
+  border-color: rgb(var(--accent));
+  box-shadow: 0 0 0 1px rgb(var(--accent));
+}
+.wf-dimmed {
+  opacity: 0.38;
+}
+.wf-muted {
+  color: rgb(var(--wf-muted));
+}
+.wf-divider {
+  border-top: 1px solid rgb(var(--wf-divider));
+}
+.wf-chip {
+  background-color: rgb(var(--wf-chip));
+  color: rgb(var(--wf-muted));
+  border-radius: 5px;
+}
+.wf-tile {
+  --wf-tone: var(--wf-blue);
+  display: grid;
+  flex-shrink: 0;
+  place-items: center;
+  border-radius: 6px;
+  background-color: rgb(var(--wf-tone) / 0.14);
+  color: rgb(var(--wf-tone));
+}
+.dark .wf-tile {
+  background-color: rgb(var(--wf-tone) / 0.18);
+}
+.wf-tile[data-tone="orange"] {
+  --wf-tone: var(--wf-orange);
+}
+.wf-tile[data-tone="violet"] {
+  --wf-tone: var(--wf-violet);
+}
+.wf-tile[data-tone="blue"] {
+  --wf-tone: var(--wf-blue);
+}
+.wf-tile[data-tone="teal"] {
+  --wf-tone: var(--wf-teal);
+}
+.wf-tile[data-tone="rose"] {
+  --wf-tone: var(--wf-rose);
+}
+.wf-tile[data-tone="amber"] {
+  --wf-tone: var(--wf-amber);
+}
+/* Handles: a small light dot on the node's edge. */
+.workflow-canvas .react-flow__handle.wf-handle {
+  width: 7px;
+  height: 7px;
+  min-width: 0;
+  min-height: 0;
+  border-radius: 9999px;
+  border: 1.5px solid rgb(var(--wf-canvas));
+  background-color: rgb(var(--wf-handle));
+  box-sizing: content-box;
+  transition: transform 120ms;
+}
+.workflow-canvas .react-flow__handle.wf-handle:hover,
+.workflow-canvas .react-flow__handle.wf-handle.connectingto {
+  background-color: rgb(var(--accent));
+}
+.wf-controls {
+  display: flex;
+  overflow: hidden;
+  border: 1px solid rgb(var(--wf-node-border));
+  border-radius: 8px;
+  background-color: rgb(var(--wf-node));
+}
+.wf-controls > * + * {
+  border-left: 1px solid rgb(var(--wf-node-border));
+}
+.wf-controls button {
+  display: grid;
+  width: 30px;
+  height: 30px;
+  place-items: center;
+  color: rgb(var(--wf-muted));
+  transition:
+    color 120ms,
+    background-color 120ms;
+}
+.wf-controls button:hover:not(:disabled),
+.wf-controls button[aria-pressed="true"] {
+  background-color: rgb(var(--wf-chip));
+  color: rgb(var(--wf-text));
+}
+.wf-controls button:disabled {
+  opacity: 0.4;
+}
+@keyframes wf-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.wf-spin {
+  transform-origin: center;
+  animation: wf-spin 0.9s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .wf-spin {
+    animation-duration: 3s;
+  }
+}

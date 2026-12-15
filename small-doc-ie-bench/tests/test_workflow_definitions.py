@@ -210,7 +210,17 @@ def test_catalog_declares_outputs_pickers_and_external_writes(client: TestClient
         "input": None,
     }
     assert [k for k, v in kinds.items() if v["writes_external"]] == ["agent", "http", "deliver"]
-    assert {v["group"] for v in kinds.values()} == {"documents", "security", "models", "output"}
+    assert {v["group"] for v in kinds.values()} == {
+        "documents",
+        "security",
+        "models",
+        "output",
+        "logic",
+    }
+    assert {k: v["tone"] for k, v in kinds.items() if v["group"] == "logic"} == {
+        "condition": "violet",
+        "delay": "amber",
+    }
     for reserved in ("templates", "triggers", "connectors"):
         assert client.post("/v1/workflows", json=_invoice(name=reserved)).status_code == 422
 
