@@ -1,0 +1,154 @@
+{
+  "id": "invoice-fr-classic",
+  "document_type": "invoice",
+  "language": "fr",
+  "synthetic": true,
+  "seed": 723,
+  "file": "invoice-fr-classic.pdf",
+  "fields": {
+    "invoice_number": "FA-2026-0259",
+    "issue_date": "2026-11-19",
+    "due_date": "2026-12-19",
+    "currency": "EUR",
+    "seller": {
+      "name": "Groupe Delorme SAS",
+      "address": "34 allée des Peupliers, 33000 Bordeaux",
+      "siret": "927 076 802 73256",
+      "vat_number": "FR52927076802",
+      "iban": "FR76 9708 4320 0297 5377 9727 379",
+      "bic": "DELOFRPP200"
+    },
+    "buyer": {
+      "name": "Société Lemaire SAS",
+      "address": "17 avenue des Acacias, 69003 Lyon",
+      "siret": "456 603 364 05913",
+      "contact": "Julien Girard"
+    },
+    "line_items": [
+      {
+        "description": "Licence logicielle annuelle",
+        "quantity": 1,
+        "unit_price": 841.0,
+        "vat_rate": 20.0,
+        "total": 841.0
+      },
+      {
+        "description": "Maintenance serveur (forfait mensuel)",
+        "quantity": 1,
+        "unit_price": 546.45,
+        "vat_rate": 20.0,
+        "total": 546.45
+      },
+      {
+        "description": "Formation sur site (journée)",
+        "quantity": 5,
+        "unit_price": 1029.7,
+        "vat_rate": 20.0,
+        "total": 5148.5
+      },
+      {
+        "description": "Ouvrage technique « Réseaux »",
+        "quantity": 1,
+        "unit_price": 27.05,
+        "vat_rate": 5.5,
+        "total": 27.05
+      }
+    ],
+    "subtotal": 6563.0,
+    "vat_breakdown": [
+      {
+        "rate": 20.0,
+        "base": 6535.95,
+        "amount": 1307.19
+      },
+      {
+        "rate": 5.5,
+        "base": 27.05,
+        "amount": 1.49
+      }
+    ],
+    "vat_total": 1308.68,
+    "total": 7871.68
+  },
+  "tables": [
+    {
+      "columns": [
+        "Désignation",
+        "Qté",
+        "PU HT",
+        "TVA",
+        "Total HT"
+      ],
+      "rows": [
+        [
+          "Licence logicielle annuelle",
+          "1",
+          "841,00 €",
+          "20 %",
+          "841,00 €"
+        ],
+        [
+          "Maintenance serveur (forfait mensuel)",
+          "1",
+          "546,45 €",
+          "20 %",
+          "546,45 €"
+        ],
+        [
+          "Formation sur site (journée)",
+          "5",
+          "1 029,70 €",
+          "20 %",
+          "5 148,50 €"
+        ],
+        [
+          "Ouvrage technique « Réseaux »",
+          "1",
+          "27,05 €",
+          "5,5 %",
+          "27,05 €"
+        ]
+      ]
+    }
+  ],
+  "pii": [
+    {
+      "type": "SIRET",
+      "value": "927 076 802 73256",
+      "start": 66,
+      "end": 83
+    },
+    {
+      "type": "PHONE",
+      "value": "01 99 00 21 75",
+      "start": 117,
+      "end": 131
+    },
+    {
+      "type": "EMAIL",
+      "value": "contact.delorme@example.fr",
+      "start": 134,
+      "end": 160
+    },
+    {
+      "type": "PERSON",
+      "value": "Julien Girard",
+      "start": 283,
+      "end": 296
+    },
+    {
+      "type": "SIRET",
+      "value": "456 603 364 05913",
+      "start": 339,
+      "end": 356
+    },
+    {
+      "type": "IBAN",
+      "value": "FR76 9708 4320 0297 5377 9727 379",
+      "start": 776,
+      "end": 809
+    }
+  ],
+  "text": "Groupe Delorme SAS\n34 allée des Peupliers, 33000 Bordeaux\nSIRET : 927 076 802 73256\nTVA intracom. FR52927076802\nTél. 01 99 00 21 75 - contact.delorme@example.fr\nFACTURE N° FA-2026-0259\nDate de facture : 19/11/2026\nÉchéance : 19/12/2026\nFacturé à\nSociété Lemaire SAS\nÀ l'attention de Julien Girard\n17 avenue des Acacias, 69003 Lyon\nSIRET : 456 603 364 05913\nDésignation\nQté\nPU HT\nTVA\nTotal HT\nLicence logicielle annuelle\n1\n841,00 €\n20 %\n841,00 €\nMaintenance serveur (forfait mensuel)\n1\n546,45 €\n20 %\n546,45 €\nFormation sur site (journée)\n5\n1 029,70 €\n20 %\n5 148,50 €\nOuvrage technique « Réseaux »\n1\n27,05 €\n5,5 %\n27,05 €\nTotal HT\n6 563,00 €\nTVA 20 % (base 6 535,95 €)\n1 307,19 €\nTVA 5,5 % (base 27,05 €)\n1,49 €\nTotal TTC\n7 871,68 €\nRèglement par virement sous 30 jours.\nIBAN : FR76 9708 4320 0297 5377 9727 379\nBIC : DELOFRPP200\nPénalités de retard : 3 fois le taux d'intérêt légal. Indemnité forfaitaire de recouvrement : 40 €.\nDocument fictif - toutes les données sont synthétiques.",
+  "page_count": 1
+}

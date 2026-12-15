@@ -1,6 +1,7 @@
 "use client";
 
-import { Menu, PanelLeft, Layers } from "lucide-react";
+import { Menu, PanelLeft } from "lucide-react";
+import { BrandLogo } from "../BrandLogo";
 import { API_BASE } from "@/lib/env";
 import type { Health } from "@/lib/useBackendHealth";
 import { Badge, StatusDot } from "../ui";
@@ -10,6 +11,9 @@ import { ApiKeyButton } from "./ApiKeyDialog";
 import { SessionMenu } from "./SessionMenu";
 import { NodesStatus } from "./NodesStatus";
 import { useI18n } from "@/lib/i18n";
+import { BRAND } from "@/lib/brand";
+import type { ProductId } from "@/lib/products";
+import { ProductSwitcher } from "./ProductSwitcher";
 
 const GITHUB_URL = "https://github.com/baylitoo/slm_benchmark";
 
@@ -52,16 +56,20 @@ export function TopBar({
   onToggleMobile,
   onToggleCollapse,
   health,
+  product,
+  onSelectProduct,
 }: {
   onToggleMobile: () => void;
   onToggleCollapse: () => void;
   health: Health;
+  product: ProductId;
+  onSelectProduct: (id: ProductId) => void;
 }) {
   const { t } = useI18n();
   const meta = HEALTH_META[health];
   return (
-    <header className="sticky top-0 z-20 flex h-14 items-center justify-between gap-3 border-b border-border bg-card px-4">
-      <div className="flex items-center gap-2">
+    <header className="sticky top-0 z-20 flex h-12 items-stretch justify-between gap-3 border-b border-border bg-card px-4">
+      <div className="flex items-center gap-4">
         <button
           type="button"
           onClick={onToggleMobile}
@@ -78,16 +86,12 @@ export function TopBar({
         >
           <PanelLeft className="h-5 w-5" />
         </button>
-        <span className="flex items-center gap-2 lg:hidden">
-          <span className="grid h-7 w-7 place-items-center rounded-md bg-accent text-accent-foreground">
-            <Layers className="h-4 w-4" />
-          </span>
-          <span className="text-sm font-semibold text-foreground">DocIE Studio</span>
-        </span>
+        <BrandLogo size="sm" className="lg:hidden" />
+        <ProductSwitcher product={product} onSelect={onSelectProduct} />
       </div>
 
       <div className="flex items-center gap-2 sm:gap-3">
-        <Badge tone="neutral" className="hidden font-mono text-[11px] sm:inline-flex">
+        <Badge tone="neutral" className="hidden font-mono text-[10.5px] sm:inline-flex">
           {envLabel()}
         </Badge>
         <span
@@ -107,15 +111,15 @@ export function TopBar({
           target="_blank"
           rel="noreferrer"
           aria-label={t("GitHub repository")}
-          className="grid h-9 w-9 place-items-center rounded-md border border-border bg-card text-muted-foreground transition hover:bg-muted hover:text-foreground"
+          className="grid h-8 w-8 place-items-center rounded text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
         >
           <GithubMark className="h-4 w-4" />
         </a>
-        <span className="flex items-center gap-2 rounded-md px-1 py-1">
-          <span className="grid h-8 w-8 place-items-center rounded-full bg-accent/10 text-xs font-semibold text-accent">
-            DS
+        <span className="flex items-center gap-2 border-l border-border pl-3">
+          <span className="grid h-7 w-7 place-items-center rounded bg-sidebar text-[11px] font-semibold text-white">
+            {BRAND.mark}
           </span>
-          <span className="hidden text-sm font-medium text-foreground md:inline">{t("Operator")}</span>
+          <span className="hidden text-[13px] font-medium text-foreground md:inline">{t("Operator")}</span>
         </span>
       </div>
     </header>

@@ -1,16 +1,45 @@
-# DocIE
+# ADBI AI Platform
 
 [![Documentation](https://img.shields.io/badge/docs-baylitoo.github.io-blue)](https://baylitoo.github.io/slm_benchmark/)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-green)](LICENSE)
 
-A document information-extraction platform built on small language models that
-it runs itself. DocIE deploys and supervises model runtimes on CPU hardware,
-serves them behind one OpenAI-compatible API, and runs extraction as durable
-jobs that return validated, evidence-linked fields.
+> A self-hosted model provider for the subtasks your agents should not pay a
+> frontier model for: OCR, extraction, classification, PII masking, embeddings.
 
-**Documentation: <https://baylitoo.github.io/slm_benchmark/>**
+Frontier-model agents are good at planning and expensive at volume. The ADBI
+AI Platform runs small language, vision and encoder models on your own servers
+and serves them through one authenticated, OpenAI-compatible API. Your agents
+delegate simple, high-volume work to it. That costs a fraction of a provider
+call, and the documents never leave your infrastructure.
 
-## What it does
+| Product | What it does | Status | Docs |
+|---|---|---|---|
+| **Inference** | OpenAI-compatible chat, embeddings, rerank, decision models and configurable agents | Available | [Inference](docs/platform/inference.md) |
+| **Document Intelligence** | PDFs and scans to schema-validated, evidence-linked JSON; parse, chunk, embed | Extraction available; parse/chunk/embed in progress | [Documents](docs/platform/documents.md) |
+| **AI Security** | PII detection and masking, guardrails, audit | PII masking proxy available; standalone APIs in progress | [Security](docs/platform/security.md) |
+| **Workflows** | Multi-step pipelines, schedules and run history | Agent workflows available; workflow API in progress | [Workflows](docs/platform/workflows.md) |
+
+**Start here:** [Quickstart](docs/platform/quickstart.md) (get a key, first
+extraction, first PII redaction, first workflow) ·
+[Authentication, limits and errors](docs/platform/api-auth.md) ·
+[Platform overview](docs/platform/index.md)
+
+```bash
+curl -s https://api.<your-domain>/v1/extract/file \
+  -H "X-API-Key: $ADBI_API_KEY" \
+  -F "file=@facture.pdf" -F "schema_name=invoice"
+```
+
+## DocIE: the engine underneath
+
+DocIE is the document information-extraction engine and serving stack the
+platform is built on. It deploys and supervises model runtimes on CPU
+hardware, serves them behind one OpenAI-compatible API, and runs extraction as
+durable jobs that return validated, evidence-linked fields.
+
+**Engineering documentation: <https://baylitoo.github.io/slm_benchmark/>**
+
+### What it does
 
 - **Serves models.** Seeds GGUF, encoder and transformers models from Hugging
   Face, sizes them against the memory a node may use, and supervises the
@@ -22,7 +51,7 @@ jobs that return validated, evidence-linked fields.
 - **Scales out.** Adds serving nodes behind the same entrypoint, with
   node-targeted deploys, drain and per-node memory budgets. → [Fleet cookbook](https://baylitoo.github.io/slm_benchmark/operations/fleet-cookbook.html)
 
-## Interfaces
+### Interfaces
 
 | | |
 |---|---|

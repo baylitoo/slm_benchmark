@@ -1,0 +1,138 @@
+{
+  "id": "bank-statement-fr",
+  "document_type": "bank_statement",
+  "language": "fr",
+  "synthetic": true,
+  "seed": 723,
+  "file": "bank-statement-fr.pdf",
+  "fields": {
+    "account_holder": "Julien Blanchard",
+    "iban": "FR76 1352 2461 9171 4532 7537 654",
+    "period_start": "2026-10-01",
+    "period_end": "2026-10-30",
+    "opening_balance": 1364.85,
+    "closing_balance": 2216.7,
+    "currency": "EUR",
+    "transactions": [
+      {
+        "date": "2026-10-03",
+        "label": "VIR SALAIRE GROUPE FICTIF",
+        "debit": 0.0,
+        "credit": 3232.47,
+        "balance": 4597.32
+      },
+      {
+        "date": "2026-10-05",
+        "label": "CB Supermarché Démo X4444",
+        "debit": 726.31,
+        "credit": 0.0,
+        "balance": 3871.01
+      },
+      {
+        "date": "2026-10-08",
+        "label": "PRLV Assurance Fictive",
+        "debit": 46.75,
+        "credit": 0.0,
+        "balance": 3824.26
+      },
+      {
+        "date": "2026-10-23",
+        "label": "CB Librairie Démo X4444",
+        "debit": 321.75,
+        "credit": 0.0,
+        "balance": 3502.51
+      },
+      {
+        "date": "2026-10-25",
+        "label": "CB Station Exemple X4444",
+        "debit": 726.81,
+        "credit": 0.0,
+        "balance": 2775.7
+      },
+      {
+        "date": "2026-10-28",
+        "label": "PRLV SEPA Énergie Exemple",
+        "debit": 559.0,
+        "credit": 0.0,
+        "balance": 2216.7
+      }
+    ]
+  },
+  "tables": [
+    {
+      "columns": [
+        "Date",
+        "Libellé",
+        "Débit",
+        "Crédit",
+        "Solde"
+      ],
+      "rows": [
+        [
+          "03/10/2026",
+          "VIR SALAIRE GROUPE FICTIF",
+          "",
+          "3 232,47 €",
+          "4 597,32 €"
+        ],
+        [
+          "05/10/2026",
+          "CB Supermarché Démo X4444",
+          "726,31 €",
+          "",
+          "3 871,01 €"
+        ],
+        [
+          "08/10/2026",
+          "PRLV Assurance Fictive",
+          "46,75 €",
+          "",
+          "3 824,26 €"
+        ],
+        [
+          "23/10/2026",
+          "CB Librairie Démo X4444",
+          "321,75 €",
+          "",
+          "3 502,51 €"
+        ],
+        [
+          "25/10/2026",
+          "CB Station Exemple X4444",
+          "726,81 €",
+          "",
+          "2 775,70 €"
+        ],
+        [
+          "28/10/2026",
+          "PRLV SEPA Énergie Exemple",
+          "559,00 €",
+          "",
+          "2 216,70 €"
+        ]
+      ]
+    }
+  ],
+  "pii": [
+    {
+      "type": "PERSON",
+      "value": "Julien Blanchard",
+      "start": 76,
+      "end": 92
+    },
+    {
+      "type": "ADDRESS",
+      "value": "9 place des Marronniers, 31000 Toulouse",
+      "start": 93,
+      "end": 132
+    },
+    {
+      "type": "IBAN",
+      "value": "FR76 1352 2461 9171 4532 7537 654",
+      "start": 140,
+      "end": 173
+    }
+  ],
+  "text": "BANQUE EXEMPLE\nRelevé de compte courant\nPériode du 01/10/2026 au 30/10/2026\nJulien Blanchard\n9 place des Marronniers, 31000 Toulouse\nIBAN : FR76 1352 2461 9171 4532 7537 654\nBIC : BEXAFRPPXXX\nSolde au début de période\n1 364,85 €\nDate\nLibellé\nDébit\nCrédit\nSolde\n03/10/2026\nVIR SALAIRE GROUPE FICTIF\n\n3 232,47 €\n4 597,32 €\n05/10/2026\nCB Supermarché Démo X4444\n726,31 €\n\n3 871,01 €\n08/10/2026\nPRLV Assurance Fictive\n46,75 €\n\n3 824,26 €\n23/10/2026\nCB Librairie Démo X4444\n321,75 €\n\n3 502,51 €\n25/10/2026\nCB Station Exemple X4444\n726,81 €\n\n2 775,70 €\n28/10/2026\nPRLV SEPA Énergie Exemple\n559,00 €\n\n2 216,70 €\nSolde en fin de période\n2 216,70 €\nDocument fictif - toutes les données sont synthétiques.",
+  "page_count": 1
+}

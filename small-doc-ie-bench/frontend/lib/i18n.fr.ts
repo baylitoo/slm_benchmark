@@ -3,7 +3,10 @@
  * client compact: existing component props can opt into translation without
  * inventing parallel message ids, and missing entries safely remain English.
  */
+import { FR_PLATFORM } from "./i18n.platform";
+
 export const FR_MESSAGES: Record<string, string> = {
+  ...FR_PLATFORM,
   "Open navigation": "Ouvrir la navigation",
   "Close navigation": "Fermer la navigation",
   "Toggle sidebar": "Afficher ou masquer la barre latérale",
@@ -68,7 +71,7 @@ export const FR_MESSAGES: Record<string, string> = {
   "Notifications": "Notifications",
   "Dismiss notification": "Fermer la notification",
   "Page not found": "Page introuvable",
-  "This route doesn't exist in DocIE Studio.": "Cette adresse n’existe pas dans DocIE Studio.",
+  "This page doesn't exist on the platform.": "Cette page n’existe pas sur la plateforme.",
   "Back to Studio": "Retour au Studio",
   "Switch to light mode": "Passer au thème clair",
   "Switch to dark mode": "Passer au thème sombre",
@@ -91,10 +94,10 @@ export const FR_MESSAGES: Record<string, string> = {
   "Compute embeddings with your deployed models (RAG-ready).": "Calculez des plongements avec vos modèles déployés (prêts pour le RAG).",
   "Score documents against a query with a reranker deployment (retrieval, ranked).": "Évaluez des documents par rapport à une requête avec un reranker (recherche classée).",
   "Paste text or upload a document, route it to a live deployment, and watch the extraction stream.": "Collez du texte ou chargez un document, dirigez-le vers un déploiement actif et suivez l’extraction en direct.",
-  "Extract": "Extraire",
+  "Extract": "Extraction",
   "Chat": "Discussion",
   "Vision": "Vision",
-  "Embed": "Plongements",
+  "Embed": "Vectorisation",
   "Rerank": "Reclasser",
   "Paste some document text first.": "Collez d’abord le texte d’un document.",
   "Choose a PDF or image file first.": "Choisissez d’abord un fichier PDF ou une image.",

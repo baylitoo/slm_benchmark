@@ -1,0 +1,40 @@
+# Central control plane: production overrides on top of docker-compose.yml.
+# Written by deploy/install.sh as docker-compose.central.override.yml and used
+# explicitly (it is not auto-loaded):
+#
+#   docker compose -f docker-compose.yml -f docker-compose.central.override.yml up -d
+#
+# Restart policy for the services the base file leaves at Compose's default
+# ("no"), and bounded json-file logs everywhere so a chatty runtime cannot
+# fill the disk. Network bindings stay env-driven (POSTGRES_BIND_HOST,
+# INNGEST_BIND_HOST in .env): `ports` lists append on merge, so they are
+# deliberately not repeated here.
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "20m"
+    max-file: "5"
+
+services:
+  postgres:
+    restart: unless-stopped
+    logging: *logging
+  redis:
+    restart: unless-stopped
+    logging: *logging
+  inngest:
+    restart: unless-stopped
+    logging: *logging
+  api:
+    restart: unless-stopped
+    logging: *logging
+  worker:
+    logging: *logging
+  serving:
+    # Long enough for in-flight requests to finish before llama-server
+    # children are killed with the container.
+    stop_grace_period: 60s
+    logging: *logging
+  web:
+    logging: *logging

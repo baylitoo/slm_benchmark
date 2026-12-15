@@ -44,6 +44,12 @@ dependencies = [
   "alembic>=1.13.2",
   "liteparse>=2.21.0",
   "pdf-inspector>=1.17.0",
+  # Page rendering + split downloads (platform documents: classify/split,
+  # embed page images). Previously present only transitively.
+  "pypdfium2>=4.30.0",
+  # Markdown heading parsing for the markdown chunker (platform documents).
+  # Previously present only transitively via rich.
+  "markdown-it-py>=3.0.0",
   "html2text>=2024.2.26",
   "Pillow>=10.4.0",
   "python-dateutil>=2.9.0",
