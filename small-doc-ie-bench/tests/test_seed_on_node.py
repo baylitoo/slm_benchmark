@@ -172,3 +172,65 @@ def test_a_seed_cut_off_by_shutdown_stays_resumable(central, monkeypatch):
     row = ModelCatalog().latest_node_requests(["lfm2.5-350m"])["lfm2.5-350m"]
     assert row["status"] == "running"
     assert ModelCatalog().requeue_running_node_requests("central") == 1
+
+
+# --- the shared repository (#595 stage 2c) --------------------------------------
+
+
+@pytest.fixture
+def bucket(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
+    from docie_bench.serving import model_repository
+    from docie_bench.serving.model_repository import LocalObjectStore, ModelRepository
+
+    repository = ModelRepository(LocalObjectStore(tmp_path / "bucket"))
+    monkeypatch.setattr(model_repository, "repository_from_settings", lambda: repository)
+    src = tmp_path / "src.gguf"
+    src.write_bytes(b"GGUF" + b"w" * 2048)
+    digest = repository.publish(
+        name="lfm2.5-350m", family="lfm2", kind="gguf", files=[("model", "model.gguf", src)]
+    ).manifest_digest
+    return SimpleNamespace(repository=repository, digest=digest)
+
+
+def test_without_a_repository_a_node_seed_downloads_from_the_source(central):
+    _seed(central["client"], node_id="rocky-llm")
+    (request,) = ModelCatalog().pending_node_requests("rocky-llm")
+    assert request["args"]["kind"] == "hf"
+    assert "digest" not in request["args"]
+
+
+def test_a_published_model_is_copied_from_the_repository_at_a_pinned_build(central, bucket):
+    response = _seed(central["client"], node_id="rocky-llm")
+
+    assert response.status_code == 200, response.text
+    (request,) = ModelCatalog().pending_node_requests("rocky-llm")
+    assert request["args"]["kind"] == "repository"
+    assert request["args"]["digest"] == bucket.digest
+
+
+def test_a_second_seed_for_the_same_node_follows_the_first(central):
+    first = _seed(central["client"], node_id="rocky-llm").json()
+    second = _seed(central["client"], node_id="rocky-llm").json()
+
+    assert second["event_ids"] == first["event_ids"]
+    assert len(ModelCatalog().pending_node_requests("rocky-llm")) == 1
+
+
+def test_the_node_materializes_the_pinned_build(central, bucket, tmp_path, monkeypatch):
+    from docie_bench.inngest import functions
+    from docie_bench.serving.model_store import ModelStore
+
+    monkeypatch.setenv("DOCIE_MODEL_STORE_DIR", str(tmp_path / "cache"))
+    _seed(central["client"], node_id="central")
+    (request,) = ModelCatalog().pending_node_requests("central")
+    ModelCatalog().start_node_request(request["id"])
+
+    asyncio.run(functions.run_node_seed({**request["args"], "request_id": request["id"]}))
+
+    row = ModelCatalog().latest_node_requests(["lfm2.5-350m"])["lfm2.5-350m"]
+    assert row["status"] == "done", row
+    entry = ModelStore(tmp_path / "cache").entry("lfm2.5-350m")
+    assert Path(entry.model_path).read_bytes() == (tmp_path / "src.gguf").read_bytes()
+    run = get_seed_run(request["id"], tenant_id=TENANT)
+    assert run is not None
+    assert run["status"] == "completed"

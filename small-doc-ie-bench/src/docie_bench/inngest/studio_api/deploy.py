@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import uuid
 from typing import Annotated, Any
 
@@ -19,6 +20,7 @@ from docie_bench.serving.resources import DEFAULT_DEPLOY_CONTEXT_LENGTH
 from . import _shared
 
 router = APIRouter()
+logger = logging.getLogger(__name__)
 
 
 class DeployRequest(BaseModel):
@@ -577,6 +579,30 @@ class SeedHfRequest(BaseModel):
     )
 
 
+def _published_digest(name: str) -> str | None:
+    """The manifest ``name`` resolves to in the shared repository, pinned now so
+    a retry on the node copies the same build. ``None`` without a repository,
+    when the name is not published, or when the repository cannot be read."""
+    from docie_bench.serving.model_repository import (
+        ModelRepositoryError,
+        repository_from_settings,
+    )
+
+    if not name:
+        return None
+    repository = repository_from_settings()
+    if repository is None:
+        return None
+    try:
+        return repository.resolve(name)
+    except ModelRepositoryError:
+        return None
+    except Exception:  # noqa: BLE001 - an unreachable bucket falls back to the source
+        logger.warning("shared model repository unreadable; seeding %s from source", name,
+                       exc_info=True)
+        return None
+
+
 def _seed_on_node(kind: str, data: dict[str, Any], tenant: Any) -> _shared.TriggerResponse:
     """Queue a seed for ONE node: its own worker downloads it (#595).
 
@@ -593,8 +619,21 @@ def _seed_on_node(kind: str, data: dict[str, Any], tenant: Any) -> _shared.Trigg
         known = {str(row.get("node_id") or "") for row in catalog.list_node_snapshots()}
         if node_id not in known:
             raise HTTPException(status_code=404, detail=f"no serving node named {node_id!r}")
+        name = str(data.get("name") or data.get("repo") or data.get("reference") or "")
+        existing = catalog.open_node_request(node_id, name[:200], "seed")
     except CatalogUnavailableError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
+    if existing is not None:
+        # The same model is already on its way to that node: follow that run.
+        channel = str(existing["args"].get("channel") or data["channel"])
+        return _shared.TriggerResponse(
+            event_ids=[str(existing["id"])], channel=channel, topics=_shared.DEFAULT_TOPICS
+        )
+    digest = _published_digest(str(data.get("name") or ""))
+    if digest is not None:
+        # Published in the shared repository: the node copies those exact
+        # bytes instead of downloading from the original source again.
+        kind, data = "repository", {**data, "digest": digest}
     # The Downloads row exists before the node can see the request, so a seed
     # that settles at once still has a row to settle.
     request_id = uuid.uuid4().hex
@@ -606,7 +645,6 @@ def _seed_on_node(kind: str, data: dict[str, Any], tenant: Any) -> _shared.Trigg
         name=str(data.get("name") or ""),
         reference=str(data.get("repo") or data.get("reference") or "") or None,
     )
-    name = str(data.get("name") or data.get("repo") or data.get("reference") or "")
     try:
         catalog.enqueue_node_request(
             node_id, name[:200], "seed", {**data, "kind": kind}, request_id=request_id

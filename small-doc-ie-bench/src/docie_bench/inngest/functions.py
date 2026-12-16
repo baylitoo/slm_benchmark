@@ -1969,6 +1969,9 @@ async def run_node_seed(args: dict[str, Any]) -> None:
     try:
         if data.get("kind") == "ollama":
             result = await _run_seed_ollama(data)
+        elif data.get("kind") == "repository":
+            async with _seed_lock(str(data["name"])):
+                result = await asyncio.to_thread(_materialize_here, data)
         else:
             result = await _run_seed_hf(data, channel)
     except asyncio.CancelledError:
@@ -1989,6 +1992,22 @@ async def run_node_seed(args: dict[str, Any]) -> None:
     finally:
         if not interrupted:
             await _settle_node_seed(request_id, channel, error)
+
+
+def _materialize_here(data: dict[str, Any]) -> dict[str, Any]:
+    """Pull a published model into this node's store (blocking; run in a thread)."""
+    from docie_bench.serving.materialize import materialize
+    from docie_bench.serving.model_repository import repository_from_settings
+    from docie_bench.serving.model_store import ModelStore
+
+    repository = repository_from_settings()
+    if repository is None:
+        raise RuntimeError(
+            "this node has no shared model repository configured "
+            "(DOCIE_MODEL_STORE_S3_BUCKET); seed it from Hugging Face instead"
+        )
+    store = ModelStore(model_store_root())
+    return materialize(repository, store, str(data["name"]), str(data["digest"]))
 
 
 async def _settle_node_seed(request_id: str, channel: str, error: str | None) -> None:
