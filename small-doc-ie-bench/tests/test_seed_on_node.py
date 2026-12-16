@@ -139,3 +139,36 @@ def test_the_node_records_the_outcome_on_the_request_and_the_run(central, monkey
     assert run is not None
     assert run["status"] == ("failed" if fails else "completed")
     assert response.json()["event_ids"] == [request["id"]]
+
+
+def test_the_download_record_exists_before_the_node_can_see_the_request(central, monkeypatch):
+    seen: list[Any] = []
+    enqueue = ModelCatalog.enqueue_node_request
+
+    def spy(self: ModelCatalog, *args: Any, **kwargs: Any) -> Any:
+        seen.append(get_seed_run(kwargs["request_id"], tenant_id=TENANT))
+        return enqueue(self, *args, **kwargs)
+
+    monkeypatch.setattr(ModelCatalog, "enqueue_node_request", spy)
+    assert _seed(central["client"], node_id="rocky-llm").status_code == 200
+    assert seen[0] is not None
+    assert seen[0]["status"] == "running"
+
+
+def test_a_seed_cut_off_by_shutdown_stays_resumable(central, monkeypatch):
+    from docie_bench.inngest import functions
+
+    _seed(central["client"], node_id="central")
+    (request,) = ModelCatalog().pending_node_requests("central")
+
+    async def cancelled(data: dict[str, Any], channel: str) -> dict[str, Any]:
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(functions, "_run_seed_hf", cancelled)
+    ModelCatalog().start_node_request(request["id"])
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(functions.run_node_seed({**request["args"], "request_id": request["id"]}))
+
+    row = ModelCatalog().latest_node_requests(["lfm2.5-350m"])["lfm2.5-350m"]
+    assert row["status"] == "running"
+    assert ModelCatalog().requeue_running_node_requests("central") == 1

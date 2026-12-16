@@ -1735,7 +1735,13 @@ class ModelCatalog:
 
     # ------------------------------------------------ node requests (#590)
     def enqueue_node_request(
-        self, node_id: str, deployment: str, verb: str, args: dict[str, Any] | None = None
+        self,
+        node_id: str,
+        deployment: str,
+        verb: str,
+        args: dict[str, Any] | None = None,
+        *,
+        request_id: str | None = None,
     ) -> dict[str, Any]:
         """Queue one lifecycle action for ``node_id`` to run on its next cycle."""
         if verb not in NODE_REQUEST_VERBS:
@@ -1744,7 +1750,7 @@ class ModelCatalog:
             if session is None:
                 raise CatalogUnavailableError("DATABASE_URL is not configured")
             row = NodeRequest(
-                id=uuid4().hex,
+                id=request_id or uuid4().hex,
                 node_id=node_id,
                 deployment=deployment,
                 verb=verb,

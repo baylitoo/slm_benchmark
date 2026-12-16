@@ -585,7 +585,7 @@ def _seed_on_node(kind: str, data: dict[str, Any], tenant: Any) -> _shared.Trigg
     The request id doubles as the run id, so the Studio follows it the same way.
     """
     from docie_bench.serving.catalog import CatalogUnavailableError, ModelCatalog
-    from docie_bench.studio.seed_store import claim_seed_run
+    from docie_bench.studio.seed_store import claim_seed_run, fail_seed_run
 
     node_id = str(data["node_id"])
     catalog = ModelCatalog()
@@ -593,11 +593,11 @@ def _seed_on_node(kind: str, data: dict[str, Any], tenant: Any) -> _shared.Trigg
         known = {str(row.get("node_id") or "") for row in catalog.list_node_snapshots()}
         if node_id not in known:
             raise HTTPException(status_code=404, detail=f"no serving node named {node_id!r}")
-        name = str(data.get("name") or data.get("repo") or data.get("reference") or "")
-        request = catalog.enqueue_node_request(node_id, name[:200], "seed", {**data, "kind": kind})
     except CatalogUnavailableError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
-    request_id = str(request["id"])
+    # The Downloads row exists before the node can see the request, so a seed
+    # that settles at once still has a row to settle.
+    request_id = uuid.uuid4().hex
     claim_seed_run(
         event_id=request_id,
         channel=str(data["channel"]),
@@ -606,6 +606,14 @@ def _seed_on_node(kind: str, data: dict[str, Any], tenant: Any) -> _shared.Trigg
         name=str(data.get("name") or ""),
         reference=str(data.get("repo") or data.get("reference") or "") or None,
     )
+    name = str(data.get("name") or data.get("repo") or data.get("reference") or "")
+    try:
+        catalog.enqueue_node_request(
+            node_id, name[:200], "seed", {**data, "kind": kind}, request_id=request_id
+        )
+    except CatalogUnavailableError as exc:
+        fail_seed_run(event_id=request_id, error=str(exc))
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
     _shared._record_event_owners([request_id], tenant.tenant_id)
     return _shared.TriggerResponse(
         event_ids=[request_id], channel=str(data["channel"]), topics=_shared.DEFAULT_TOPICS

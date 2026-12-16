@@ -33,8 +33,10 @@ export function AddModelForm({
   // Each node keeps its own model files: on a fleet, a seed is aimed at one.
   const fleet = usePolling(getFleet, 30_000);
   const nodes = (fleet.data?.nodes ?? []).map((n) => n.node_id);
-  // A name already in the catalog may still be missing on the chosen node.
-  const knownNames = nodeId ? [] : existingStoreNames;
+  // On a chosen node, only the names that node already holds are duplicates.
+  const knownNames = nodeId
+    ? (fleet.data?.nodes.find((n) => n.node_id === nodeId)?.store_models ?? [])
+    : existingStoreNames;
   return (
     <SeedTargetContext.Provider value={nodeId}>
     <div className="space-y-4">
