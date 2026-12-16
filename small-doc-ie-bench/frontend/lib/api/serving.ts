@@ -278,6 +278,8 @@ export interface ModelFamily {
   multi_vector?: boolean;
   /** Native text embeddings from a SentenceTransformer snapshot. */
   dense_embedding?: boolean;
+  /** Speech-to-text only: answers /v1/audio/transcriptions, never chat. */
+  transcription?: boolean;
   /** True for analyzer (encoder) families — served by the encoder runtime. */
   analyzer?: boolean;
   /** The analyzer library for an analyzer family (e.g. "gliner" | "gliner2"). */

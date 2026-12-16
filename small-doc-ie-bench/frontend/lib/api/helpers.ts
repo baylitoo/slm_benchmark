@@ -25,7 +25,13 @@ export function isLiveDeployment(r: DeploymentRecord): boolean {
  * `embeddingNames`/`rerankerNames` (deployment names whose store family is
  * that family — see embeddingDeploymentNames / rerankerDeploymentNames).
  */
-export type DeployedModelType = "chat" | "encoder" | "embedding" | "reranker" | "decision";
+export type DeployedModelType =
+  | "chat"
+  | "encoder"
+  | "embedding"
+  | "reranker"
+  | "decision"
+  | "transcription";
 
 /**
  * The store model a deployment serves. A node-placed record has a minted name
@@ -51,8 +57,10 @@ export function deploymentModelType(
   embeddingNames?: Set<string>,
   rerankerNames?: Set<string>,
   decisionNames?: Set<string>,
+  transcriptionNames?: Set<string>,
 ): DeployedModelType {
   if (r.spec?.launch?.runtime === "encoder") return "encoder";
+  if (deploymentServesAny(r, transcriptionNames)) return "transcription";
   if (r.spec?.launch?.runtime === "dense_embedding") return "embedding";
   if (deploymentServesAny(r, decisionNames)) return "decision";
   if (deploymentServesAny(r, embeddingNames)) return "embedding";
@@ -77,6 +85,17 @@ export function embeddingDeploymentNames(
     (store ?? [])
       .filter((e) => e.family && embeddingFamilies.has(e.family))
       .map((e) => e.name),
+  );
+}
+
+/** Deployment names of speech-to-text models (family flagged `transcription`). */
+export function transcriptionDeploymentNames(
+  store: StoreEntry[] | null | undefined,
+  families: ModelFamily[] | null | undefined,
+): Set<string> {
+  const speech = new Set((families ?? []).filter((f) => f.transcription).map((f) => f.name));
+  return new Set(
+    (store ?? []).filter((e) => e.family && speech.has(e.family)).map((e) => e.name),
   );
 }
 

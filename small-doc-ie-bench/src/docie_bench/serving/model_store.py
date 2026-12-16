@@ -108,6 +108,9 @@ class FamilyContract:
     # chat/extraction. The GGUF's own decision metadata switches llama-server
     # into decision mode, so no launch flag is needed.
     decision: bool = False
+    # Speech-to-text: a GGUF plus its audio mmproj, answered by llama-server on
+    # /v1/audio/transcriptions — never chat/extraction.
+    transcription: bool = False
     # An analyzer (encoder) family: a transformers/safetensors checkpoint served
     # by the ENCODER runtime (docie encoder), NOT llama.cpp. Stored as a
     # directory snapshot rather than a single GGUF, and typed "encoder".
@@ -490,6 +493,20 @@ FAMILIES: dict[str, FamilyContract] = {
         prompt_profile="strict_extraction_v1",
         llama_server_args=("--reranking", "--embedding", "--pooling", "rank"),
         reranker=True,
+        ollama_faithful=False,
+    ),
+    # Speech-to-text GGUFs served by llama-server's mtmd audio path
+    # (ggml-org/cohere-transcribe-2.0[-nano]-GGUF, llama.cpp #34034). The audio
+    # encoder ships as the mmproj. Encoder-decoder models run one slot, and
+    # llama-server forces -np 1 for them itself.
+    "transcription": FamilyContract(
+        name="transcription",
+        template_delivery=TemplateDelivery.OPENAI_JSON_SCHEMA,  # unused on the audio path
+        response_format_style="none",
+        prompt_profile="strict_extraction_v1",
+        needs_mmproj=True,
+        transcription=True,
+        default_timeout_seconds=600.0,
         ollama_faithful=False,
     ),
     # Decision models (Laya, Julia-1, Kev, lev, lfm2-d1, ...): an encoder or

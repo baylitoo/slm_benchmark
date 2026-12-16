@@ -8,6 +8,7 @@ import {
   getDeployments,
   embeddingDeploymentNames,
   rerankerDeploymentNames,
+  transcriptionDeploymentNames,
   type StoreEntry,
   type DeploymentRecord,
 } from "@/lib/api";
@@ -63,6 +64,10 @@ export function Deploy({
   );
   const rerankerNames = useMemo(
     () => rerankerDeploymentNames(store.data, families.data),
+    [store.data, families.data],
+  );
+  const transcriptionNames = useMemo(
+    () => transcriptionDeploymentNames(store.data, families.data),
     [store.data, families.data],
   );
 
@@ -133,6 +138,7 @@ export function Deploy({
           deployments={deployments}
           embeddingNames={embeddingNames}
           rerankerNames={rerankerNames}
+          transcriptionNames={transcriptionNames}
           store={store}
           initialFilter={filterQuery}
         />
