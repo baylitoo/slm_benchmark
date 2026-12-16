@@ -272,6 +272,31 @@ export function referencedInputs(steps: Pick<BuilderStep, "params" | "when">[]):
   return names;
 }
 
+/** A Start field for an `{{input.<name>}}` reference nobody declared. */
+function inferredInput(name: string): InputField {
+  return { name, type: /doc|file|pdf|image|scan/i.test(name) ? "file" : "text" };
+}
+
+/**
+ * An assistant proposal on the current workflow. A proposal without layout
+ * keeps the workflow's settings and layout, and Start follows the new steps:
+ * every referenced input is declared and, on a workflow that had no steps yet,
+ * the placeholder inputs nothing reads are dropped.
+ */
+export function withProposal(
+  current: WorkflowDefinitionInput,
+  proposal: Partial<WorkflowDefinitionInput>,
+): WorkflowDefinitionInput {
+  if (isRecord(proposal.layout)) return { ...current, ...proposal };
+  const doc = fromSpec({ ...current, ...proposal, layout: current.layout });
+  const used = referencedInputs(doc.steps);
+  const kept = current.steps?.length
+    ? doc.inputs
+    : doc.inputs.filter((field) => used.includes(field.name));
+  const missing = used.filter((name) => !kept.some((f) => f.name === name)).map(inferredInput);
+  return toSpec({ ...doc, inputs: [...kept, ...missing] });
+}
+
 /**
  * A saved (or pasted, or model-written) spec as an editor document. A step
  * without `needs` runs after the step listed before it, so a linear spec
@@ -314,12 +339,7 @@ export function fromSpec(spec: Partial<WorkflowDefinitionInput>): BuilderDoc {
     description: spec.description ?? "",
     enabled: spec.enabled ?? true,
     steps,
-    inputs: hasLayout
-      ? layout.inputs
-      : referencedInputs(steps).map((name) => ({
-          name,
-          type: /doc|file|pdf|image|scan/i.test(name) ? ("file" as const) : ("text" as const),
-        })),
+    inputs: hasLayout ? layout.inputs : referencedInputs(steps).map(inferredInput),
     notes: layout.notes,
     positions: Object.fromEntries(
       Object.entries(layout.positions).filter(([id]) => ids.has(id) || id === START),

@@ -19,7 +19,7 @@ import { PageHeader } from "../patterns/PageHeader";
 import { ResultLine } from "../patterns/ResultLine";
 import { Table, type Column } from "../patterns/Table";
 import { Alert, Badge, Button, Dialog, IconButton } from "../ui";
-import { EMPTY_DOC, toSpec } from "./builder/graph";
+import { EMPTY_DOC, toSpec, withProposal } from "./builder/graph";
 import { TemplateDialog } from "./builder/HeaderExtras";
 import { RUN_STATUS_LABEL, RUN_STATUS_TONE } from "./builder/kinds";
 import { AssistantPanel } from "./builder/AssistantPanel";
@@ -155,9 +155,8 @@ export function Builder({ active }: { active: boolean }) {
           <AssistantPanel
             spec={editor.spec}
             catalog={editor.catalog}
-            // A proposal carries the steps; the workflow's own settings stay.
-            onApply={(next) => editor.apply({ ...editor.spec, ...next })}
-            onPreview={(next) => editor.preview(next ? { ...editor.spec, ...next } : null)}
+            onApply={(next) => editor.apply(withProposal(editor.spec, next))}
+            onPreview={(next) => editor.preview(next ? withProposal(editor.spec, next) : null)}
             className="h-full"
           />
         )}
