@@ -27,16 +27,18 @@ from collections.abc import AsyncIterator, Callable, Coroutine
 from typing import Annotated, Any
 
 import httpx
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse, Response, StreamingResponse
+from fastapi.responses import JSONResponse, PlainTextResponse, Response, StreamingResponse
 from fastapi.routing import APIRoute
 from pydantic import BaseModel, ConfigDict, StringConstraints
 
+from docie_bench import authz
 from docie_bench.agents.api import (
     _client,
     agents_tenant_guard,
 )
+from docie_bench.audio import AudioUploadError, read_audio_upload
 from docie_bench.inngest.serving_api import trigger_deployment_load
 from docie_bench.llm.model_profiles import ModelProfile
 from docie_bench.llm.mojibake import fix_completion_content
@@ -1514,6 +1516,119 @@ async def rerank(request: Request, tenant: TenantParam) -> Any:
     if isinstance(result, JSONResponse):
         return result
     recency.stamp_served_profile(profile.name)  # PR-4 recency, see chat_completions
+    return result
+
+
+_TRANSCRIPTION_FORMATS = frozenset({"json", "text"})
+
+
+@router.post("/v1/audio/transcriptions")
+async def audio_transcriptions(
+    tenant: TenantParam,
+    file: Annotated[UploadFile, File()],
+    model: Annotated[str, Form()] = "",
+    language: Annotated[str | None, Form()] = None,
+    response_format: Annotated[str, Form()] = "json",
+    temperature: Annotated[float | None, Form()] = None,
+) -> Any:
+    """OpenAI speech-to-text over a ``transcription`` deployment.
+
+    Multipart ``file`` (WAV, MP3 or FLAC) + ``model``; optional ``language``
+    (ISO-639-1, omitted for auto-detect), ``response_format`` (``json`` or
+    ``text``) and ``temperature``. Forwarded to the upstream llama-server's
+    ``/audio/transcriptions``. The audio is processed on this node, same
+    locality point as embeddings.
+    """
+    if not authz.decide(tenant, "inference:execute", legacy=True):
+        return openai_error(
+            "requires the inference:execute permission",
+            status_code=403,
+            error_type="permission_denied",
+        )
+    if not model:
+        return openai_error(
+            "missing required 'model' field (a transcription deployment)",
+            status_code=400,
+            error_type="invalid_request_error",
+        )
+    if response_format not in _TRANSCRIPTION_FORMATS:
+        return openai_error(
+            f"response_format {response_format!r} is not supported; use one of "
+            f"{', '.join(sorted(_TRANSCRIPTION_FORMATS))}",
+            status_code=400,
+            error_type="invalid_request_error",
+        )
+    if language is not None and not (2 <= len(language) <= 16):
+        return openai_error(
+            "language must be an ISO-639-1 code",
+            status_code=400,
+            error_type="invalid_request_error",
+        )
+    try:
+        upload = await read_audio_upload(file, max_bytes=get_settings().max_upload_bytes)
+    except AudioUploadError as exc:
+        return openai_error(str(exc), status_code=exc.status_code, error_type="invalid_audio")
+    resolved = await _resolve_or_error(model)
+    if isinstance(resolved, JSONResponse):
+        return resolved
+    profile = resolved
+
+    data = {"model": profile.model, "response_format": "json"}
+    if language:
+        data["language"] = language
+    if temperature is not None:
+        data["temperature"] = str(temperature)
+    client: httpx.AsyncClient = _client()
+    started = time.perf_counter()
+    result: dict[str, Any] | JSONResponse
+    try:
+        upstream = await client.post(
+            f"{profile.base_url}/audio/transcriptions",
+            data=data,
+            files={"file": (upload.filename, upload.data, upload.mime_type)},
+            headers={"Authorization": f"Bearer {profile.api_key}"},
+            timeout=profile.timeout_seconds,
+        )
+    except httpx.RequestError as exc:
+        result = openai_error(
+            f"upstream {profile.base_url} is unreachable: {exc}",
+            status_code=502,
+            error_type="upstream_unavailable",
+        )
+    else:
+        result = _transcription_result(upstream)
+    _record_usage_outcome(
+        profile.name, "transcribe", tenant.tenant_id, started, result, tenant.api_key_id
+    )
+    if isinstance(result, JSONResponse):
+        return result
+    recency.stamp_served_profile(profile.name)
+    if response_format == "text":
+        text = str(result.get("text") or "")
+        return PlainTextResponse(text + "\n" if text else "")
+    return result
+
+
+def _transcription_result(upstream: httpx.Response) -> dict[str, Any] | JSONResponse:
+    if upstream.status_code >= 400:
+        return openai_error(
+            f"upstream returned {upstream.status_code}: {upstream.text[:300]} "
+            "(is this a transcription deployment? audio longer than ~30 s is refused "
+            "by llama-server for encoder-decoder models)",
+            status_code=upstream.status_code,
+            error_type="upstream_error",
+        )
+    try:
+        payload = upstream.json()
+    except ValueError:
+        payload = None
+    if not isinstance(payload, dict) or not isinstance(payload.get("text"), str):
+        return openai_error(
+            "upstream returned no transcript", status_code=502, error_type="upstream_error"
+        )
+    result: dict[str, Any] = {"text": payload["text"]}
+    if isinstance(payload.get("usage"), dict):
+        result["usage"] = payload["usage"]
     return result
 
 

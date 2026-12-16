@@ -235,6 +235,39 @@ def _audio_only(signals: RepoSignals) -> bool:
     }
 
 
+# Speech-to-text archs llama-server serves on /v1/audio/transcriptions
+# (GGUF + audio mmproj).
+TRANSCRIPTION_ARCHS = frozenset({"cohere_asr_v2"})
+TRANSCRIPTION_RUNTIME_NOTE = "needs a llama-server build with llama.cpp #34034 (v1.2.0 or later)"
+
+
+def _transcription_verdict(
+    architecture: str | None, *, has_gguf: bool, has_mmproj: bool
+) -> SupportVerdict:
+    if not has_gguf:
+        return SupportVerdict(
+            "unsupported",
+            None,
+            f"speech-to-text architecture {architecture!r} is served by llama-server from a "
+            "GGUF and its audio mmproj; pick a GGUF repo of this model "
+            "(e.g. ggml-org/cohere-transcribe-2.0-nano-GGUF)",
+        )
+    if not has_mmproj:
+        return SupportVerdict(
+            "needs_family",
+            "transcription",
+            f"speech-to-text architecture {architecture!r} needs its audio encoder (mmproj), "
+            "but this repo ships none — pick a repo that includes one",
+            runtime_note=TRANSCRIPTION_RUNTIME_NOTE,
+        )
+    return SupportVerdict(
+        "supported",
+        "transcription",
+        f"architecture {architecture!r} with an audio mmproj → transcription "
+        "(llama-server /v1/audio/transcriptions)",
+        runtime_note=TRANSCRIPTION_RUNTIME_NOTE,
+    )
+
 
 # Encoder backbones as GGUF `general.architecture` or config `model_type`.
 ENCODER_ARCHS = frozenset(
@@ -512,6 +545,12 @@ def resolve_family(
             "unsupported", None,
             "EmbeddingGemma 2 repo contains neither GGUF nor safetensors weights",
         )
+
+    # Before the mmproj → vision upgrade and the transformers last resort: the
+    # projector here is an audio encoder, and the safetensors checkpoint needs a
+    # transformers release none of our runtimes ship.
+    if arch in TRANSCRIPTION_ARCHS:
+        return _transcription_verdict(architecture, has_gguf=has_gguf, has_mmproj=has_mmproj)
 
     # Encoder analyzers are detected by the gliner marker, not a base arch
     # (GLiNER2's base is mdeberta but that is NOT what we serve it as). These
