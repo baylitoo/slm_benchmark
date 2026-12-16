@@ -259,6 +259,7 @@ export function WorkflowCanvasEditor({
 
   const [selection, setSelection] = useState<string[]>([]);
   const [selectedEdge, setSelectedEdge] = useState<string | null>(null);
+  const [toolbarHost, setToolbarHost] = useState<HTMLDivElement | null>(null);
   const [tab, setTab] = useState<InspectorTab>("settings");
   const [focus, setFocus] = useState<{ field: string; tick: number } | null>(null);
   const [focusNode, setFocusNode] = useState<{ id: string; tick: number } | null>(null);
@@ -877,6 +878,7 @@ export function WorkflowCanvasEditor({
           />
         </div>
         <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+          <div ref={setToolbarHost} className="wf-header-tools contents" />
           {savedName && <TriggersPopover workflow={savedName} />}
           <Button size="sm" variant="ghost" onClick={() => setTemplateOpen(true)}>
             <LayoutTemplate className="h-3.5 w-3.5" />
@@ -1026,6 +1028,7 @@ export function WorkflowCanvasEditor({
               canRedo={history.future.length > 0}
               focusNode={focusNode}
               trigger={trigger}
+              toolbarHost={toolbarHost}
             />
           )}
           <BottomDock

@@ -176,3 +176,17 @@ describe("proposal preview", () => {
     expect(onPreviewApply).toHaveBeenCalledWith(PROPOSAL);
   });
 });
+
+describe("editor header", () => {
+  it("holds the canvas edit toolbar, which still edits the canvas", async () => {
+    const user = userEvent.setup();
+    renderEditor();
+    await screen.findByTestId("step-extract");
+    const toolbar = screen.getByRole("toolbar", { name: "Edit" });
+    expect(toolbar.closest("header")).not.toBeNull();
+    expect(toolbar.closest(".react-flow")).toBeNull();
+    await user.click(within(toolbar).getByRole("button", { name: "Add a sticky note" }));
+    expect(await screen.findByLabelText("Note")).toBeInTheDocument();
+    expect(within(toolbar).getByRole("button", { name: "Undo" })).toBeEnabled();
+  });
+});

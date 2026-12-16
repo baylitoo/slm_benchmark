@@ -1,6 +1,7 @@
 "use client";
 
 import "@xyflow/react/dist/base.css";
+import { createPortal } from "react-dom";
 import {
   Background,
   BackgroundVariant,
@@ -458,6 +459,8 @@ export interface CanvasProps {
   trigger?: TriggerInfo;
   /** Show the graph without letting it be edited: no drag, link, add, rename or delete. */
   readOnly?: boolean;
+  /** Where the edit toolbar renders (the editor header); over the canvas when absent. */
+  toolbarHost?: HTMLElement | null;
 }
 
 type AnyNode = Node<StepNodeData> | Node<StartNodeData> | Node<NoteNodeData>;
@@ -481,6 +484,7 @@ function CanvasInner({
   focusNode,
   trigger = MANUAL_TRIGGER,
   readOnly = false,
+  toolbarHost = null,
 }: CanvasProps) {
   const { t } = useI18n();
   const flow = useReactFlow();
@@ -786,6 +790,56 @@ function CanvasInner({
     return () => window.clearTimeout(handle);
   }, [structure, doc.autoLayout, manual, fit]);
 
+  const editToolbar = (
+    <div
+      role="toolbar"
+      aria-label={t("Edit")}
+      hidden={readOnly}
+      className={cn(
+        "wf-controls items-center",
+        !toolbarHost && "absolute left-3 top-3 z-10",
+        readOnly && "!hidden",
+      )}
+    >
+      <ToolButton label="Undo" onClick={onUndo} disabled={!canUndo}>
+        <Undo2 className="h-3.5 w-3.5" />
+      </ToolButton>
+      <ToolButton label="Redo" onClick={onRedo} disabled={!canRedo}>
+        <RotateCw className="h-3.5 w-3.5" />
+      </ToolButton>
+      <ToolButton
+        label="Tidy up"
+        onClick={() => {
+          commit({ ...doc, positions: {} });
+          window.setTimeout(() => fit(), 30);
+        }}
+      >
+        <LayoutGrid className="h-3.5 w-3.5" />
+      </ToolButton>
+      <ToolButton
+        label="Add a sticky note"
+        onClick={() => {
+          const at = flow.screenToFlowPosition({ x: 360, y: 220 });
+          commit(addNote(doc, { x: Math.round(at.x), y: Math.round(at.y) }).doc);
+        }}
+      >
+        <FileText className="h-3.5 w-3.5" />
+      </ToolButton>
+      <Checkbox
+        label="Auto layout"
+        checked={doc.autoLayout}
+        onChange={(e) =>
+          commit({
+            ...doc,
+            autoLayout: e.target.checked,
+            positions: e.target.checked ? {} : pinAll(),
+          })
+        }
+        className="wf-muted px-2 text-xs"
+      />
+    </div>
+  );
+
   return (
     <ActionsContext.Provider value={actions}>
       <HoveredEdgeContext.Provider value={hoveredEdge}>
@@ -855,49 +909,7 @@ function CanvasInner({
             <Background variant={BackgroundVariant.Dots} gap={GRID} size={1} />
           </ReactFlow>
 
-          <div
-            role="toolbar"
-            aria-label={t("Edit")}
-            hidden={readOnly}
-            className={cn("wf-controls absolute left-3 top-3 z-10 items-center", readOnly && "!hidden")}
-          >
-            <ToolButton label="Undo" onClick={onUndo} disabled={!canUndo}>
-              <Undo2 className="h-3.5 w-3.5" />
-            </ToolButton>
-            <ToolButton label="Redo" onClick={onRedo} disabled={!canRedo}>
-              <RotateCw className="h-3.5 w-3.5" />
-            </ToolButton>
-            <ToolButton
-              label="Tidy up"
-              onClick={() => {
-                commit({ ...doc, positions: {} });
-                window.setTimeout(() => fit(), 30);
-              }}
-            >
-              <LayoutGrid className="h-3.5 w-3.5" />
-            </ToolButton>
-            <ToolButton
-              label="Add a sticky note"
-              onClick={() => {
-                const at = flow.screenToFlowPosition({ x: 360, y: 220 });
-                commit(addNote(doc, { x: Math.round(at.x), y: Math.round(at.y) }).doc);
-              }}
-            >
-              <FileText className="h-3.5 w-3.5" />
-            </ToolButton>
-            <Checkbox
-              label="Auto layout"
-              checked={doc.autoLayout}
-              onChange={(e) =>
-                commit({
-                  ...doc,
-                  autoLayout: e.target.checked,
-                  positions: e.target.checked ? {} : pinAll(),
-                })
-              }
-              className="wf-muted px-2 text-xs"
-            />
-          </div>
+          {toolbarHost ? createPortal(editToolbar, toolbarHost) : editToolbar}
 
           <div
             role="toolbar"
