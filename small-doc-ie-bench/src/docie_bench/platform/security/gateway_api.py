@@ -10,6 +10,7 @@ from fastapi import APIRouter, Body, HTTPException, Response
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import ValidationError
 
+from docie_bench import authz
 from docie_bench.platform.security import (
     gateway,
     gateway_benchmark,
@@ -40,7 +41,8 @@ def _tenant(tenant: TenantContext) -> str:
 
 
 def _require_manage(tenant: TenantContext) -> None:
-    if tenant.authenticated and not (tenant.operator or tenant.studio_user):
+    legacy = not tenant.authenticated or tenant.operator or tenant.studio_user
+    if not authz.decide(tenant, "gateway:write", legacy=legacy):
         raise HTTPException(
             status_code=403,
             detail="Managing gateway upstreams requires a company sign-in or an operator key",

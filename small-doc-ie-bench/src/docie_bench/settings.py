@@ -57,6 +57,10 @@ class Settings(BaseSettings):
     # Fail closed by default (B3). Local dev sets AUTH_REQUIRED=false in .env;
     # any networked deployment must populate API_KEYS and leave this on.
     auth_required: bool = True
+    # Role-based permissions (#724). ``shadow`` keeps every existing gate's
+    # verdict and logs where the role model would decide differently;
+    # ``enforce`` applies the role model; ``off`` skips it.
+    rbac_mode: Literal["off", "shadow", "enforce"] = "shadow"
     api_keys: SecretStr = Field(default=SecretStr(""))
     # Encrypts the secret of every Studio-ISSUED key at rest (studio.
     # key_crypto), so an operator can recover one after its one-time reveal.

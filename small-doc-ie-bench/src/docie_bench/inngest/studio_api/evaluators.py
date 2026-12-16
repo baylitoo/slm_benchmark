@@ -6,6 +6,7 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException
 
+from docie_bench import authz
 from docie_bench.evaluators.spec import EvaluatorSpec
 from docie_bench.security import TenantContext, TenantDependency, sees_all_tenants
 
@@ -15,7 +16,7 @@ router = APIRouter()
 
 
 def _require_manager(tenant: TenantContext) -> None:
-    if not sees_all_tenants(tenant):
+    if not authz.decide(tenant, "evaluators:write", legacy=sees_all_tenants(tenant)):
         raise HTTPException(
             status_code=403,
             detail="managing evaluators needs an operator key or a Studio sign-in",
