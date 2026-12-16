@@ -38,7 +38,7 @@ from docie_bench.agents.api import (
     _client,
     agents_tenant_guard,
 )
-from docie_bench.audio import AudioUploadError, read_audio_upload
+from docie_bench.audio import AudioUploadError, prepare_audio, read_audio_upload
 from docie_bench.inngest.serving_api import trigger_deployment_load
 from docie_bench.llm.model_profiles import ModelProfile
 from docie_bench.llm.mojibake import fix_completion_content
@@ -1566,6 +1566,7 @@ async def audio_transcriptions(
         )
     try:
         upload = await read_audio_upload(file, max_bytes=get_settings().max_upload_bytes)
+        chunks = await prepare_audio(upload)
     except AudioUploadError as exc:
         return openai_error(str(exc), status_code=exc.status_code, error_type="invalid_audio")
     resolved = await _resolve_or_error(model)
@@ -1581,22 +1582,32 @@ async def audio_transcriptions(
     client: httpx.AsyncClient = _client()
     started = time.perf_counter()
     result: dict[str, Any] | JSONResponse
-    try:
-        upstream = await client.post(
-            f"{profile.base_url}/audio/transcriptions",
-            data=data,
-            files={"file": (upload.filename, upload.data, upload.mime_type)},
-            headers={"Authorization": f"Bearer {profile.api_key}"},
-            timeout=profile.timeout_seconds,
-        )
-    except httpx.RequestError as exc:
-        result = openai_error(
-            f"upstream {profile.base_url} is unreachable: {exc}",
-            status_code=502,
-            error_type="upstream_unavailable",
-        )
-    else:
+    # Chunks go one after another: llama-server serves one request at a time
+    # for encoder-decoder models, and the text must keep its order.
+    parts: list[dict[str, Any]] = []
+    result = {}
+    for chunk in chunks:
+        try:
+            upstream = await client.post(
+                f"{profile.base_url}/audio/transcriptions",
+                data=data,
+                files={"file": (chunk.filename, chunk.data, chunk.mime_type)},
+                headers={"Authorization": f"Bearer {profile.api_key}"},
+                timeout=profile.timeout_seconds,
+            )
+        except httpx.RequestError as exc:
+            result = openai_error(
+                f"upstream {profile.base_url} is unreachable: {exc}",
+                status_code=502,
+                error_type="upstream_unavailable",
+            )
+            break
         result = _transcription_result(upstream)
+        if isinstance(result, JSONResponse):
+            break
+        parts.append(result)
+    if not isinstance(result, JSONResponse):
+        result = _joined_transcripts(parts)
     _record_usage_outcome(
         profile.name, "transcribe", tenant.tenant_id, started, result, tenant.api_key_id
     )
@@ -1630,6 +1641,21 @@ def _transcription_result(upstream: httpx.Response) -> dict[str, Any] | JSONResp
     if isinstance(payload.get("usage"), dict):
         result["usage"] = payload["usage"]
     return result
+
+
+def _joined_transcripts(parts: list[dict[str, Any]]) -> dict[str, Any]:
+    if len(parts) == 1:
+        return parts[0]
+    text = " ".join(t for p in parts if (t := str(p.get("text") or "").strip()))
+    usages = [p["usage"] for p in parts if isinstance(p.get("usage"), dict)]
+    if not usages:
+        return {"text": text}
+    usage: dict[str, Any] = dict(usages[0])
+    for key in ("input_tokens", "output_tokens", "total_tokens"):
+        values = [u[key] for u in usages if isinstance(u.get(key), int)]
+        if values:
+            usage[key] = sum(values)
+    return {"text": text, "usage": usage}
 
 
 _DECISION_QUESTION_TYPES = frozenset({"choice", "score", "noul"})

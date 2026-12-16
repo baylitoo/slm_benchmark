@@ -2,11 +2,20 @@
 
 from __future__ import annotations
 
+import io
+import math
+import shutil
+import subprocess
+import wave
+from array import array
+from pathlib import Path
+
 import httpx
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from docie_bench import audio
 from docie_bench.agents.api import configure_http_transport
 from docie_bench.chat_api import router as chat_router
 from docie_bench.llm.model_profiles import ModelProfile
@@ -71,6 +80,8 @@ def test_cohere_safetensors_is_not_sent_to_the_transformers_last_resort() -> Non
 
 @pytest.fixture
 def api(monkeypatch) -> tuple[TestClient, list[httpx.Request]]:
+    # These bodies are headers only: pass them through as a node without ffmpeg would.
+    monkeypatch.setattr("docie_bench.audio.ffmpeg", lambda: None)
     def fake_resolver(*, model_profile: str | None = None, **_: object) -> ModelProfile:
         if model_profile == STT.name:
             return STT
@@ -205,3 +216,95 @@ def test_usage_is_recorded_with_the_transcribe_surface(api, monkeypatch) -> None
     assert rows[-1]["surface"] == "transcribe"
     assert rows[-1]["prompt_tokens"] == 120
     assert rows[-1]["completion_tokens"] == 9
+
+
+# --- decoding and segmentation ------------------------------------------------
+
+HAS_FFMPEG = shutil.which("ffmpeg") is not None
+
+
+def _tone(seconds: float, *, silence_at: tuple[float, ...] = ()) -> array[int]:
+    rate = audio.SAMPLE_RATE
+    samples = array("h", (int(8000 * math.sin(i / 8)) for i in range(int(seconds * rate))))
+    for at in silence_at:
+        start = int(at * rate)
+        samples[start : start + rate // 5] = array("h", [0] * (rate // 5))
+    return samples
+
+
+def test_long_audio_is_cut_at_quiet_points_into_short_chunks() -> None:
+    samples = _tone(70, silence_at=(24.0, 47.0))
+
+    points = audio.split_points(samples)
+
+    bounds = [0, *points, len(samples)]
+    longest = audio.MAX_CHUNK_S * audio.SAMPLE_RATE
+    assert all(b - a <= longest for a, b in zip(bounds, bounds[1:], strict=False))
+    assert [round(p / audio.SAMPLE_RATE) for p in points] == [24, 47]
+
+
+def test_without_ffmpeg_browser_formats_are_refused_with_the_accepted_list(api) -> None:
+    client, captured = api
+    response = _post(client, name="question.webm", body=b"\x1aE\xdf\xa3" + b"\x00" * 32)
+    assert response.status_code == 415
+    assert ".wav" in response.json()["error"]["message"]
+    assert not captured
+
+
+def _encode(tmp_path: Path, samples: array[int], suffix: str, *codec: str) -> bytes:
+    raw = tmp_path / "in.wav"
+    raw.write_bytes(audio._wav(samples))
+    out = tmp_path / f"out{suffix}"
+    argv = ["ffmpeg", "-nostdin", "-loglevel", "error", "-y", "-i", str(raw), *codec, str(out)]
+    subprocess.run(argv, check=True)  # noqa: S603 - test-built argv
+    return out.read_bytes()
+
+
+@pytest.mark.skipif(not HAS_FFMPEG, reason="ffmpeg not installed")
+@pytest.mark.parametrize(
+    ("suffix", "codec"),
+    [(".webm", ("-c:a", "libopus")), (".ogg", ("-c:a", "libopus")), (".m4a", ("-c:a", "aac"))],
+)
+def test_browser_recordings_are_decoded_to_16khz_mono_wav(
+    api, monkeypatch, tmp_path: Path, suffix: str, codec: tuple[str, ...]
+) -> None:
+    monkeypatch.setattr("docie_bench.audio.ffmpeg", lambda: shutil.which("ffmpeg"))
+    client, captured = api
+    body = _encode(tmp_path, _tone(3), suffix, *codec)
+
+    response = _post(client, name=f"question{suffix}", body=body, language="nl")
+
+    assert response.status_code == 200, response.text
+    (sent,) = captured
+    wav_at = sent.content.index(b"RIFF")
+    with wave.open(io.BytesIO(sent.content[wav_at:]), "rb") as w:
+        assert (w.getnchannels(), w.getframerate()) == (1, audio.SAMPLE_RATE)
+        assert 2.5 < w.getnframes() / audio.SAMPLE_RATE < 3.5
+
+
+@pytest.mark.skipif(not HAS_FFMPEG, reason="ffmpeg not installed")
+def test_long_audio_is_sent_in_order_and_joined(api, monkeypatch, tmp_path: Path) -> None:
+    monkeypatch.setattr("docie_bench.audio.ffmpeg", lambda: shutil.which("ffmpeg"))
+    client, captured = api
+    body = _encode(tmp_path, _tone(65, silence_at=(25.0, 50.0)), ".ogg", "-c:a", "libopus")
+
+    response = _post(client, name="visit.ogg", body=body)
+
+    assert response.status_code == 200, response.text
+    assert len(captured) == 3
+    payload = response.json()
+    assert payload["text"] == " ".join(["Bonjour, la facture est payée."] * 3)
+    assert payload["usage"]["input_tokens"] == 360
+
+
+@pytest.mark.skipif(not HAS_FFMPEG, reason="ffmpeg not installed")
+def test_audio_over_the_limit_is_refused(api, monkeypatch, tmp_path: Path) -> None:
+    monkeypatch.setattr("docie_bench.audio.ffmpeg", lambda: shutil.which("ffmpeg"))
+    monkeypatch.setattr("docie_bench.audio.MAX_AUDIO_S", 2.0)
+    client, captured = api
+    body = _encode(tmp_path, _tone(3), ".ogg", "-c:a", "libopus")
+
+    response = _post(client, name="visit.ogg", body=body)
+
+    assert response.status_code == 413
+    assert not captured
