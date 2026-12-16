@@ -294,6 +294,15 @@
 .workflow-canvas .react-flow__handle.wf-handle.connectingto {
   background-color: rgb(var(--accent));
 }
+/* The edit toolbar when it sits in the editor header, outside `.workflow-canvas`:
+   the same controls, drawn with the app's surface colours. */
+.wf-header-tools {
+  --wf-node: var(--card);
+  --wf-node-border: var(--border);
+  --wf-chip: var(--muted);
+  --wf-text: var(--foreground);
+  --wf-muted: var(--muted-foreground);
+}
 .wf-controls {
   display: flex;
   overflow: hidden;
