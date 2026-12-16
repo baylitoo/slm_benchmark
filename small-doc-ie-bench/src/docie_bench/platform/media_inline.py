@@ -20,6 +20,9 @@ FETCHING_RUNTIMES = frozenset({"vllm"})
 
 MEDIA_PARTS = {"image_url": "image", "audio_url": "audio", "video_url": "video"}
 MAX_MEDIA_BYTES = 20 * 1024 * 1024
+# Per request: fetches run one after another, each bounded by FETCH_TIMEOUT_S.
+MAX_REMOTE_PARTS = 8
+MAX_TOTAL_BYTES = 40 * 1024 * 1024
 FETCH_TIMEOUT_S = 15.0
 
 POLICY = egress.Policy(url_label="media URL", host_label="media host")
@@ -78,13 +81,18 @@ async def inline_remote_media(messages: list[Any], *, client: Any | None = None)
     :class:`MediaFetchError` when a URL is refused by the egress policy, too
     large, or not media of the declared type.
     """
-    if not any(
-        _remote_url(part)
+    remote = sum(
+        1
         for message in messages
         if isinstance(message, dict) and isinstance(message.get("content"), list)
         for part in message["content"]
-    ):
+        if _remote_url(part)
+    )
+    if not remote:
         return messages
+    if remote > MAX_REMOTE_PARTS:
+        raise MediaFetchError(f"at most {MAX_REMOTE_PARTS} remote media URLs per request")
+    total = 0
     owned = client is None
     client = client or egress.async_client(FETCH_TIMEOUT_S, POLICY)
     try:
@@ -103,6 +111,9 @@ async def inline_remote_media(messages: list[Any], *, client: Any | None = None)
                 kind, url = remote
                 holder = part.get(kind)
                 inline = await _fetch(client, url, kind)
+                total += len(inline)
+                if total > MAX_TOTAL_BYTES * 4 // 3:
+                    raise MediaFetchError("remote media in this request is too large in total")
                 if isinstance(holder, dict):
                     parts.append({**part, kind: {**holder, "url": inline}})
                 else:

@@ -92,3 +92,67 @@ def test_only_runtimes_that_fetch_on_their_own_are_inlined():
 def test_a_deployment_cannot_let_llama_server_fetch_private_media(overrides):
     with pytest.raises(RuntimeConfigurationError, match="#764"):
         RuntimeLaunchSpec(runtime=RuntimeKind.LLAMACPP, model="m.gguf", alias="m", **overrides)
+
+
+def test_too_many_remote_parts_are_refused_before_any_fetch(served):
+    urls = [f"https://img.example/{i}.png" for i in range(9)]
+    parts = [{"type": "image_url", "image_url": {"url": url}} for url in urls]
+    with pytest.raises(media_inline.MediaFetchError, match="at most 8"):
+        asyncio.run(media_inline.inline_remote_media([{"role": "user", "content": parts}]))
+    assert served == []
+
+
+def test_engine_labels_map_to_profile_runtimes():
+    from docie_bench.serving.placement_resolver import runtime_of_engine
+
+    assert runtime_of_engine("vllm") == "vllm"
+    assert runtime_of_engine("llama-server") == "llamacpp"
+    assert runtime_of_engine("") is None
+
+
+def test_the_chat_route_inlines_media_for_a_vllm_deployment(served, monkeypatch):
+    import json
+
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from docie_bench.agents.api import configure_http_transport
+    from docie_bench.chat_api import router
+    from docie_bench.llm.model_profiles import ModelProfile
+
+    profiles = {
+        "vl-vllm": ModelProfile(
+            name="vl-vllm", model="vl", base_url="http://up/v1", api_key="k", runtime="vllm"
+        ),
+        "vl-llama": ModelProfile(
+            name="vl-llama", model="vl", base_url="http://up/v1", api_key="k", runtime="llamacpp"
+        ),
+    }
+    monkeypatch.setattr(
+        "docie_bench.chat_api.resolve_extraction_profile",
+        lambda *, model_profile=None, **_: profiles[model_profile],
+    )
+    sent: list[dict[str, Any]] = []
+
+    def upstream(request: httpx.Request) -> httpx.Response:
+        sent.append(json.loads(request.content))
+        message = {"role": "assistant", "content": "ok"}
+        return httpx.Response(200, json={"choices": [{"index": 0, "message": message}]})
+
+    configure_http_transport(httpx.MockTransport(upstream))
+    app = FastAPI()
+    app.include_router(router)
+    client = TestClient(app)
+    try:
+        for model in ("vl-vllm", "vl-llama"):
+            body = {"model": model, "messages": _message("https://img.example/a.png")}
+            assert client.post("/v1/chat/completions", json=body).status_code == 200
+        refused = {"model": "vl-vllm", "messages": _message("https://internal.example/a.png")}
+        response = client.post("/v1/chat/completions", json=refused)
+    finally:
+        configure_http_transport(None)
+
+    assert sent[0]["messages"][0]["content"][1]["image_url"]["url"].startswith("data:image/png")
+    assert sent[1]["messages"][0]["content"][1]["image_url"]["url"] == "https://img.example/a.png"
+    assert response.status_code == 400
+    assert len(sent) == 2

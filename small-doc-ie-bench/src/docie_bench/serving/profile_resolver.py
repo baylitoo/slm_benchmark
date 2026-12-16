@@ -48,6 +48,7 @@ from docie_bench.serving.placement_resolver import (
     STORE_PROFILE_PREFIX,
     PlacementError,
     resolve_store_profile,
+    runtime_of_engine,
 )
 from docie_bench.serving.runtime import LifecycleState, RuntimeKind, RuntimeLaunchSpec
 from docie_bench.serving.supervisor import DeploymentRecord, PersistentSupervisor
@@ -261,6 +262,7 @@ def _synthesize_profile(
             max_tokens=launch.max_tokens or match.max_tokens,
             timeout_seconds=launch.timeout_seconds or match.timeout_seconds,
             deployment_slot_count=launch.n_parallel,
+            runtime=match.runtime or launch.runtime.value,
         )
 
     traits = _family_traits(record.spec.name)
@@ -283,6 +285,7 @@ def _synthesize_profile(
         max_tokens=launch.max_tokens or traits.max_tokens,
         timeout_seconds=launch.timeout_seconds or traits.timeout_seconds,
         deployment_slot_count=launch.n_parallel,
+        runtime=launch.runtime.value,
         # A policy option of its own, NOT `native_reasoning`: that one tells
         # `uses_native_reasoning` whether a template always thinks, and
         # answering yes for LFM3 would also change how the client treats
@@ -389,6 +392,7 @@ def _profile_from_placement(
     timeout_seconds = float(timeout) if isinstance(timeout, (int, float)) else None
     # Which machine answers, so results attribute a remote deployment's work.
     node_id = str(row.get("node_id") or "") or None
+    runtime = runtime_of_engine(row.get("engine"))
 
     match = _match_yaml_profile(served_id, yaml_profiles)
     if match is not None:
@@ -404,6 +408,7 @@ def _profile_from_placement(
             deployment_slot_count=slot_count if isinstance(slot_count, int) else None,
             served_by_deployment=name,
             served_by_node=node_id,
+            runtime=match.runtime or runtime,
         )
     traits = _family_traits(served_id)
     if traits is None:
@@ -427,6 +432,7 @@ def _profile_from_placement(
         deployment_slot_count=slot_count if isinstance(slot_count, int) else None,
         served_by_deployment=name,
         served_by_node=node_id,
+        runtime=runtime,
     )
 
 
