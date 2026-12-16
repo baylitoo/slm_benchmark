@@ -46,6 +46,7 @@ import {
   getStore,
   getFamilies,
   selectableDeployments,
+  transcriptionDeploymentNames,
   isLiveDeployment,
   fileToBase64,
   renderDocument,
@@ -143,6 +144,10 @@ export function Playground({
   // An encoder with a structuring head is the exception: it answers a schema
   // with records, so it belongs here even though the encoder runtime launches
   // it. Filtering on the runtime alone hid GLiFormer from extraction entirely.
+  const transcriptionNames = useMemo(
+    () => transcriptionDeploymentNames(store.data, families.data),
+    [store.data, families.data],
+  );
   const selectable = useMemo(
     () =>
       selectableDeployments(deployments.data ?? []).filter(
@@ -152,9 +157,11 @@ export function Playground({
           d.spec?.launch?.runtime !== "dense_embedding" &&
           !deploymentServesAny(d, embeddingNames) &&
           // Decision models only answer /v1/systemone (Decide mode).
-          !deploymentServesAny(d, decisionNames),
+          !deploymentServesAny(d, decisionNames) &&
+          // Speech models only answer /v1/audio/transcriptions.
+          !deploymentServesAny(d, transcriptionNames),
       ),
-    [deployments.data, embeddingNames, structuringNames, decisionNames],
+    [deployments.data, embeddingNames, structuringNames, decisionNames, transcriptionNames],
   );
 
   return (

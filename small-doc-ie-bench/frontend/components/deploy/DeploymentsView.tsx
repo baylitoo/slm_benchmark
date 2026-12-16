@@ -411,12 +411,14 @@ export function DeploymentsView({
   deployments,
   embeddingNames,
   rerankerNames,
+  transcriptionNames,
   store,
   initialFilter,
 }: {
   deployments: ReturnType<typeof usePolling<DeploymentRecord[]>>;
   embeddingNames: Set<string>;
   rerankerNames: Set<string>;
+  transcriptionNames?: Set<string>;
   store: ReturnType<typeof usePolling<StoreEntry[]>>;
   /** Deep-link seed (e.g. from Observability's activity tile) -- a model
    * name to pre-fill the text filter with. Re-applies on every change, not
@@ -432,7 +434,7 @@ export function DeploymentsView({
   const [page, setPage] = useState(1);
   // Segment by semantic model type (chat SLMs / encoder analyzers / embeddings / rerankers).
   const [typeFilter, setTypeFilter] = useState<
-    "all" | "chat" | "encoder" | "embedding" | "reranker" | "decision"
+    "all" | "chat" | "encoder" | "embedding" | "reranker" | "decision" | "transcription"
   >("all");
   const [nodeFilter, setNodeFilter] = useState("all");
   const decisionNames = useMemo(() => decisionDeploymentNames(store.data), [store.data]);
@@ -562,7 +564,7 @@ export function DeploymentsView({
       if (nodeFilter !== "all" && (r.node_id ?? "") !== nodeFilter) return false;
       if (
         typeFilter !== "all" &&
-        deploymentModelType(r, embeddingNames, rerankerNames, decisionNames) !== typeFilter
+        deploymentModelType(r, embeddingNames, rerankerNames, decisionNames, transcriptionNames) !== typeFilter
       )
         return false;
       if (!q) return true;
@@ -577,7 +579,10 @@ export function DeploymentsView({
       (a, b) =>
         lastUsedMs(b) - lastUsedMs(a) || (a.spec?.name ?? "").localeCompare(b.spec?.name ?? ""),
     );
-  }, [all, filter, typeFilter, nodeFilter, embeddingNames, rerankerNames, decisionNames]);
+  }, [
+    all, filter, typeFilter, nodeFilter, embeddingNames, rerankerNames, decisionNames,
+    transcriptionNames,
+  ]);
 
   const pageCount = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const clampedPage = Math.min(page, pageCount);
@@ -661,9 +666,9 @@ export function DeploymentsView({
     {
       key: "type",
       header: "Type",
-      sortAccessor: (r) => deploymentModelType(r, embeddingNames, rerankerNames, decisionNames),
+      sortAccessor: (r) => deploymentModelType(r, embeddingNames, rerankerNames, decisionNames, transcriptionNames),
       render: (r) => {
-        const t = deploymentModelType(r, embeddingNames, rerankerNames, decisionNames);
+        const t = deploymentModelType(r, embeddingNames, rerankerNames, decisionNames, transcriptionNames);
         return t === "encoder" ? (
           <Badge tone="info">Encoder</Badge>
         ) : t === "embedding" ? (
@@ -672,6 +677,8 @@ export function DeploymentsView({
           <Badge tone="warn">Reranker</Badge>
         ) : t === "decision" ? (
           <Badge tone="info">Decision</Badge>
+        ) : t === "transcription" ? (
+          <Badge tone="info">Speech</Badge>
         ) : (
           <Badge tone="neutral">Chat</Badge>
         );
@@ -855,6 +862,7 @@ export function DeploymentsView({
             { value: "embedding", label: "Embeddings" },
             { value: "reranker", label: "Rerankers" },
             { value: "decision", label: "Decision" },
+            { value: "transcription", label: "Speech" },
           ]}
         />
         {showNode && (
