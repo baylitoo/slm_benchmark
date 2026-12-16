@@ -185,10 +185,10 @@
   --wf-ok: 22 128 78;
   --wf-err: 200 48 48;
   --wf-warn: 176 112 12;
-  --wf-orange: 214 96 20;
-  --wf-violet: 118 76 200;
+  --wf-orange: 234 98 12;
+  --wf-violet: 124 72 224;
   --wf-blue: 44 108 214;
-  --wf-teal: 14 136 128;
+  --wf-teal: 8 150 138;
   --wf-rose: 208 58 92;
   --wf-amber: 180 118 10;
 }
@@ -208,10 +208,10 @@
   --wf-ok: 74 200 130;
   --wf-err: 240 104 100;
   --wf-warn: 232 176 72;
-  --wf-orange: 248 142 62;
-  --wf-violet: 172 140 250;
+  --wf-orange: 255 140 48;
+  --wf-violet: 168 124 255;
   --wf-blue: 104 164 250;
-  --wf-teal: 64 204 190;
+  --wf-teal: 36 214 194;
   --wf-rose: 246 112 140;
   --wf-amber: 238 184 76;
 }
@@ -254,11 +254,11 @@
   flex-shrink: 0;
   place-items: center;
   border-radius: 6px;
-  background-color: rgb(var(--wf-tone) / 0.14);
+  background-color: rgb(var(--wf-tone) / 0.2);
   color: rgb(var(--wf-tone));
 }
 .dark .wf-tile {
-  background-color: rgb(var(--wf-tone) / 0.18);
+  background-color: rgb(var(--wf-tone) / 0.3);
 }
 .wf-tile[data-tone="orange"] {
   --wf-tone: var(--wf-orange);
