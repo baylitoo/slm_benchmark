@@ -41,7 +41,7 @@ def _remote_url(part: Any) -> tuple[str, str] | None:
     if not isinstance(part, dict):
         return None
     kind = part.get("type")
-    if kind not in MEDIA_PARTS:
+    if not isinstance(kind, str) or kind not in MEDIA_PARTS:
         return None
     holder = part.get(kind)
     url = holder.get("url") if isinstance(holder, dict) else holder
