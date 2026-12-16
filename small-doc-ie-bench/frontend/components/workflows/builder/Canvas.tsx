@@ -860,6 +860,7 @@ function CanvasInner({
             edges={edges}
             nodeTypes={NODE_TYPES}
             edgeTypes={EDGE_TYPES}
+            proOptions={{ hideAttribution: true }}
             onNodesChange={onNodesChange}
             onEdgesChange={(changes) => {
               for (const change of changes) {
