@@ -12,6 +12,7 @@ import {
   ExistingModelsDialog,
   existingStoreNames as findExistingNames,
 } from "./ExistingModelsDialog";
+import { useSeedTarget } from "./SeedTarget";
 
 // Encoders (analyzer families — safetensors, not GGUF) are SEEDED into the
 // store like any other model: the snapshot downloads once (live progress),
@@ -32,6 +33,7 @@ export function EncoderSeedForm({
     () => (families ?? []).filter((f) => f.analyzer),
     [families],
   );
+  const seedTarget = useSeedTarget();
   const [repo, setRepo] = useState("");
   const [name, setName] = useState("");
   const [family, setFamily] = useState("");
@@ -51,7 +53,7 @@ export function EncoderSeedForm({
     setTrigger(null);
     setSubmitting(true);
     try {
-      const res = await seedHf({ repo: repo.trim(), name: name.trim(), family });
+      const res = await seedHf({ ...seedTarget, repo: repo.trim(), name: name.trim(), family });
       setTrigger(res);
       toast({
         title: conflicts.length > 0 ? "Using existing encoder" : "Encoder download started",

@@ -315,8 +315,12 @@ class NodeRequest(Base):
 
 
 NODE_REQUEST_VERBS = frozenset(
-    {"load", "unload", "pin", "unpin", "repair", "reconfigure", "delete"}
+    {"load", "unload", "pin", "unpin", "repair", "reconfigure", "delete", "seed"}
 )
+
+# Verbs whose work outlives a reconcile cycle: the node starts them, marks
+# them ``running``, and records the outcome when the work settles.
+LONG_NODE_REQUEST_VERBS = frozenset({"seed"})
 
 
 def _node_request_view(row: NodeRequest) -> dict[str, Any]:
@@ -1775,6 +1779,37 @@ class ModelCatalog:
             row.status = "failed" if error else "done"
             row.error = error
             row.finished_at = _utcnow()
+
+    def start_node_request(self, request_id: str) -> None:
+        """Mark a long request ``running``: started, outcome still to come."""
+        with session_scope() as session:
+            if session is None:
+                raise CatalogUnavailableError("DATABASE_URL is not configured")
+            row = session.get(NodeRequest, request_id)
+            if row is not None and row.status == "pending":
+                row.status = "running"
+
+    def requeue_running_node_requests(self, node_id: str) -> int:
+        """Put this node's ``running`` long requests back to ``pending``.
+
+        Called when the node starts: a request still running then was cut
+        off by the restart. The seed downloader resumes partial files, so
+        running it again finishes the work instead of redoing it.
+        """
+        with session_scope() as session:
+            if session is None:
+                raise CatalogUnavailableError("DATABASE_URL is not configured")
+            result = session.execute(
+                update(NodeRequest)
+                .where(
+                    NodeRequest.node_id == node_id,
+                    NodeRequest.status == "running",
+                    NodeRequest.verb.in_(list(LONG_NODE_REQUEST_VERBS)),
+                )
+                .values(status="pending")
+                .execution_options(synchronize_session=False)
+            )
+            return int(getattr(result, "rowcount", 0) or 0)
 
     def expire_node_requests(self, max_age_s: float) -> int:
         """Requests no node picked up in time become ``expired``: a silent

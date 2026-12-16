@@ -35,6 +35,7 @@ import {
   ExistingModelsDialog,
   existingStoreNames as findExistingNames,
 } from "./ExistingModelsDialog";
+import { useSeedTarget } from "./SeedTarget";
 
 // Browse-and-deploy: search the Hub, and for a picked repo show a pre-flight
 // SUPPORT VERDICT (architecture → family, read without downloading) that drives
@@ -70,6 +71,7 @@ export function HfSearchSeed({
   onSeeded: () => void;
 }) {
   const { toast } = useToast();
+  const seedTarget = useSeedTarget();
   const [query, setQuery] = useState("");
   const [ggufOnly, setGgufOnly] = useState(true);
   const paramMax = PARAMETER_RANGE_STEPS.length - 1;
@@ -182,6 +184,7 @@ export function HfSearchSeed({
     setSubmitting(true);
     try {
       const res = await seedHf({
+        ...seedTarget,
         repo: selected,
         quant: quant || null,
         quant_prefer: true,

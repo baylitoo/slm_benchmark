@@ -1950,6 +1950,46 @@ async def seed_ollama_job(ctx: inngest.Context) -> dict[str, Any]:
     return result
 
 
+async def run_node_seed(args: dict[str, Any]) -> None:
+    """A seed addressed to THIS node through its request queue (#595).
+
+    Events on the shared serving app reach whichever node Inngest picks, so a
+    seed meant for one node arrives as a node request instead. Same download
+    code and lock as the event jobs; the outcome goes to the request row and
+    the Downloads record keyed by the request id.
+    """
+    from docie_bench.serving.catalog import ModelCatalog
+    from docie_bench.studio.seed_store import complete_seed_run, fail_seed_run
+
+    data = dict(args)
+    request_id = str(data.pop("request_id"))
+    channel = str(data.get("channel") or f"seed:{request_id}")
+    error: str | None = None
+    await publish(channel, TOPIC_STATUS, {"state": "seeding", "node_id": data.get("node_id")})
+    try:
+        if data.get("kind") == "ollama":
+            result = await _run_seed_ollama(data)
+        else:
+            result = await _run_seed_hf(data, channel)
+    except Exception as exc:  # noqa: BLE001 - recorded on the request and the run
+        logger.exception("node seed %s failed (name=%s)", request_id, data.get("name"))
+        error = str(exc) or type(exc).__name__
+        await asyncio.to_thread(fail_seed_run, event_id=request_id, error=error)
+        await _publish_error_safely(channel, error)
+    else:
+        await asyncio.to_thread(complete_seed_run, event_id=request_id, result=result)
+        try:
+            await publish(channel, TOPIC_RESULT, result)
+        except Exception:  # noqa: BLE001 - the result is durable
+            logger.exception("failed to publish seed result to channel %s", channel)
+    finally:
+        await asyncio.to_thread(clear_progress, channel)
+        try:
+            await asyncio.to_thread(ModelCatalog().finish_node_request, request_id, error=error)
+        except Exception:  # noqa: BLE001 - the seed itself is settled
+            logger.exception("could not record the outcome of node seed %s", request_id)
+
+
 # One asyncio lock per store name, serializing seed attempts for that name on
 # the single-replica serving service: a big download can exceed the Inngest step
 # lease and get RETRIED while the first attempt is still running. The retry then

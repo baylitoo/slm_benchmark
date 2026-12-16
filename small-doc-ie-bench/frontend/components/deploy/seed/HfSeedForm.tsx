@@ -20,6 +20,7 @@ import {
   ExistingModelsDialog,
   existingStoreNames as findExistingNames,
 } from "./ExistingModelsDialog";
+import { useSeedTarget } from "./SeedTarget";
 
 function isEmbeddingFamily(families: ModelFamily[] | null, name: string): boolean {
   return (families ?? []).some((f) => f.name === name && f.embedding);
@@ -35,6 +36,7 @@ export function HfSeedForm({
   onSeeded: () => void;
 }) {
   const { toast } = useToast();
+  const seedTarget = useSeedTarget();
   const [repo, setRepo] = useState("");
   const [inspecting, setInspecting] = useState(false);
   const [repoView, setRepoView] = useState<HfRepoView | null>(null);
@@ -82,6 +84,7 @@ export function HfSeedForm({
     setSubmitting(true);
     try {
       const res = await seedHf({
+        ...seedTarget,
         repo: repoView.repo,
         quant: quant || null,
         name: name.trim() || null,

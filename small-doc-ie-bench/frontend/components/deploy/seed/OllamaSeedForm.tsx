@@ -12,6 +12,7 @@ import {
   ExistingModelsDialog,
   existingStoreNames as findExistingNames,
 } from "./ExistingModelsDialog";
+import { useSeedTarget } from "./SeedTarget";
 
 // ---------------------------------------------------------------------------
 // Seed form (populate the store from a local Ollama reference)
@@ -27,6 +28,7 @@ export function SeedForm({
   onSeeded: () => void;
 }) {
   const { toast } = useToast();
+  const seedTarget = useSeedTarget();
   const [reference, setReference] = useState("");
   const [name, setName] = useState("");
   const [family, setFamily] = useState("openai_chat");
@@ -52,6 +54,7 @@ export function SeedForm({
     setSubmitting(true);
     try {
       const res = await seedOllama({
+        ...seedTarget,
         reference: reference.trim(),
         name: name.trim(),
         family,

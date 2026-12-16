@@ -1,13 +1,16 @@
 "use client";
 
 import { useState } from "react";
-import { type ModelFamily } from "@/lib/api";
+import { getFleet, type ModelFamily } from "@/lib/api";
 import { cn } from "@/lib/cn";
+import { usePolling } from "@/lib/usePolling";
+import { Field, Select } from "../../ui";
 import { HfSearchSeed } from "./HfSearchSeed";
 import { HfSeedForm } from "./HfSeedForm";
 import { HfCollectionSeed } from "./HfCollectionSeed";
 import { EncoderSeedForm } from "./EncoderSeedForm";
 import { SeedForm } from "./OllamaSeedForm";
+import { SeedTargetContext } from "./SeedTarget";
 
 // ---------------------------------------------------------------------------
 // Add model — Hugging Face direct (preferred), a whole HF collection, or the
@@ -26,8 +29,39 @@ export function AddModelForm({
   onSeeded: () => void;
 }) {
   const [mode, setMode] = useState<SeedMode>("search");
+  const [nodeId, setNodeId] = useState("");
+  // Each node keeps its own model files: on a fleet, a seed is aimed at one.
+  const fleet = usePolling(getFleet, 30_000);
+  const nodes = (fleet.data?.nodes ?? []).map((n) => n.node_id);
+  // A name already in the catalog may still be missing on the chosen node.
+  const knownNames = nodeId ? [] : existingStoreNames;
   return (
+    <SeedTargetContext.Provider value={nodeId}>
     <div className="space-y-4">
+      {nodes.length > 1 && (
+        <Field
+          label="Download onto"
+          htmlFor="seed-target-node"
+          hint={
+            nodeId
+              ? `${nodeId} downloads the model itself, then it can be deployed there.`
+              : "Whichever node picks the download up. Choose a node to put the model on it."
+          }
+        >
+          <Select
+            id="seed-target-node"
+            value={nodeId}
+            onChange={(e) => setNodeId(e.target.value)}
+          >
+            <option value="">Any node</option>
+            {nodes.map((id) => (
+              <option key={id} value={id}>
+                {id}
+              </option>
+            ))}
+          </Select>
+        </Field>
+      )}
       <div className="inline-flex rounded-lg border border-border bg-muted p-0.5 text-sm">
         {(
           [
@@ -58,38 +92,39 @@ export function AddModelForm({
       <div hidden={mode !== "search"}>
         <HfSearchSeed
           families={families}
-          existingStoreNames={existingStoreNames}
+          existingStoreNames={knownNames}
           onSeeded={onSeeded}
         />
       </div>
       <div hidden={mode !== "hf"}>
         <HfSeedForm
           families={families}
-          existingStoreNames={existingStoreNames}
+          existingStoreNames={knownNames}
           onSeeded={onSeeded}
         />
       </div>
       <div hidden={mode !== "collection"}>
         <HfCollectionSeed
           families={families}
-          existingStoreNames={existingStoreNames}
+          existingStoreNames={knownNames}
           onSeeded={onSeeded}
         />
       </div>
       <div hidden={mode !== "encoder"}>
         <EncoderSeedForm
           families={families}
-          existingStoreNames={existingStoreNames}
+          existingStoreNames={knownNames}
           onSeeded={onSeeded}
         />
       </div>
       <div hidden={mode !== "ollama"}>
         <SeedForm
           families={families}
-          existingStoreNames={existingStoreNames}
+          existingStoreNames={knownNames}
           onSeeded={onSeeded}
         />
       </div>
     </div>
+    </SeedTargetContext.Provider>
   );
 }

@@ -703,7 +703,11 @@ class ServingReconciler:
         marking it done only re-runs it."""
         if self._request_executor is None:
             return
-        from docie_bench.serving.catalog import CatalogUnavailableError, ModelCatalog
+        from docie_bench.serving.catalog import (
+            LONG_NODE_REQUEST_VERBS,
+            CatalogUnavailableError,
+            ModelCatalog,
+        )
         from docie_bench.serving.node_identity import resolve_node_id
 
         catalog = ModelCatalog()
@@ -713,9 +717,16 @@ class ServingReconciler:
             return
         for request in pending:
             name, verb = str(request["deployment"]), str(request["verb"])
+            args = dict(request.get("args") or {})
             error: str | None = None
             try:
-                self._request_executor(verb, name, dict(request.get("args") or {}))
+                if verb in LONG_NODE_REQUEST_VERBS:
+                    # Started, not finished: the work records its own outcome.
+                    args["request_id"] = str(request["id"])
+                    catalog.start_node_request(str(request["id"]))
+                    self._request_executor(verb, name, args)
+                    continue
+                self._request_executor(verb, name, args)
                 if verb == "delete":
                     _forget_applied(name)
             except Exception as exc:  # noqa: BLE001 - reported on the request
