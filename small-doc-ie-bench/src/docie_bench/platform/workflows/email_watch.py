@@ -9,6 +9,7 @@ only the configured post-action changes the mailbox.
 
 from __future__ import annotations
 
+import base64
 import contextlib
 import email
 import email.policy
@@ -112,8 +113,34 @@ class ParsedEmail:
         return {**self.headers, "text": self.text, "text_truncated": self.truncated}
 
 
+def encode_mailbox_name(name: str) -> str:
+    """A folder name in IMAP modified UTF-7 (RFC 3501 section 5.1.3).
+
+    Printable ASCII stays as is, ``&`` becomes ``&-``, and each run of other
+    characters becomes ``&`` + base64 of its UTF-16BE form (``,`` for ``/``,
+    no padding) + ``-``. So "Factures reçues" is sent as "Factures re&AOc-ues".
+    """
+    out: list[str] = []
+    run: list[str] = []
+
+    def flush() -> None:
+        if run:
+            encoded = base64.b64encode("".join(run).encode("utf-16-be")).decode("ascii")
+            out.append("&" + encoded.rstrip("=").replace("/", ",") + "-")
+            run.clear()
+
+    for char in name:
+        if 0x20 <= ord(char) <= 0x7E:
+            flush()
+            out.append("&-" if char == "&" else char)
+        else:
+            run.append(char)
+    flush()
+    return "".join(out)
+
+
 def quote_mailbox(name: str) -> str:
-    escaped = name.replace("\\", "\\\\").replace('"', '\\"')
+    escaped = encode_mailbox_name(name).replace("\\", "\\\\").replace('"', '\\"')
     return f'"{escaped}"'
 
 
