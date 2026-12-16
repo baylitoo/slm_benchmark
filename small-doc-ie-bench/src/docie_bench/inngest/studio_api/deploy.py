@@ -590,10 +590,11 @@ def _published_digest(name: str) -> str | None:
 
     if not name:
         return None
-    repository = repository_from_settings()
-    if repository is None:
-        return None
     try:
+        # Inside the try: building the client can fail too (no boto3 here).
+        repository = repository_from_settings()
+        if repository is None:
+            return None
         return repository.resolve(name)
     except ModelRepositoryError:
         return None
@@ -623,7 +624,7 @@ def _seed_on_node(kind: str, data: dict[str, Any], tenant: Any) -> _shared.Trigg
         existing = catalog.open_node_request(node_id, name[:200], "seed")
     except CatalogUnavailableError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
-    if existing is not None:
+    if existing is not None and existing["args"].get("tenant_id") == tenant.tenant_id:
         # The same model is already on its way to that node: follow that run.
         channel = str(existing["args"].get("channel") or data["channel"])
         return _shared.TriggerResponse(

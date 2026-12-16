@@ -229,8 +229,39 @@ def test_the_node_materializes_the_pinned_build(central, bucket, tmp_path, monke
 
     row = ModelCatalog().latest_node_requests(["lfm2.5-350m"])["lfm2.5-350m"]
     assert row["status"] == "done", row
+    assert "lfm2.5-350m" in {e["name"] for e in ModelCatalog().list()}
     entry = ModelStore(tmp_path / "cache").entry("lfm2.5-350m")
     assert Path(entry.model_path).read_bytes() == (tmp_path / "src.gguf").read_bytes()
     run = get_seed_run(request["id"], tenant_id=TENANT)
     assert run is not None
     assert run["status"] == "completed"
+
+
+def test_another_tenant_gets_its_own_seed_run(central, monkeypatch):
+    from docie_bench.inngest.studio_api import deploy
+
+    first = _seed(central["client"], node_id="rocky-llm").json()
+    real = deploy._seed_on_node
+
+    def as_other(kind: str, data: dict[str, Any], tenant: Any) -> Any:
+        other = SimpleNamespace(tenant_id="tenant-b", api_key_id=None)
+        return real(kind, {**data, "tenant_id": "tenant-b"}, other)
+
+    monkeypatch.setattr(deploy, "_seed_on_node", as_other)
+    second = _seed(central["client"], node_id="rocky-llm").json()
+
+    assert second["event_ids"] != first["event_ids"]
+
+
+def test_a_repository_that_cannot_start_falls_back_to_the_source(central, monkeypatch):
+    from docie_bench.serving import model_repository
+
+    def broken() -> Any:
+        raise model_repository.ModelRepositoryError("boto3 is not installed")
+
+    monkeypatch.setattr(model_repository, "repository_from_settings", broken)
+    response = _seed(central["client"], node_id="rocky-llm")
+
+    assert response.status_code == 200, response.text
+    (request,) = ModelCatalog().pending_node_requests("rocky-llm")
+    assert request["args"]["kind"] == "hf"

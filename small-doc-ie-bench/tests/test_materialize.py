@@ -160,10 +160,57 @@ def test_reservations_count_against_other_pulls(repo, tmp_path: Path, monkeypatc
     store = ModelStore(tmp_path / "node")
     free = mat.HEADROOM_MARGIN_BYTES + 6000
     monkeypatch.setattr(mat.shutil, "disk_usage", lambda _p: Usage(0, 0, free))
-    monkeypatch.setitem(mat._RESERVED, "another-model", 4000)
+    monkeypatch.setitem(mat._RESERVED, "another-model", (tmp_path / "other-staging", 4000))
 
     with pytest.raises(MaterializeError, match="not enough disk"):
         materialize(repo, store, "nuextract3", digest)
 
     mat._RESERVED.pop("another-model")
     assert materialize(repo, store, "nuextract3", digest)["already_present"] is False
+
+
+def test_bytes_another_pull_already_wrote_are_not_counted_twice(
+    repo, tmp_path: Path, monkeypatch
+) -> None:
+    digest = _publish_gguf(repo, tmp_path)
+    store = ModelStore(tmp_path / "node")
+    other = tmp_path / "other-staging"
+    other.mkdir()
+    (other / "half.partial").write_bytes(b"x" * 3000)
+    # 4000 reserved, 3000 of it already on disk (so already out of "free").
+    monkeypatch.setitem(mat._RESERVED, "another-model", (other, 4000))
+    monkeypatch.setattr(
+        mat.shutil, "disk_usage", lambda _p: Usage(0, 0, mat.HEADROOM_MARGIN_BYTES + 6200)
+    )
+
+    assert materialize(repo, store, "nuextract3", digest)["already_present"] is False
+
+
+def test_a_different_build_under_the_same_name_is_a_conflict(repo, tmp_path: Path) -> None:
+    first = _publish_gguf(repo, tmp_path)
+    store = ModelStore(tmp_path / "node")
+    materialize(repo, store, "nuextract3", first)
+    src = tmp_path / "src2"
+    src.mkdir()
+    (src / "model.gguf").write_bytes(b"GGUF" + b"v2" * 3000)
+    second = repo.publish(
+        name="nuextract3", family="nuextract3", kind="gguf",
+        files=[("model", "model.gguf", src / "model.gguf"),
+               ("mmproj", "mmproj.gguf", tmp_path / "src" / "mmproj.gguf")],
+    ).manifest_digest
+    assert second != first
+
+    with pytest.raises(MaterializeError, match="already holds"):
+        materialize(repo, store, "nuextract3", second)
+
+
+def test_a_locally_seeded_model_is_not_taken_for_a_publication(repo, tmp_path: Path) -> None:
+    digest = _publish_gguf(repo, tmp_path)
+    store = ModelStore(tmp_path / "node")
+    store.add_gguf(
+        name="nuextract3", family="nuextract3", model_gguf=tmp_path / "src" / "model.gguf",
+        mmproj=tmp_path / "src" / "mmproj.gguf",
+    )
+
+    with pytest.raises(MaterializeError, match="another source"):
+        materialize(repo, store, "nuextract3", digest)

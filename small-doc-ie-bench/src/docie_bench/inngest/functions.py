@@ -2006,8 +2006,12 @@ def _materialize_here(data: dict[str, Any]) -> dict[str, Any]:
             "this node has no shared model repository configured "
             "(DOCIE_MODEL_STORE_S3_BUCKET); seed it from Hugging Face instead"
         )
+    name = str(data["name"])
     store = ModelStore(model_store_root())
-    return materialize(repository, store, str(data["name"]), str(data["digest"]))
+    result = materialize(repository, store, name, str(data["digest"]))
+    # Same as the source seeds: the central Studio lists models from the catalog.
+    _register_seed_in_catalog(store, store.entry(name), name)
+    return result
 
 
 async def _settle_node_seed(request_id: str, channel: str, error: str | None) -> None:
