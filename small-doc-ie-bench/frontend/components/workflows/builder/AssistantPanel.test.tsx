@@ -51,6 +51,7 @@ describe("AssistantPanel", () => {
         onEvent({
           type: "spec", spec: PROPOSED, valid: true, complete: false, fixes: [],
           changes: { added: ["parse", "extract"], removed: [], changed: [] },
+          prefilled: [{ step: "extract", param: "model", value: "nuextract3", reason: "x" }],
         });
         onEvent({
           type: "explanation", text: "Parses the invoice and extracts its fields.", steps: [],
@@ -78,6 +79,8 @@ describe("AssistantPanel", () => {
     expect(await screen.findByText("Parses the invoice and extracts its fields.")).toBeTruthy();
     expect(screen.getByText("2 added")).toBeTruthy();
     expect(screen.getByText("extract.schema")).toBeTruthy();
+    expect(screen.getByText("Filled in for you")).toBeTruthy();
+    expect(screen.getByText("nuextract3")).toBeTruthy();
     expect(screen.queryByText("Repairing (1/3)…")).toBeNull();
     const body = api.streamWorkflowAssistant.mock.calls[0][0];
     expect(body.model).toEqual({ source: "local", deployment: "lfm3-1.7b" });

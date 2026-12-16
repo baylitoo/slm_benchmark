@@ -500,6 +500,20 @@ def _dynamic_schema(schema: str) -> dict[str, Any] | None:
     return parsed
 
 
+def _saved_schema(schema: str) -> dict[str, Any] | None:
+    """The spec of a schema saved in the builder, when ``schema`` names one
+    that is not built in. Blocking (DB)."""
+    from docie_bench.schemas.extraction import SCHEMA_REGISTRY
+
+    if schema in SCHEMA_REGISTRY:
+        return None
+    from docie_bench.studio.dynamic_schemas import get_dynamic_schema
+
+    saved = get_dynamic_schema(schema)
+    spec = saved.get("spec") if saved else None
+    return spec if isinstance(spec, dict) else None
+
+
 def _with_text(completion: Any) -> Any:
     """Expose ``choices[0].message.content`` as ``text`` for later templates."""
     if isinstance(completion, dict):
@@ -617,9 +631,12 @@ def build_runners(
         if not schema or not model:
             raise StepError("extract step needs a 'schema' and a 'model'")
         value = params.get("input")
+        dynamic = _dynamic_schema(schema)
+        if dynamic is None and not schema.lstrip().startswith("{"):
+            dynamic = await asyncio.to_thread(_saved_schema, schema)
         if is_document_ref(value):
-            if _dynamic_schema(schema) is not None:
-                raise StepError("extract: an inline JSON schema needs parsed text, not a file")
+            if dynamic is not None:
+                raise StepError("extract: a custom schema needs parsed text, not a file")
             doc = await load_document(value, client_factory, fetch, tenant_id=tenant_id)
             async with client_factory() as client:
                 response = await client.post(
@@ -633,7 +650,6 @@ def build_runners(
             if not text.strip():
                 raise StepError("extract: 'input' has no text")
             body: dict[str, Any] = {"text": text, "schema_name": schema, "model_profile": model}
-            dynamic = _dynamic_schema(schema)
             if dynamic is not None:
                 body.update(schema_name="dynamic", schema_mode="dynamic", dynamic_schema=dynamic)
             result = await post_json(EXTRACT_TEXT_ROUTE, body, "extract")

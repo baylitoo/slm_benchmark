@@ -564,3 +564,33 @@ def test_a_deliver_step_sends_through_the_runs_own_connector(
 
     assert run.status == "succeeded", run.steps[0].error
     assert calls == [("erp-hook", '{"ok": true}', "acme")]
+
+
+def test_a_saved_schema_name_is_sent_as_its_definition(monkeypatch: pytest.MonkeyPatch) -> None:
+    from docie_bench.studio import dynamic_schemas
+
+    spec_po = {"document_type": "purchase_order", "fields": [{"name": "po_number"}]}
+    monkeypatch.setattr(
+        dynamic_schemas, "get_dynamic_schema",
+        lambda name: {"name": name, "spec": spec_po} if name == "purchase_order" else None,
+    )
+    bodies: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        bodies.append(json.loads(request.content))
+        return httpx.Response(200, json={"result": {}, "schema_name": "purchase_order"})
+
+    runners = step_runners.build_runners(
+        client_factory=lambda: httpx.AsyncClient(
+            transport=httpx.MockTransport(handler), base_url="http://p.test"
+        )
+    )
+    for schema in ("purchase_order", "invoice"):
+        asyncio.run(
+            runners["extract"]({"schema": schema, "model": "nuextract3", "input": "PO-7 x2"})
+        )
+
+    assert bodies[0]["schema_mode"] == "dynamic"
+    assert bodies[0]["dynamic_schema"] == spec_po
+    assert bodies[1]["schema_name"] == "invoice"
+    assert "dynamic_schema" not in bodies[1]

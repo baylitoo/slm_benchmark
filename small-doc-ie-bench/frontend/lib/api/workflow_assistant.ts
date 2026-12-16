@@ -82,6 +82,13 @@ export interface AssistantUsage {
 /** Where the user fixes a refusal: the model Catalog or the Privacy gateway. */
 export type AssistantAction = "catalog" | "gateway" | null;
 
+export interface AssistantPrefill {
+  step: string;
+  param: string;
+  value: string;
+  reason: string;
+}
+
 export type AssistantEvent =
   | { type: "status"; phase: "thinking" | "validating" | "repairing"; attempt?: number; max?: number }
   | {
@@ -91,6 +98,8 @@ export type AssistantEvent =
       valid: boolean;
       complete: boolean;
       fixes: string[];
+      /** Empty required params the server filled from what the platform runs. */
+      prefilled?: AssistantPrefill[];
     }
   | {
       type: "explanation";

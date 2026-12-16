@@ -28,6 +28,7 @@ import {
   type AssistantModels,
   type AssistantProblem,
   type AssistantSpec,
+  type AssistantPrefill,
   type AssistantTodo,
   type AssistantUsage,
 } from "@/lib/api/workflow_assistant";
@@ -54,6 +55,7 @@ interface Proposal {
   valid: boolean;
   text: string;
   todo: AssistantTodo[];
+  prefilled: AssistantPrefill[];
   problems: AssistantProblem[];
   usage: AssistantUsage | null;
   error: { message: string; action: AssistantAction } | null;
@@ -92,6 +94,7 @@ function emptyProposal(): Proposal {
     valid: false,
     text: "",
     todo: [],
+    prefilled: [],
     problems: [],
     usage: null,
     error: null,
@@ -166,6 +169,21 @@ function ProposalCard({
       )}
       {proposal.text && <p className="text-foreground">{proposal.text}</p>}
       {proposal.changes && <ChangeSummary changes={proposal.changes} />}
+      {proposal.prefilled.length > 0 && (
+        <div>
+          <p className="text-xs font-medium text-foreground">{t("Filled in for you")}</p>
+          <ul className="mt-1 space-y-0.5 text-xs text-muted-foreground">
+            {proposal.prefilled.map((item) => (
+              <li key={`${item.step}.${item.param}`} title={t(item.reason)}>
+                <code className="font-mono text-foreground">
+                  {item.step}.{item.param}
+                </code>{" "}
+                = <code className="font-mono">{item.value}</code>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       {proposal.todo.length > 0 && (
         <div>
           <p className="text-xs font-medium text-foreground">{t("Still to fill in")}</p>
@@ -311,7 +329,12 @@ export function AssistantPanel({ spec, catalog, onApply, onPreview, className }:
           (event) => {
             if (event.type === "status") setPhase(event);
             else if (event.type === "spec")
-              update(index, { spec: event.spec, changes: event.changes, valid: event.valid });
+              update(index, {
+                spec: event.spec,
+                changes: event.changes,
+                valid: event.valid,
+                prefilled: event.prefilled ?? [],
+              });
             else if (event.type === "explanation") update(index, { text: event.text, todo: event.todo });
             else if (event.type === "problems") update(index, { problems: event.problems });
             else if (event.type === "usage") update(index, { usage: event });
