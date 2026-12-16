@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { BuilderRun, StepKindInfo, WorkflowDefinitionInput } from "@/lib/api/workflows";
 import {
+  EMPTY_DOC,
   START,
   addStep,
   ancestors,
@@ -25,6 +26,7 @@ import {
   topoOrder,
   validateDoc,
   variableOptions,
+  withProposal,
   wouldCreateCycle,
   type BuilderDoc,
   type BuilderStep,
@@ -132,6 +134,24 @@ describe("spec conversion", () => {
       "Every step needs a string id and a string kind.",
     );
     expect(parseSpecJson(JSON.stringify(LINEAR)).doc?.steps).toHaveLength(3);
+  });
+});
+
+describe("assistant proposals", () => {
+  const proposal: Partial<WorkflowDefinitionInput> = {
+    name: "invoices",
+    steps: [{ id: "parse", kind: "parse", params: { document: "{{input.file}}" } }],
+  };
+
+  it("gives a new workflow the inputs its proposed steps read", () => {
+    const spec = withProposal(toSpec({ ...EMPTY_DOC, name: "invoices" }), proposal);
+    expect(fromSpec(spec).inputs).toEqual([{ name: "file", type: "file" }]);
+  });
+
+  it("keeps an existing workflow's inputs and adds the missing ones", () => {
+    const current = toSpec(fromSpec(LINEAR));
+    const inputs = fromSpec(withProposal(current, proposal)).inputs.map((f) => f.name);
+    expect(inputs).toEqual([...fromSpec(LINEAR).inputs.map((f) => f.name), "file"]);
   });
 });
 

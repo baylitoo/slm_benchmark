@@ -19,9 +19,10 @@ import { PageHeader } from "../patterns/PageHeader";
 import { ResultLine } from "../patterns/ResultLine";
 import { Table, type Column } from "../patterns/Table";
 import { Alert, Badge, Button, Dialog, IconButton } from "../ui";
-import { EMPTY_DOC, toSpec } from "./builder/graph";
+import { EMPTY_DOC, toSpec, withProposal } from "./builder/graph";
 import { TemplateDialog } from "./builder/HeaderExtras";
 import { RUN_STATUS_LABEL, RUN_STATUS_TONE } from "./builder/kinds";
+import { AssistantPanel } from "./builder/AssistantPanel";
 import { WorkflowCanvasEditor } from "./builder/WorkflowCanvasEditor";
 
 const QUERY_KEY = "workflow";
@@ -150,6 +151,15 @@ export function Builder({ active }: { active: boolean }) {
         version={editing.version}
         catalog={catalog.data}
         active={active}
+        assistantSlot={(editor) => (
+          <AssistantPanel
+            spec={editor.spec}
+            catalog={editor.catalog}
+            onApply={(next) => editor.apply(withProposal(editor.spec, next))}
+            onPreview={(next) => editor.preview(next ? withProposal(editor.spec, next) : null)}
+            className="h-full"
+          />
+        )}
         onSaved={(saved) => {
           writeQuery(saved.name);
           workflows.reload();

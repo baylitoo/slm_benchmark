@@ -9,6 +9,7 @@ import {
   Play,
   Save,
   Upload,
+  MessageSquareText,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { getAgents } from "@/lib/api/agents";
@@ -175,6 +176,8 @@ function isTyping(target: EventTarget | null): boolean {
   );
 }
 
+const ASSISTANT_OPEN_KEY = "adbi.workflows.assistantOpen";
+
 /** What a panel docked beside the inspector gets to read and do. */
 export interface EditorSlotApi {
   /** The workflow as it is on the canvas (unsaved edits included). */
@@ -262,6 +265,15 @@ export function WorkflowCanvasEditor({
   const [dockTab, setDockTab] = useState<DockTab>("problems");
   const [dockOpen, setDockOpen] = useState(false);
   const [templateOpen, setTemplateOpen] = useState(false);
+  const [assistantOpen, setAssistantOpen] = useState(
+    () => typeof window !== "undefined" && window.localStorage.getItem(ASSISTANT_OPEN_KEY) === "1",
+  );
+  const toggleAssistant = useCallback(() => {
+    setAssistantOpen((open) => {
+      window.localStorage.setItem(ASSISTANT_OPEN_KEY, open ? "0" : "1");
+      return !open;
+    });
+  }, []);
   const clipboard = useRef<BuilderStep[]>([]);
   const importRef = useRef<HTMLInputElement>(null);
 
@@ -890,6 +902,17 @@ export function WorkflowCanvasEditor({
             <Download className="h-3.5 w-3.5" />
             Export
           </Button>
+          {assistantSlot && (
+            <Button
+              size="sm"
+              variant={assistantOpen ? "secondary" : "ghost"}
+              aria-pressed={assistantOpen}
+              onClick={toggleAssistant}
+            >
+              <MessageSquareText className="h-3.5 w-3.5" />
+              Assistant
+            </Button>
+          )}
           <Button size="sm" variant="secondary" onClick={() => openRun("test")}>
             <Play className="h-3.5 w-3.5" />
             Test
@@ -1098,7 +1121,7 @@ export function WorkflowCanvasEditor({
             )}
           </div>
         </aside>
-        {assistantSlot && (
+        {assistantSlot && assistantOpen && (
           <aside
             aria-label={t("Assistant")}
             data-testid="assistant-slot"
