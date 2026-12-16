@@ -164,6 +164,7 @@ def allows(tenant: TenantContext | None, permission: str) -> bool:
 
 
 def mode() -> RbacMode:
+    """``enforce`` is reachable only from code (tests) until role bindings land."""
     from docie_bench.settings import get_settings
 
     return get_settings().rbac_mode
