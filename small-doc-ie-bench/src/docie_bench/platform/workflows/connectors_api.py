@@ -9,6 +9,7 @@ from typing import Any, Literal
 from fastapi import APIRouter, HTTPException, Query, Response
 from pydantic import BaseModel, Field, ValidationError
 
+from docie_bench.permissions import require
 from docie_bench.platform.workflows import connector_store as store
 from docie_bench.platform.workflows.delivery import (
     SAMPLE_PAYLOAD,
@@ -124,7 +125,12 @@ def list_connectors(tenant: TenantDependency) -> ConnectorList:
     )
 
 
-@router.post("/connectors", response_model=ConnectorView, status_code=201)
+@router.post(
+    "/connectors",
+    response_model=ConnectorView,
+    status_code=201,
+    dependencies=[require("connectors:write")],
+)
 def create_connector(payload: ConnectorIn, tenant: TenantDependency) -> dict[str, Any]:
     with _errors():
         return store.create_connector(
@@ -153,7 +159,11 @@ def get_connector(name: str, tenant: TenantDependency) -> dict[str, Any]:
         return store.get_connector(name, tenant_id=tenant.tenant_id)
 
 
-@router.put("/connectors/{name}", response_model=ConnectorView)
+@router.put(
+    "/connectors/{name}",
+    response_model=ConnectorView,
+    dependencies=[require("connectors:write")],
+)
 def update_connector(
     name: str, payload: ConnectorUpdate, tenant: TenantDependency
 ) -> dict[str, Any]:
@@ -168,7 +178,7 @@ def update_connector(
         )
 
 
-@router.delete("/connectors/{name}", status_code=204)
+@router.delete("/connectors/{name}", status_code=204, dependencies=[require("connectors:write")])
 def delete_connector(name: str, tenant: TenantDependency) -> Response:
     with _errors():
         store.delete_connector(name, tenant_id=tenant.tenant_id)
@@ -183,14 +193,22 @@ async def _deliver(
     return DeliveryOutcome.model_validate(outcome)
 
 
-@router.post("/connectors/{name}/test", response_model=DeliveryOutcome)
+@router.post(
+    "/connectors/{name}/test",
+    response_model=DeliveryOutcome,
+    dependencies=[require("connectors:execute")],
+)
 async def test_connector(name: str, tenant: TenantDependency) -> DeliveryOutcome:
     """Send a small sample payload through the connector and log it as a test."""
     ctx = DeliveryContext(workflow="connector-test", step_id="test", test=True)
     return await _deliver(name, SAMPLE_PAYLOAD, ctx, tenant.tenant_id)
 
 
-@router.post("/connectors/{name}/deliver", response_model=DeliveryOutcome)
+@router.post(
+    "/connectors/{name}/deliver",
+    response_model=DeliveryOutcome,
+    dependencies=[require("connectors:execute")],
+)
 async def deliver_payload(
     name: str, payload: DeliverRequest, tenant: TenantDependency
 ) -> DeliveryOutcome:

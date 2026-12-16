@@ -14,6 +14,7 @@ from fastapi import APIRouter, BackgroundTasks, File, Form, HTTPException, Query
 from fastapi.responses import Response
 from pydantic import BaseModel
 
+from docie_bench.permissions import require
 from docie_bench.platform.documents import batch_runner, batch_store
 from docie_bench.platform.documents.batch_sources import SourceError, list_objects
 from docie_bench.security import TenantContext, TenantDependency, read_validated_upload
@@ -170,7 +171,12 @@ async def _stash_uploads(uploads: list[UploadFile]) -> list[dict[str, Any]]:
     return entries
 
 
-@router.post("/batches", response_model=StartBatchResponse, status_code=202)
+@router.post(
+    "/batches",
+    response_model=StartBatchResponse,
+    status_code=202,
+    dependencies=[require("batch:execute")],
+)
 async def start_batch(
     tenant: TenantDependency,
     background: BackgroundTasks,
@@ -273,7 +279,11 @@ def get_batch(
     )
 
 
-@router.post("/batches/{job_id}/cancel", response_model=BatchJob)
+@router.post(
+    "/batches/{job_id}/cancel",
+    response_model=BatchJob,
+    dependencies=[require("batch:write")],
+)
 def cancel_batch(job_id: str, tenant: TenantDependency) -> BatchJob:
     """Stop a job: files not started yet are cancelled, running ones finish."""
     try:
@@ -285,7 +295,11 @@ def cancel_batch(job_id: str, tenant: TenantDependency) -> BatchJob:
     return BatchJob(**job)
 
 
-@router.post("/batches/{job_id}/retry-failed", response_model=StartBatchResponse)
+@router.post(
+    "/batches/{job_id}/retry-failed",
+    response_model=StartBatchResponse,
+    dependencies=[require("batch:execute")],
+)
 async def retry_failed(
     job_id: str, tenant: TenantDependency, background: BackgroundTasks
 ) -> StartBatchResponse:

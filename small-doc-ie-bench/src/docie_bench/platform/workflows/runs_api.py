@@ -10,6 +10,7 @@ import inngest
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Query
 from pydantic import BaseModel, Field, ValidationError
 
+from docie_bench.permissions import require
 from docie_bench.platform.workflows import run_store, runs_service
 from docie_bench.platform.workflows.contracts import (
     RUN_REQUESTED_EVENT,
@@ -56,7 +57,12 @@ def _unavailable(exc: run_store.RunStoreUnavailableError) -> HTTPException:
     return HTTPException(status_code=503, detail=str(exc))
 
 
-@router.post("/{name}/runs", status_code=202, response_model=StartRunResponse)
+@router.post(
+    "/{name}/runs",
+    status_code=202,
+    response_model=StartRunResponse,
+    dependencies=[require("runs:execute")],
+)
 async def start_run(
     name: str,
     payload: StartRunRequest,
@@ -150,7 +156,11 @@ def get_run(run_id: str, tenant: TenantDependency) -> RunRecord:
         raise _unavailable(exc) from exc
 
 
-@router.post("/runs/{run_id}/cancel", response_model=RunRecord)
+@router.post(
+    "/runs/{run_id}/cancel",
+    response_model=RunRecord,
+    dependencies=[require("runs:write")],
+)
 def cancel_run(run_id: str, tenant: TenantDependency) -> RunRecord:
     """Stop a queued or running run before its next step; a finished run is unchanged."""
     try:

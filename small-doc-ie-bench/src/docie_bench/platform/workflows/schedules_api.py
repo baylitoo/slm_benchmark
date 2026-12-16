@@ -9,6 +9,7 @@ from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from docie_bench.inngest.client import inngest_client, send_or_503
+from docie_bench.permissions import require
 from docie_bench.platform.workflows import schedule_store as store
 from docie_bench.platform.workflows.cron import CronError, describe, get_zone, parse_cron
 from docie_bench.platform.workflows.scheduler import next_fire, run_event
@@ -136,7 +137,12 @@ def list_schedules(tenant: TenantDependency) -> list[ScheduleView]:
     return [_out(r) for r in _call(store.list_schedules, tenant.tenant_id)]
 
 
-@router.post("/schedules", response_model=ScheduleView, status_code=201)
+@router.post(
+    "/schedules",
+    response_model=ScheduleView,
+    status_code=201,
+    dependencies=[require("workflows:write")],
+)
 def create_schedule(body: ScheduleIn, tenant: TenantDependency) -> ScheduleView:
     fields = body.model_dump()
     fields["input_json"] = fields.pop("input")
@@ -149,7 +155,11 @@ def get_schedule(schedule_id: str, tenant: TenantDependency) -> ScheduleView:
     return _out(_call(store.get_schedule, tenant.tenant_id, schedule_id))
 
 
-@router.put("/schedules/{schedule_id}", response_model=ScheduleView)
+@router.put(
+    "/schedules/{schedule_id}",
+    response_model=ScheduleView,
+    dependencies=[require("workflows:write")],
+)
 def update_schedule(
     schedule_id: str, body: ScheduleUpdate, tenant: TenantDependency
 ) -> ScheduleView:
@@ -169,12 +179,20 @@ def update_schedule(
     return _out(_call(store.update_schedule, tenant.tenant_id, schedule_id, fields))
 
 
-@router.delete("/schedules/{schedule_id}", status_code=204)
+@router.delete(
+    "/schedules/{schedule_id}",
+    status_code=204,
+    dependencies=[require("workflows:write")],
+)
 def delete_schedule(schedule_id: str, tenant: TenantDependency) -> None:
     _call(store.delete_schedule, tenant.tenant_id, schedule_id)
 
 
-@router.post("/schedules/{schedule_id}/trigger", response_model=TriggerResult)
+@router.post(
+    "/schedules/{schedule_id}/trigger",
+    response_model=TriggerResult,
+    dependencies=[require("runs:execute")],
+)
 async def trigger_schedule(schedule_id: str, tenant: TenantDependency) -> TriggerResult:
     """Run the schedule's workflow now; its cadence is unchanged."""
     record = _call(store.get_schedule, tenant.tenant_id, schedule_id)
