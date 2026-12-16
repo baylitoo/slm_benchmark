@@ -20,6 +20,7 @@ from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, Field, ValidationError, model_validator
 from starlette.datastructures import UploadFile
 
+from docie_bench import authz
 from docie_bench.inngest.client import inngest_client, send_or_503
 from docie_bench.platform.workflows import email_watch
 from docie_bench.platform.workflows import trigger_store as store
@@ -145,7 +146,8 @@ def _location(config: dict[str, Any]) -> tuple[Any, ...]:
 
 
 def _require_manager(tenant: TenantContext) -> None:
-    if not (tenant.operator or tenant.studio_user or not tenant.authenticated):
+    legacy = tenant.operator or tenant.studio_user or not tenant.authenticated
+    if not authz.decide(tenant, "workflows:write", legacy=legacy):
         raise HTTPException(
             status_code=403, detail="managing triggers needs an operator key or a Studio sign-in"
         )

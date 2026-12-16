@@ -30,6 +30,7 @@ import inngest
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
+from docie_bench import authz
 from docie_bench.inngest.client import inngest_client, send_or_503
 from docie_bench.security import TenantDependency
 from docie_bench.serving.control_plane import ControlPlane
@@ -784,7 +785,7 @@ async def set_node_budget(
         NodeBudgetConflictError,
     )
 
-    if not tenant.operator:
+    if not authz.decide(tenant, "fleet:write", legacy=tenant.operator):
         raise HTTPException(
             status_code=403,
             detail=(
@@ -1606,9 +1607,10 @@ def _require_fleet_manager(tenant: Any) -> None:
     is handed to applications, so it must not drain nodes or delete deployments.
     Unauthenticated access (auth switched off) is unchanged.
     """
-    if getattr(tenant, "authenticated", False) and not (
+    legacy = not getattr(tenant, "authenticated", False) or (
         getattr(tenant, "operator", False) or getattr(tenant, "studio_user", False)
-    ):
+    )
+    if not authz.decide(tenant, "fleet:write", legacy=legacy):
         raise HTTPException(
             status_code=403,
             detail=(

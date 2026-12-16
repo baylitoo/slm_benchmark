@@ -16,6 +16,7 @@ import httpx
 from fastapi import APIRouter, HTTPException, Query, Response
 from pydantic import BaseModel, Field
 
+from docie_bench import authz
 from docie_bench.platform.security import policy_store as store
 from docie_bench.platform.security.audit_store import AuditDependency
 from docie_bench.platform.security.policy_enforcement import policy_tenant
@@ -53,8 +54,9 @@ def _is_admin(tenant: TenantContext) -> bool:
     return tenant.operator or not tenant.authenticated
 
 
-def _require_manage(tenant: TenantContext) -> None:
-    if not (_is_admin(tenant) or tenant.studio_user):
+def _require_manage(tenant: TenantContext, permission: str = "policies:write") -> None:
+    legacy = _is_admin(tenant) or tenant.studio_user
+    if not authz.decide(tenant, permission, legacy=legacy):
         raise HTTPException(
             status_code=403,
             detail=(
@@ -117,7 +119,7 @@ async def _simulate(
 
 @router.get("/policies")
 def list_policies_route(tenant: TenantDependency) -> dict[str, Any]:
-    _require_manage(tenant)
+    _require_manage(tenant, "policies:read")
     scope = _scope(tenant)
     return {"policies": store.list_policies(tenant_id=scope), "scoped_to": scope}
 
@@ -147,7 +149,7 @@ def effective_policy_route(
     if is_client_key and not _is_admin(tenant):
         key = tenant.api_key_id
     else:
-        _require_manage(tenant)
+        _require_manage(tenant, "policies:read")
     label: str | None = None
     if key:
         info = store.key_info(key)
@@ -190,7 +192,7 @@ def create_policy_route(body: PolicyCreateRequest, tenant: TenantDependency) -> 
 
 @router.get("/policies/{policy_id}")
 def get_policy_route(policy_id: str, tenant: TenantDependency) -> dict[str, Any]:
-    _require_manage(tenant)
+    _require_manage(tenant, "policies:read")
     view = store.get_policy(policy_id, scope=_scope(tenant))
     if view is None:
         raise HTTPException(status_code=404, detail=f"no policy {policy_id!r}")

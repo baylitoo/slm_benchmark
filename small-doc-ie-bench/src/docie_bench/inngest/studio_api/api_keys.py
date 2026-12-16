@@ -29,6 +29,7 @@ from typing import Any
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
+from docie_bench import authz
 from docie_bench.security import TenantContext, TenantDependency
 
 router = APIRouter()
@@ -43,9 +44,9 @@ class ApiKeyCreateRequest(BaseModel):
     tenant_id: str | None = Field(default=None, max_length=128)
 
 
-def _require_key_management(tenant: TenantContext) -> None:
+def _require_key_management(tenant: TenantContext, permission: str = "keys:write") -> None:
     """403 unless the caller may manage keys at all."""
-    if not (tenant.operator or tenant.studio_user):
+    if not authz.decide(tenant, permission, legacy=tenant.operator or tenant.studio_user):
         raise HTTPException(
             status_code=403,
             detail=(
@@ -95,7 +96,7 @@ async def list_api_keys_route(tenant: TenantDependency) -> dict[str, Any]:
     Never returns a secret. Missing DATABASE_URL degrades to an empty listing,
     the same contract as every other Studio listing route.
     """
-    _require_key_management(tenant)
+    _require_key_management(tenant, "keys:read")
     from docie_bench.studio.api_key_store import list_keys
     from docie_bench.studio.key_crypto import encryption_configured
 
@@ -182,7 +183,7 @@ async def api_key_usage_route(
     Requests made with an env key or anonymously are not attributable to a key
     row and are excluded here; ``GET /usage`` still counts them per tenant.
     """
-    _require_key_management(tenant)
+    _require_key_management(tenant, "keys:read")
     from docie_bench.studio.api_key_store import usage_by_key
     from docie_bench.studio.usage_store import WINDOW_HOURS
 

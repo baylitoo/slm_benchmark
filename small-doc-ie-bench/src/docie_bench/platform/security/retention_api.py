@@ -8,6 +8,7 @@ from typing import Any, Literal
 from fastapi import APIRouter, HTTPException, Query, Response
 from pydantic import BaseModel, Field
 
+from docie_bench import authz
 from docie_bench.platform.security import erasure, retention
 from docie_bench.platform.security import retention_store as store
 from docie_bench.security import TenantContext, TenantDependency
@@ -43,9 +44,9 @@ class ErasureCreate(BaseModel):
     identifiers: list[IdentifierIn] = Field(min_length=1, max_length=20)
 
 
-def _require_operator(tenant: TenantContext) -> None:
+def _require_operator(tenant: TenantContext, permission: str = "retention:write") -> None:
     """403 unless the caller holds an operator key (one in API_KEYS)."""
-    if not tenant.operator:
+    if not authz.decide(tenant, permission, legacy=tenant.operator):
         raise HTTPException(
             status_code=403,
             detail=(
@@ -128,7 +129,7 @@ def preview_retention_purge(body: PurgeRequest, tenant: TenantDependency) -> dic
 @router.post("/retention/purge")
 def run_retention_purge(body: PurgeRequest, tenant: TenantDependency) -> dict[str, Any]:
     """Purge now. Data classes under a legal hold are never touched."""
-    _require_operator(tenant)
+    _require_operator(tenant, "retention:execute")
     try:
         return retention.run_purge(
             _target(tenant, body.tenant_id),
@@ -191,7 +192,7 @@ def execute_erasure_request(
     tenant_id: str | None = Query(default=None, max_length=128),
 ) -> dict[str, Any]:
     """Erase every reviewed finding and issue the certificate."""
-    _require_operator(tenant)
+    _require_operator(tenant, "retention:execute")
     try:
         return erasure.execute_request(
             request_id, tenant=_target(tenant, tenant_id), actor=tenant.tenant_id
