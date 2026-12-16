@@ -41,6 +41,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
 from docie_bench.inngest.client import inngest_client, send_or_503
+from docie_bench.permissions import require
 from docie_bench.security import TenantDependency
 from docie_bench.studio.batch_store import (
     BatchStoreUnavailableError,
@@ -156,7 +157,11 @@ def _collect_documents(payload: BatchExtractRequest) -> list[tuple[str, bytes]]:
     return docs
 
 
-@router.post("/extract/batch", response_model=_shared.TriggerResponse)
+@router.post(
+    "/extract/batch",
+    response_model=_shared.TriggerResponse,
+    dependencies=[require("batch:execute")],
+)
 async def trigger_batch_extract(
     payload: BatchExtractRequest, tenant: TenantDependency
 ) -> _shared.TriggerResponse:
@@ -270,7 +275,11 @@ class RetryFailedRequest(BaseModel):
     routing_policy: str | None = None
 
 
-@router.post("/batches/{event_id}/retry-failed", response_model=_shared.TriggerResponse)
+@router.post(
+    "/batches/{event_id}/retry-failed",
+    response_model=_shared.TriggerResponse,
+    dependencies=[require("batch:execute")],
+)
 async def retry_failed_items(
     event_id: str, payload: RetryFailedRequest, tenant: TenantDependency
 ) -> _shared.TriggerResponse:

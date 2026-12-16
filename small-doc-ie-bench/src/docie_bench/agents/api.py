@@ -43,6 +43,7 @@ from docie_bench.evaluators.capture import (
     schedule_capture,
 )
 from docie_bench.openai_protocol import openai_error, single_chunk_stream, sse_event
+from docie_bench.permissions import require
 from docie_bench.security import TenantContext, get_quota_manager
 from docie_bench.studio import usage_store
 from docie_bench.telemetry import AGENT_LATENCY, AGENT_PII_DETECTED, AGENT_REQUESTS
@@ -153,7 +154,7 @@ async def list_agents() -> list[dict[str, Any]]:
         raise _http_error(exc) from exc
 
 
-@router.post("", status_code=201)
+@router.post("", status_code=201, dependencies=[require("agents:write", guard=agents_tenant_guard)])
 async def create_agent(payload: CreateAgentRequest) -> dict[str, Any]:
     template = template_by_id(payload.template) if payload.template else None
     if payload.template and template is None:
@@ -581,7 +582,7 @@ async def get_agent(name: str) -> dict[str, Any]:
         raise _http_error(exc) from exc
 
 
-@router.put("/{name}")
+@router.put("/{name}", dependencies=[require("agents:write", guard=agents_tenant_guard)])
 async def update_agent(name: str, payload: UpdateAgentRequest) -> dict[str, Any]:
     patch = payload.model_dump(exclude_unset=True)
     try:
@@ -590,7 +591,7 @@ async def update_agent(name: str, payload: UpdateAgentRequest) -> dict[str, Any]
         raise _http_error(exc) from exc
 
 
-@router.delete("/{name}")
+@router.delete("/{name}", dependencies=[require("agents:write", guard=agents_tenant_guard)])
 async def delete_agent(name: str) -> dict[str, Any]:
     try:
         _registry().delete(name)

@@ -5,6 +5,7 @@ from __future__ import annotations
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
 
+from docie_bench.permissions import require
 from docie_bench.platform.workflows.templates import (
     TEMPLATES,
     InstallError,
@@ -47,7 +48,12 @@ def get_workflow_template(template_id: str) -> WorkflowTemplate:
     return _template(template_id)
 
 
-@router.post("/templates/{template_id}/install", response_model=InstallResult, status_code=201)
+@router.post(
+    "/templates/{template_id}/install",
+    response_model=InstallResult,
+    status_code=201,
+    dependencies=[require("workflows:write")],
+)
 def install_workflow_template(
     template_id: str, body: InstallRequest | None = None
 ) -> InstallResult:

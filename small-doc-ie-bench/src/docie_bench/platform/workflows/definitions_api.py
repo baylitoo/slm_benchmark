@@ -7,6 +7,7 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Body, HTTPException
 from starlette.convertors import Convertor, register_url_convertor
 
+from docie_bench.permissions import require
 from docie_bench.platform.workflows import definition_store as store
 from docie_bench.platform.workflows.contracts import WorkflowSpec
 from docie_bench.platform.workflows.step_catalog import STEP_CATALOG, StepKindInfo
@@ -79,7 +80,7 @@ def list_workflows_route() -> list[dict[str, Any]]:
     return store.list_workflows()
 
 
-@router.post("", status_code=201)
+@router.post("", status_code=201, dependencies=[require("workflows:write")])
 def create_workflow_route(payload: _Payload) -> dict[str, Any]:
     spec, enabled = _parse(payload)
     try:
@@ -98,7 +99,7 @@ def get_workflow_route(name: str) -> dict[str, Any]:
     return view
 
 
-@router.put("/{name:workflow_name}")
+@router.put("/{name:workflow_name}", dependencies=[require("workflows:write")])
 def update_workflow_route(name: str, payload: _Payload) -> dict[str, Any]:
     spec, enabled = _parse(payload)
     try:
@@ -107,7 +108,7 @@ def update_workflow_route(name: str, payload: _Payload) -> dict[str, Any]:
         raise _store_error(exc) from exc
 
 
-@router.delete("/{name:workflow_name}")
+@router.delete("/{name:workflow_name}", dependencies=[require("workflows:write")])
 def delete_workflow_route(name: str) -> dict[str, str]:
     try:
         store.delete_workflow(name)
