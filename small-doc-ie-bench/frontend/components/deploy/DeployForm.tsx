@@ -375,6 +375,16 @@ export function DeployForm({
                 ))}
               </Select>
             </Field>
+            {nodeTargets.some((target) => target.state === "missing") && (
+              <p className="mt-1.5 text-xs text-muted-foreground">
+                Not on{" "}
+                {nodeTargets
+                  .filter((target) => target.state === "missing")
+                  .map((target) => target.id)
+                  .join(", ")}
+                : add it there with Add model, Download onto that node.
+              </p>
+            )}
             <div className="mt-2">
               <Checkbox
                 checked={autoPlace}

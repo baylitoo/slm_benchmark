@@ -17,6 +17,7 @@ import {
   ExistingModelsDialog,
   existingStoreNames as findExistingNames,
 } from "./ExistingModelsDialog";
+import { useSeedTarget } from "./SeedTarget";
 
 export function HfCollectionSeed({
   families,
@@ -28,6 +29,7 @@ export function HfCollectionSeed({
   onSeeded: () => void;
 }) {
   const { toast } = useToast();
+  const seedTarget = useSeedTarget();
   const [slug, setSlug] = useState("");
   const [loading, setLoading] = useState(false);
   const [title, setTitle] = useState<string | null>(null);
@@ -82,6 +84,7 @@ export function HfCollectionSeed({
     try {
       for (const repo of selectedRepos) {
         const trigger = await seedHf({
+          ...seedTarget,
           repo,
           quant: quant || null,
           quant_prefer: true, // batch: quant is a preference, fall back per repo

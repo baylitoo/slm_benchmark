@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from typing import Annotated, Any
 
@@ -571,6 +572,52 @@ class SeedHfRequest(BaseModel):
         description="Store name; omitted = derived from the repo.",
     )
     family: str = "openai_chat"
+    node_id: str | None = Field(
+        default=None, max_length=32, description="Download onto this node; omitted = any node."
+    )
+
+
+def _seed_on_node(kind: str, data: dict[str, Any], tenant: Any) -> _shared.TriggerResponse:
+    """Queue a seed for ONE node: its own worker downloads it (#595).
+
+    Events on the shared serving app reach whichever node Inngest picks, so a
+    seed aimed at a node is a node request, like a targeted lifecycle action.
+    The request id doubles as the run id, so the Studio follows it the same way.
+    """
+    from docie_bench.serving.catalog import CatalogUnavailableError, ModelCatalog
+    from docie_bench.studio.seed_store import claim_seed_run, fail_seed_run
+
+    node_id = str(data["node_id"])
+    catalog = ModelCatalog()
+    try:
+        known = {str(row.get("node_id") or "") for row in catalog.list_node_snapshots()}
+        if node_id not in known:
+            raise HTTPException(status_code=404, detail=f"no serving node named {node_id!r}")
+    except CatalogUnavailableError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    # The Downloads row exists before the node can see the request, so a seed
+    # that settles at once still has a row to settle.
+    request_id = uuid.uuid4().hex
+    claim_seed_run(
+        event_id=request_id,
+        channel=str(data["channel"]),
+        tenant_id=tenant.tenant_id,
+        kind=kind,
+        name=str(data.get("name") or ""),
+        reference=str(data.get("repo") or data.get("reference") or "") or None,
+    )
+    name = str(data.get("name") or data.get("repo") or data.get("reference") or "")
+    try:
+        catalog.enqueue_node_request(
+            node_id, name[:200], "seed", {**data, "kind": kind}, request_id=request_id
+        )
+    except CatalogUnavailableError as exc:
+        fail_seed_run(event_id=request_id, error=str(exc))
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    _shared._record_event_owners([request_id], tenant.tenant_id)
+    return _shared.TriggerResponse(
+        event_ids=[request_id], channel=str(data["channel"]), topics=_shared.DEFAULT_TOPICS
+    )
 
 
 @router.post("/seed-hf", response_model=_shared.TriggerResponse)
@@ -584,6 +631,8 @@ async def trigger_seed_hf(
     # every other trigger route already does this (extract/benchmark); the
     # seed routes were the exception until the Downloads tab needed it too.
     data["tenant_id"] = tenant.tenant_id
+    if payload.node_id:
+        return await asyncio.to_thread(_seed_on_node, "hf", data, tenant)
     ids = await send_or_503(
         inngest_client, inngest.Event(name="serving/seed-hf.requested", data=data)
     )
@@ -768,6 +817,9 @@ class SeedOllamaRequest(BaseModel):
     # pulled model ships no projector layer (e.g. a separately-downloaded
     # NuExtract3 mmproj). Path must be reachable inside the serving container.
     mmproj: str | None = None
+    node_id: str | None = Field(
+        default=None, max_length=32, description="Seed onto this node; omitted = any node."
+    )
 
 
 @router.post("/seed-ollama", response_model=_shared.TriggerResponse)
@@ -779,6 +831,8 @@ async def trigger_seed_ollama(
     data["channel"] = channel
     # Needed by seed_ollama_job to scope its SeedRun row (see studio.seed_store).
     data["tenant_id"] = tenant.tenant_id
+    if payload.node_id:
+        return await asyncio.to_thread(_seed_on_node, "ollama", data, tenant)
     ids = await send_or_503(inngest_client, inngest.Event(name=_shared.SEED_EVENT, data=data))
     # Seed has no StudioRun row (that table is benchmark-specific); record
     # ownership so the triggering principal can poll its status via /runs (no

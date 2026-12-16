@@ -198,6 +198,16 @@ def fail_seed_run(*, event_id: str, error: str) -> dict[str, Any] | None:
         return None
 
 
+def get_seed_run(event_id: str, *, tenant_id: str) -> dict[str, Any] | None:
+    with session_scope() as session:
+        if session is None:
+            return None
+        row = session.get(SeedRun, event_id)
+        if row is None or row.tenant_id != tenant_id:
+            return None
+        return _to_dict(row)
+
+
 def list_seed_runs(*, tenant_id: str, limit: int = 100) -> list[dict[str, Any]]:
     with session_scope() as session:
         if session is None:
@@ -216,5 +226,6 @@ __all__ = [
     "complete_seed_run",
     "ensure_seed_run_table",
     "fail_seed_run",
+    "get_seed_run",
     "list_seed_runs",
 ]

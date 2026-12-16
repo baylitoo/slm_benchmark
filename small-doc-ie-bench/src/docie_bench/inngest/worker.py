@@ -165,16 +165,35 @@ def _build_reconciler(instance_id: str) -> Any:
         loader=control_plane.supervisor.load,
         # Seed leftovers live on this node's volume (#664 B7).
         seed_gc=gc_seed_leftovers,
-        request_executor=_node_request_executor(control_plane),
+        request_executor=_node_request_executor(control_plane, _running_loop()),
     )
 
 
-def _node_request_executor(control_plane: Any) -> Callable[[str, str, dict[str, Any]], object]:
+def _running_loop() -> asyncio.AbstractEventLoop | None:
+    try:
+        return asyncio.get_running_loop()
+    except RuntimeError:
+        return None
+
+
+def _node_request_executor(
+    control_plane: Any, loop: asyncio.AbstractEventLoop | None = None
+) -> Callable[[str, str, dict[str, Any]], object]:
     """Run a queued lifecycle request on this node (#590), through the same
     synchronous supervisor calls the event handlers reach. Idempotent per
-    verb: a delete of a deployment that is already gone succeeds."""
+    verb: a delete of a deployment that is already gone succeeds.
+
+    ``seed`` only starts: the download runs on the worker's own loop (where
+    the per-name seed locks live) and records its outcome when it settles.
+    """
 
     def execute(verb: str, name: str, args: dict[str, Any]) -> object:
+        if verb == "seed":
+            if loop is None:
+                raise RuntimeError("this node cannot run seeds: no worker event loop")
+            from docie_bench.inngest.functions import run_node_seed
+
+            return asyncio.run_coroutine_threadsafe(run_node_seed(args), loop)
         supervisor = control_plane.supervisor
         if verb == "load":
             return supervisor.load(name)
@@ -247,6 +266,19 @@ def _desired_state_deployer(control_plane: Any) -> Callable[[str, dict[str, Any]
 _RECONCILER_RETRY_S = 30.0
 
 
+def _requeue_interrupted_seeds() -> None:
+    """Seeds this node was running when it stopped run again (they resume)."""
+    from docie_bench.serving.catalog import ModelCatalog
+    from docie_bench.serving.node_identity import resolve_node_id
+
+    try:
+        count = ModelCatalog().requeue_running_node_requests(resolve_node_id())
+    except Exception:  # noqa: BLE001 - no catalog, nothing to resume
+        return
+    if count:
+        logger.info("resuming %d seed(s) interrupted by the last stop", count)
+
+
 def _start_reconciler(instance_id: str) -> asyncio.Task[None]:
     """Run the reconciler as soon as the singleton lease can be claimed.
 
@@ -276,6 +308,7 @@ def _start_reconciler(instance_id: str) -> asyncio.Task[None]:
                 await asyncio.sleep(_RECONCILER_RETRY_S)
                 continue
             logger.info("reconciler lease claimed (instance=%s); starting loop", instance_id)
+            _requeue_interrupted_seeds()
             await reconciler.run_forever()
             return
 

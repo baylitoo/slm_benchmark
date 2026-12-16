@@ -40,6 +40,9 @@ async def realtime_token(
         raise HTTPException(status_code=501, detail=str(exc)) from exc
 
 
+_SEED_STATUS = {"running": "Running", "completed": "Completed", "failed": "Failed"}
+
+
 @router.get("/runs/{event_id}")
 async def event_runs(event_id: str, tenant: TenantDependency) -> Any:
     """Run status for an event.
@@ -74,7 +77,19 @@ async def event_runs(event_id: str, tenant: TenantDependency) -> Any:
             # not reliably do so -- see ExtractionRunResult's docstring).
             # Still-running extractions have no row yet and fall through.
             from docie_bench.studio.extraction_results import get_extraction_result
+            from docie_bench.studio.seed_store import get_seed_run
 
+            # A seed run onto one node has no Inngest run at all: its record is it.
+            seed = get_seed_run(event_id, tenant_id=tenant.tenant_id)
+            if seed is not None:
+                return [
+                    {
+                        "run_id": event_id,
+                        "status": _SEED_STATUS.get(seed["status"], "Running"),
+                        "output": seed["result"],
+                        "error": seed["error"],
+                    }
+                ]
             extraction = get_extraction_result(event_id, tenant_id=tenant.tenant_id)
             if extraction is not None:
                 return [

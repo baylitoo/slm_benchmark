@@ -12,6 +12,8 @@ export interface SeedOllamaRequest {
   family?: string; // defaults "openai_chat" server-side
   /** On-disk vision projector (GGUF) for needs_mmproj families whose pull ships none. */
   mmproj?: string;
+  /** Download onto this node of the fleet; omitted = whichever node picks it up. */
+  node_id?: string;
 }
 
 /** Seed the store from a local Ollama/HF reference. Returns a trigger to stream. */
@@ -99,6 +101,8 @@ export interface SeedHfRequest {
   quant_prefer?: boolean;
   name?: string | null;
   family?: string;
+  /** Download onto this node of the fleet; omitted = whichever node picks it up. */
+  node_id?: string;
 }
 
 /** A Hub search result card (GET /v1/studio/hf/search). */
