@@ -98,6 +98,8 @@ class WorkflowTriggerDelta(Base):
     link: Mapped[str] = mapped_column(Text)
     # Received time of the newest message handled, to restart from if the link expires.
     watermark: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Messages received before this never start a run (None: existing mail is processed).
+    floor: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     updated_at: Mapped[dt.datetime] = mapped_column(
         DateTime(timezone=True), default=_utcnow, onupdate=_utcnow
     )
@@ -324,26 +326,40 @@ def set_cursor(trigger_id: str, uidvalidity: int, last_uid: int) -> None:
             row.last_uid = last_uid
 
 
-def get_delta(trigger_id: str) -> tuple[str, dt.datetime | None] | None:
-    """(link, watermark) of a Microsoft 365 mailbox trigger, or None before its first poll."""
+def _utc(value: dt.datetime | None) -> dt.datetime | None:
+    # SQLite returns a stored UTC time without its zone.
+    return value.replace(tzinfo=dt.UTC) if value and not value.tzinfo else value
+
+
+def get_delta(trigger_id: str) -> tuple[str, dt.datetime | None, dt.datetime | None] | None:
+    """(link, watermark, floor) of a Microsoft 365 mailbox trigger, None before its first poll."""
     with session_scope() as session:
         if session is None:
             return None
         row = session.get(WorkflowTriggerDelta, trigger_id)
         if row is None:
             return None
-        mark = row.watermark
-        # SQLite returns the stored UTC time without its zone.
-        return row.link, (mark.replace(tzinfo=dt.UTC) if mark and not mark.tzinfo else mark)
+        return row.link, _utc(row.watermark), _utc(row.floor)
 
 
-def set_delta(trigger_id: str, link: str, watermark: dt.datetime | None) -> None:
+def set_delta(
+    trigger_id: str,
+    link: str,
+    watermark: dt.datetime | None,
+    *,
+    floor: dt.datetime | None = None,
+) -> None:
+    """Store the link; ``floor`` is written only with the first link."""
     with session_scope() as session:
         if session is None:
             return
         row = session.get(WorkflowTriggerDelta, trigger_id)
         if row is None:
-            session.add(WorkflowTriggerDelta(trigger_id=trigger_id, link=link, watermark=watermark))
+            session.add(
+                WorkflowTriggerDelta(
+                    trigger_id=trigger_id, link=link, watermark=watermark, floor=floor
+                )
+            )
         else:
             row.link = link
             if watermark is not None:

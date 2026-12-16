@@ -381,15 +381,19 @@ def _poll_graph_blocking(
     token = graph_mail.access_token(config, trigger_credential(trigger))
     state = store.get_delta(trigger_id)
     if state is None:
-        link = graph_mail.first_delta_link(config, None if config.fire_existing else current)
+        floor = None if config.fire_existing else current.replace(microsecond=0)
+        link = graph_mail.first_delta_link(config, floor)
         watermark: dt.datetime | None = None
+        # Stored before the first read, so a failed first poll retries the same window.
+        store.set_delta(trigger_id, link, None, floor=floor)
     else:
-        link, watermark = state
+        link, watermark, floor = state
     try:
         page = graph_mail.delta_page(config, token, link)
     except graph_mail.DeltaExpiredError:
-        # Restart from the newest message handled; the seen table absorbs the overlap.
-        link = graph_mail.first_delta_link(config, watermark or current)
+        # Restart from the newest message handled (else the floor, else everything);
+        # the seen table absorbs the overlap.
+        link = graph_mail.first_delta_link(config, watermark or floor)
         store.set_delta(trigger_id, link, watermark)
         page = graph_mail.delta_page(config, token, link)
     error: str | None = None
@@ -408,7 +412,9 @@ def _poll_graph_blocking(
         if fingerprint not in fresh:
             continue
         label = str(message.get("internetMessageId") or message_id[:16])
-        if not graph_mail.passes_header_filters(config, message):
+        # Delta also reports read/unread changes on older mail, past the date filter.
+        before_floor = floor is not None and received is not None and received < floor
+        if before_floor or not graph_mail.passes_header_filters(config, message):
             counts["seen"] += 1
             store.mark_seen(trigger_id, [fingerprint])
             continue

@@ -38,7 +38,7 @@ POLICY = egress.Policy(
 TIMEOUT_SECONDS = 20.0
 # Messages handled per poll: one delta page.
 PAGE_SIZE = 25
-_SELECT = "id,receivedDateTime,subject,from,hasAttachments,internetMessageId"
+_SELECT = "id,receivedDateTime,subject,from,internetMessageId"
 
 GraphPostAction = Literal["none", "mark_read", "move"]
 
@@ -305,14 +305,16 @@ def sender_of(message: dict[str, Any]) -> str:
 
 
 def passes_header_filters(config: GraphMailConfig, message: dict[str, Any]) -> bool:
-    """The From/Subject/attachment filters that need no download."""
+    """The From/Subject filters that need no download.
+
+    Attachments are judged on the MIME: ``hasAttachments`` ignores inline parts.
+    """
     if config.from_pattern and not re.search(config.from_pattern, sender_of(message), re.I):
         return False
-    if config.subject_pattern and not re.search(
-        config.subject_pattern, str(message.get("subject") or ""), re.I
-    ):
-        return False
-    return not (config.extensions and message.get("hasAttachments") is False)
+    return not (
+        config.subject_pattern
+        and not re.search(config.subject_pattern, str(message.get("subject") or ""), re.I)
+    )
 
 
 def message_fingerprint(message_id: str) -> str:

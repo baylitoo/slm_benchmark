@@ -27,6 +27,7 @@ SECRET = "app-secret-value"  # noqa: S105 - test credential
 TENANT = "11111111-2222-3333-4444-555555555555"
 CLIENT_ID = "66666666-7777-8888-9999-000000000000"
 DELTA = "https://graph.microsoft.com/v1.0/delta-next?token="
+LATER = "2099-01-01T09:00:00Z"
 
 
 class FakeSender:
@@ -60,15 +61,24 @@ class FakeGraph:
         self.calls: list[tuple[str, str]] = []
         self.token_requests = 0
         self.expire_next = False
+        self.fail_next = False
         self.started_with: list[dict[str, list[str]]] = []
 
-    def message(self, mid: str, subject: str, *, attachment: bytes | None = b"%PDF-1.4") -> dict:
+    def message(
+        self,
+        mid: str,
+        subject: str,
+        *,
+        attachment: bytes | None = b"%PDF-1.4",
+        received: str = LATER,
+    ) -> dict:
         self.mime[mid] = _eml(subject, attachment)
         return {
             "id": mid,
             "subject": subject,
-            "receivedDateTime": "2026-12-16T09:00:00Z",
-            "hasAttachments": attachment is not None,
+            "receivedDateTime": received,
+            # Graph leaves inline attachments out of this flag.
+            "hasAttachments": False,
             "internetMessageId": f"<{mid}@supplier.fr>",
             "from": {"emailAddress": {"name": "Supplier", "address": "billing@supplier.fr"}},
         }
@@ -85,7 +95,10 @@ class FakeGraph:
         if url.path.endswith("/messages/delta") or url.path.endswith("/delta-next"):
             if url.path.endswith("/messages/delta"):
                 self.started_with.append(parse_qs(urlsplit(str(url)).query))
-            elif self.expire_next:
+            if self.fail_next:
+                self.fail_next = False
+                return httpx.Response(503, json={"error": {"code": "ServiceUnavailable"}})
+            if url.path.endswith("/delta-next") and self.expire_next:
                 self.expire_next = False
                 return httpx.Response(410, json={"error": {"code": "syncStateNotFound"}})
             page = self.rounds.pop(0) if self.rounds else []
@@ -199,7 +212,47 @@ def test_an_expired_change_token_restarts_from_the_newest_message_without_refiri
 
     assert counts["fired"] == 0
     assert len(sender.events) == 1
-    assert fake.started_with[-1]["$filter"] == ["receivedDateTime ge 2026-12-16T09:00:00Z"]
+    assert fake.started_with[-1]["$filter"] == ["receivedDateTime ge 2099-01-01T09:00:00Z"]
+
+
+def test_a_failed_first_poll_retries_the_same_window(graph):
+    fake: FakeGraph = graph["fake"]
+    _create(graph["client"])
+    sender = FakeSender()
+    fake.fail_next = True
+    assert _poll(sender)["failed"] == 1
+    fake.rounds.append([fake.message("m1", "facture")])
+    _poll(sender)
+
+    assert len(sender.events) == 1
+    # The retry reads the stored first link: same lower bound as the failed poll.
+    assert len(fake.started_with) == 2
+    assert fake.started_with[0] == fake.started_with[1]
+
+
+def test_read_state_changes_on_mail_older_than_the_trigger_start_no_run(graph):
+    fake: FakeGraph = graph["fake"]
+    _create(graph["client"])
+    sender = FakeSender()
+    _poll(sender)
+    fake.rounds.append([fake.message("old", "facture", received="2020-01-01T09:00:00Z")])
+    counts = _poll(sender)
+
+    assert counts["fired"] == 0
+    assert sender.events == []
+
+
+def test_an_expired_token_before_any_message_replays_existing_mail_when_asked(graph):
+    fake: FakeGraph = graph["fake"]
+    _create(graph["client"], fire_existing=True)
+    sender = FakeSender()
+    _poll(sender)
+    fake.expire_next = True
+    fake.rounds.append([fake.message("m1", "facture", received="2020-01-01T09:00:00Z")])
+    _poll(sender)
+
+    assert "$filter" not in fake.started_with[-1]
+    assert len(sender.events) == 1
 
 
 def test_a_stored_link_outside_graph_is_never_sent_the_token():
