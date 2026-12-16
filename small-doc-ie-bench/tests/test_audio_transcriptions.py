@@ -308,3 +308,14 @@ def test_audio_over_the_limit_is_refused(api, monkeypatch, tmp_path: Path) -> No
 
     assert response.status_code == 413
     assert not captured
+
+
+@pytest.mark.skipif(not HAS_FFMPEG, reason="ffmpeg not installed")
+def test_decoding_stops_just_past_the_limit(monkeypatch, tmp_path: Path) -> None:
+    monkeypatch.setattr("docie_bench.audio.MAX_AUDIO_S", 2.0)
+    body = _encode(tmp_path, _tone(30), ".flac")
+    upload = audio.AudioUpload(filename="audio.flac", mime_type="audio/flac", data=body)
+
+    pcm = audio._decode_pcm(upload, shutil.which("ffmpeg") or "ffmpeg")
+
+    assert len(pcm) <= 3.1 * audio.SAMPLE_RATE * 2

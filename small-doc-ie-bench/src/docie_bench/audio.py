@@ -143,8 +143,11 @@ def _decode_pcm(upload: AudioUpload, binary: str) -> bytes:
         source.write(upload.data)
     try:
         done = subprocess.run(  # noqa: S603 - fixed argv; the input is our own temp file
+            # -t bounds the decoded output: a small, highly compressed file
+            # (minutes of silence) cannot expand past the limit in memory.
             [binary, "-nostdin", "-hide_banner", "-loglevel", "error", "-i", source.name,
-             "-vn", "-ac", "1", "-ar", str(SAMPLE_RATE), "-f", "s16le", "pipe:1"],
+             "-t", str(MAX_AUDIO_S + 1), "-vn", "-ac", "1", "-ar", str(SAMPLE_RATE),
+             "-f", "s16le", "pipe:1"],
             capture_output=True,
             timeout=DECODE_TIMEOUT_S,
             check=False,
