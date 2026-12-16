@@ -76,6 +76,11 @@ _LLAMACPP_NUMA_MODES = frozenset({"distribute", "isolate", "numactl"})
 _LLAMACPP_FLASH_ATTN_MODES = frozenset({"on", "off", "auto"})
 
 
+# llama-server refuses image URLs pointing at private, loopback or metadata
+# addresses, and file:// paths, unless one of these is set (#764).
+_MEDIA_FETCH_FLAGS = frozenset({"--media-allow-private-urls", "--media-path"})
+_MEDIA_FETCH_ENV = frozenset({"LLAMA_ARG_MEDIA_ALLOW_PRIVATE_URLS", "LLAMA_ARG_MEDIA_PATH"})
+
 @dataclass(frozen=True)
 class RuntimeLaunchSpec:
     runtime: RuntimeKind
@@ -177,6 +182,12 @@ class RuntimeLaunchSpec:
             raise RuntimeConfigurationError("extra_args must not contain NUL bytes")
         if any("\x00" in key or "\x00" in value for key, value in self.env.items()):
             raise RuntimeConfigurationError("environment entries must not contain NUL bytes")
+        if any(arg.split("=", 1)[0] in _MEDIA_FETCH_FLAGS for arg in self.extra_args) or any(
+            key.upper() in _MEDIA_FETCH_ENV for key in self.env
+        ):
+            raise RuntimeConfigurationError(
+                "letting the model server fetch private or local media is not allowed (#764)"
+            )
         if self.n_parallel < 1:
             raise RuntimeConfigurationError("n_parallel must be positive")
         if self.cache_reuse is not None and self.cache_reuse < 1:
