@@ -160,6 +160,33 @@ describe("Triggers", () => {
     );
   });
 
+  it("builds a Microsoft 365 mailbox payload", () => {
+    const draft = {
+      ...EMPTY_DRAFT,
+      name: "AP M365",
+      workflow: "invoice-intake",
+      kind: "email_graph" as const,
+      graphTenant: "contoso.onmicrosoft.com",
+      graphClientId: "66666666-7777-8888-9999-000000000000",
+      graphMailbox: "ap@contoso.com",
+    };
+    expect(toPayload(draft)).toBe("Client secret is required.");
+    const payload = toPayload({ ...draft, graphSecret: "s3cret" });
+    expect(payload).toMatchObject({
+      kind: "email_graph",
+      client_secret: "s3cret",
+      config: { mailbox: "ap@contoso.com", folder: "inbox", post_action: "mark_read" },
+    });
+    expect(payload).not.toHaveProperty("password");
+    expect(
+      sourceLabel({
+        ...BUCKET,
+        kind: "email_graph",
+        config: { mailbox: "ap@contoso.com", folder: "inbox" },
+      }),
+    ).toBe("ap@contoso.com · Microsoft 365/inbox");
+  });
+
   it("builds payloads and curl commands", () => {
     expect(
       toPayload({

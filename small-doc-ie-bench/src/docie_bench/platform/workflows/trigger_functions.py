@@ -22,7 +22,8 @@ from typing import Any
 import inngest
 
 from docie_bench.inngest.client import inngest_client
-from docie_bench.platform.workflows import email_watch
+from docie_bench.platform import egress
+from docie_bench.platform.workflows import email_watch, graph_mail
 from docie_bench.platform.workflows import trigger_store as store
 from docie_bench.platform.workflows.contracts import RUN_REQUESTED_EVENT, RunRequest
 from docie_bench.platform.workflows.watchers import (
@@ -351,6 +352,152 @@ async def poll_mailbox(
     return counts
 
 
+# Microsoft 365 mailbox poll
+# ---------------------------------------------------------------------------
+
+
+def _received(message: dict[str, Any]) -> dt.datetime | None:
+    try:
+        return dt.datetime.fromisoformat(str(message.get("receivedDateTime")))
+    except ValueError:
+        return None
+
+
+def _poll_graph_blocking(
+    trigger: dict[str, Any],
+    send: Callable[[inngest.Event], Any],
+    current: dt.datetime,
+    counts: dict[str, int],
+) -> str | None:
+    """One delta page of a Microsoft 365 folder; returns the error to record, if any.
+
+    A message is marked seen once its run is queued (or once it is filtered
+    out or too large), and the event id derives from its immutable id, so a
+    page read again after a failure starts no second run. The link moves on
+    only after the whole page is handled.
+    """
+    trigger_id = trigger["id"]
+    config = graph_mail.GraphMailConfig.model_validate(trigger["config"])
+    token = graph_mail.access_token(config, trigger_credential(trigger))
+    state = store.get_delta(trigger_id)
+    if state is None:
+        link = graph_mail.first_delta_link(config, None if config.fire_existing else current)
+        watermark: dt.datetime | None = None
+    else:
+        link, watermark = state
+    try:
+        page = graph_mail.delta_page(config, token, link)
+    except graph_mail.DeltaExpiredError:
+        # Restart from the newest message handled; the seen table absorbs the overlap.
+        link = graph_mail.first_delta_link(config, watermark or current)
+        store.set_delta(trigger_id, link, watermark)
+        page = graph_mail.delta_page(config, token, link)
+    error: str | None = None
+    limit = config.max_size_mb * 1024 * 1024
+    newest = watermark
+    fingerprints = {
+        str(m["id"]): graph_mail.message_fingerprint(str(m["id"])) for m in page.messages
+    }
+    fresh = store.unseen(trigger_id, list(fingerprints.values()))
+    for message in page.messages:
+        message_id = str(message["id"])
+        fingerprint = fingerprints[message_id]
+        received = _received(message)
+        if received is not None and (newest is None or received > newest):
+            newest = received
+        if fingerprint not in fresh:
+            continue
+        label = str(message.get("internetMessageId") or message_id[:16])
+        if not graph_mail.passes_header_filters(config, message):
+            counts["seen"] += 1
+            store.mark_seen(trigger_id, [fingerprint])
+            continue
+        try:
+            raw = graph_mail.fetch_mime(config, token, message_id, limit)
+        except egress.BodyTooLargeError:
+            error = f"Skipped message {label}: larger than {config.max_size_mb} MB"
+            counts["failed"] += 1
+            store.mark_seen(trigger_id, [fingerprint])
+            continue
+        except Exception as exc:  # noqa: BLE001 - the page is read again next tick
+            counts["failed"] += 1
+            return str(exc)
+        try:
+            parsed = email_watch.parse_message(raw)
+            attachments = email_watch.selected_attachments(config, parsed)  # type: ignore[arg-type]
+        except Exception as exc:  # noqa: BLE001 - a malformed message must not wedge the folder
+            error = f"Skipped message {label}: could not be parsed ({exc})"
+            counts["failed"] += 1
+            store.mark_seen(trigger_id, [fingerprint])
+            continue
+        if attachments is None:
+            counts["seen"] += 1
+            store.mark_seen(trigger_id, [fingerprint])
+            continue
+        try:
+            tenant = trigger["tenant_id"]
+            files = [store_file(tenant, a.name, a.content, a.media_type) for a in attachments]
+            files.append(store_file(tenant, "message.eml", raw, "message/rfc822"))
+        except Exception as exc:  # noqa: BLE001
+            counts["failed"] += 1
+            return f"Could not store message {label}: {exc}"
+        event = run_event(
+            trigger,
+            meta={
+                "files": files,
+                "email": parsed.describe(),
+                "source": {
+                    "mailbox": config.mailbox,
+                    "folder": config.folder,
+                    "message_id": label,
+                    "size": len(raw),
+                },
+            },
+            event_id=object_event_id(trigger_id, fingerprint),
+            now=current,
+        )
+        try:
+            send(event)
+        except Exception as exc:  # noqa: BLE001 - queue down: stop, retry next tick
+            counts["failed"] += 1
+            return f"Could not queue run: {exc}"
+        store.mark_seen(trigger_id, [fingerprint])
+        store.record_fire(trigger_id, at=current)
+        counts["fired"] += 1
+        try:
+            graph_mail.post_action(config, token, message_id)
+        except Exception as exc:  # noqa: BLE001 - the run started; never refire for this
+            error = f"Run started for {label}, but the post-action failed: {exc}"
+    following = page.next_link or page.delta_link
+    if following:
+        store.set_delta(trigger_id, following, newest)
+    return error
+
+
+async def poll_graph_mailbox(
+    trigger: dict[str, Any],
+    *,
+    client: inngest.Inngest | None = None,
+    now: dt.datetime | None = None,
+) -> dict[str, int]:
+    """Fire one run per new message of one Microsoft 365 trigger. Returns counts."""
+    sender = client or inngest_client
+    current = now or dt.datetime.now(dt.UTC)
+    counts = {"fired": 0, "seen": 0, "failed": 0}
+    loop = asyncio.get_running_loop()
+
+    def send(event: inngest.Event) -> Any:
+        return asyncio.run_coroutine_threadsafe(sender.send(event), loop).result(timeout=60)
+
+    try:
+        error = await asyncio.to_thread(_poll_graph_blocking, trigger, send, current, counts)
+    except Exception as exc:  # noqa: BLE001 - recorded on the trigger, retried next tick
+        error = str(exc)
+        counts["failed"] += 1
+    store.record_poll(trigger["id"], at=current, error=error, baseline=True)
+    return counts
+
+
 async def poll_all(
     client: inngest.Inngest | None = None, now: dt.datetime | None = None
 ) -> dict[str, int]:
@@ -358,7 +505,9 @@ async def poll_all(
     for trigger in store.enabled_watchers():
         totals["triggers"] += 1
         try:
-            poll = poll_mailbox if trigger["kind"] == "email_imap" else poll_trigger
+            poll = {"email_imap": poll_mailbox, "email_graph": poll_graph_mailbox}.get(
+                trigger["kind"], poll_trigger
+            )
             counts = await poll(trigger, client=client, now=now)
         except Exception:  # noqa: BLE001 - one broken trigger never blocks the rest
             logger.exception("trigger %s: poll failed", trigger.get("id"))

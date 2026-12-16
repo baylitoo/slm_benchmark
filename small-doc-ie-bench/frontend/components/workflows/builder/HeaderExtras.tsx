@@ -178,6 +178,7 @@ export function useTriggerInfo(workflow: string | null): TriggerInfo {
 const TRIGGER_ICONS: Record<string, typeof Webhook> = {
   webhook: Webhook,
   email_imap: Mail,
+  email_graph: Mail,
 };
 
 /**

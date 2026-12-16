@@ -21,7 +21,7 @@ from pydantic import BaseModel, Field, ValidationError, model_validator
 from starlette.datastructures import UploadFile
 
 from docie_bench.inngest.client import inngest_client, send_or_503
-from docie_bench.platform.workflows import email_watch
+from docie_bench.platform.workflows import email_watch, graph_mail
 from docie_bench.platform.workflows import trigger_store as store
 from docie_bench.platform.workflows.trigger_functions import (
     list_source,
@@ -49,7 +49,7 @@ SIGNATURE_TOLERANCE_SECONDS = 300
 MAX_BODY_BYTES = 50 * 1024 * 1024
 SAMPLE_SIZE = 20
 
-TriggerKind = Literal["webhook", "s3_watch", "folder_watch", "email_imap"]
+TriggerKind = Literal["webhook", "s3_watch", "folder_watch", "email_imap", "email_graph"]
 HookAuth = Literal["hmac", "api_key"]
 
 
@@ -67,12 +67,17 @@ class TriggerCreate(BaseModel):
     password: str | None = Field(
         default=None, description="email_imap only; stored encrypted, never returned."
     )
+    client_secret: str | None = Field(
+        default=None, description="email_graph only; stored encrypted, never returned."
+    )
 
     @model_validator(mode="after")
     def _valid_config(self) -> TriggerCreate:
         self.config = validate_config(self.kind, self.config)
         if self.kind == "email_imap" and not self.password:
             raise ValueError("password is required for an email_imap trigger")
+        if self.kind == "email_graph" and not self.client_secret:
+            raise ValueError("client_secret is required for an email_graph trigger")
         return self
 
 
@@ -85,12 +90,20 @@ class TriggerUpdate(BaseModel):
     input: dict[str, Any] | None = None
     secret_access_key: str | None = None
     password: str | None = None
+    client_secret: str | None = None
 
 
 class ConnectionTest(BaseModel):
-    kind: Literal["email_imap"] = "email_imap"
+    kind: Literal["email_imap", "email_graph"] = "email_imap"
     config: dict[str, Any]
-    password: str = Field(min_length=1)
+    password: str = Field(default="", description="email_imap: the mailbox password.")
+    client_secret: str = Field(default="", description="email_graph: the app's client secret.")
+
+    @model_validator(mode="after")
+    def _credential(self) -> ConnectionTest:
+        if not (self.client_secret if self.kind == "email_graph" else self.password):
+            raise ValueError("the mailbox credential is required to test the connection")
+        return self
 
 
 class TriggerWithSecret(BaseModel):
@@ -128,6 +141,8 @@ def validate_config(kind: str, config: dict[str, Any]) -> dict[str, Any]:
             mailbox = email_watch.ImapWatchConfig.model_validate(config)
             email_watch.check_mail_host(mailbox)
             return mailbox.model_dump()
+        if kind == "email_graph":
+            return graph_mail.GraphMailConfig.model_validate(config).model_dump()
     except ValidationError as exc:
         detail = exc.errors(include_url=False, include_context=False)
         raise HTTPException(status_code=422, detail=detail) from exc
@@ -136,7 +151,18 @@ def validate_config(kind: str, config: dict[str, Any]) -> dict[str, Any]:
     return {}
 
 
-_LOCATION_KEYS = ("endpoint_url", "bucket", "prefix", "path", "host", "port", "username", "folder")
+_LOCATION_KEYS = (
+    "endpoint_url",
+    "bucket",
+    "prefix",
+    "path",
+    "host",
+    "port",
+    "username",
+    "folder",
+    "tenant",
+    "mailbox",
+)
 
 
 def _location(config: dict[str, Any]) -> tuple[Any, ...]:
@@ -205,6 +231,8 @@ async def create_trigger_route(
         credential = _encrypt(payload.secret_access_key)
     elif payload.kind == "email_imap" and payload.password:
         credential = _encrypt(payload.password)
+    elif payload.kind == "email_graph" and payload.client_secret:
+        credential = _encrypt(payload.client_secret)
     try:
         view = store.create_trigger(
             tenant_id=tenant.tenant_id,
@@ -234,7 +262,9 @@ async def update_trigger_route(
 ) -> TriggerWithSecret:
     _require_manager(tenant)
     current = _get_or_404(trigger_id, tenant)
-    sent = payload.model_dump(exclude_unset=True, exclude={"secret_access_key", "password"})
+    sent = payload.model_dump(
+        exclude_unset=True, exclude={"secret_access_key", "password", "client_secret"}
+    )
     changes = {key: value for key, value in sent.items() if value is not None}
     if "config" in changes:
         changes["config"] = validate_config(current["kind"], changes["config"])
@@ -248,6 +278,8 @@ async def update_trigger_route(
         changes["credential_ciphertext"] = _encrypt(payload.secret_access_key)
     if payload.password and current["kind"] == "email_imap":
         changes["credential_ciphertext"] = _encrypt(payload.password)
+    if payload.client_secret and current["kind"] == "email_graph":
+        changes["credential_ciphertext"] = _encrypt(payload.client_secret)
     secret: str | None = None
     if current["kind"] != "webhook":
         changes.pop("auth", None)
@@ -292,6 +324,10 @@ async def test_trigger_route(trigger_id: str, tenant: TenantDependency) -> Trigg
         config = email_watch.ImapWatchConfig.model_validate(trigger["config"])
         cursor = store.get_cursor(trigger_id)
         return await _probe_mailbox(config, trigger_credential(trigger), cursor)
+    if trigger["kind"] == "email_graph":
+        graph = graph_mail.GraphMailConfig.model_validate(trigger["config"])
+        started = store.get_delta(trigger_id) is not None
+        return await _probe_graph(graph, trigger_credential(trigger), started)
     try:
         objects, truncated = await asyncio.to_thread(list_source, trigger)
     except WatchError as exc:
@@ -342,6 +378,28 @@ async def _probe_mailbox(
     return TriggerTestResult(ok=True, detail=detail, total=found["messages"], new=pending)
 
 
+async def _probe_graph(
+    config: graph_mail.GraphMailConfig, secret: str | None, started: bool
+) -> TriggerTestResult:
+    try:
+        found = await asyncio.to_thread(graph_mail.probe, config, secret)
+    except WatchError as exc:
+        return TriggerTestResult(ok=False, detail=str(exc))
+    except Exception as exc:  # noqa: BLE001 - a connection test reports, never 500s
+        return TriggerTestResult(ok=False, detail=f"Could not reach Microsoft Graph: {exc}")
+    detail = (
+        f"Signed in to {config.mailbox}. {found['folder']} holds {found['messages']} "
+        f"messages, {found['unread']} unread."
+    )
+    if not started:
+        detail += (
+            " The first poll starts a run for each message already there."
+            if config.fire_existing
+            else " The first poll starts from now, without runs for what is already there."
+        )
+    return TriggerTestResult(ok=True, detail=detail, total=found["messages"])
+
+
 @router.post("/triggers/test-connection", response_model=TriggerTestResult)
 async def test_connection_route(
     payload: ConnectionTest, tenant: TenantDependency
@@ -349,6 +407,9 @@ async def test_connection_route(
     """Sign in to a mailbox and count its messages; nothing is stored or changed."""
     _require_manager(tenant)
     checked = validate_config(payload.kind, payload.config)
+    if payload.kind == "email_graph":
+        graph = graph_mail.GraphMailConfig.model_validate(checked)
+        return await _probe_graph(graph, payload.client_secret, False)
     config = email_watch.ImapWatchConfig.model_validate(checked)
     return await _probe_mailbox(config, payload.password, None)
 

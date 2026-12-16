@@ -3,7 +3,7 @@
 
 import { request } from "./core";
 
-export type TriggerKind = "webhook" | "s3_watch" | "folder_watch" | "email_imap";
+export type TriggerKind = "webhook" | "s3_watch" | "folder_watch" | "email_imap" | "email_graph";
 export type HookAuth = "hmac" | "api_key";
 
 export interface S3WatchConfig {
@@ -21,6 +21,24 @@ export interface FolderWatchConfig {
   path: string;
   pattern?: string;
   recursive?: boolean;
+  fire_existing?: boolean;
+}
+
+/** A Microsoft 365 mailbox read through Microsoft Graph with an app registration. */
+export interface GraphMailConfig {
+  /** Directory (tenant) id, or its primary domain. */
+  tenant: string;
+  /** Application (client) id. */
+  client_id: string;
+  mailbox: string;
+  /** A well-known folder name (inbox, archive) or a folder id. */
+  folder?: string;
+  from_pattern?: string;
+  subject_pattern?: string;
+  extensions?: string[];
+  max_size_mb?: number;
+  post_action?: "none" | "mark_read" | "move";
+  move_to?: string;
   fire_existing?: boolean;
 }
 
@@ -80,11 +98,18 @@ export interface TriggerCreate {
   kind: TriggerKind;
   auth?: HookAuth;
   enabled?: boolean;
-  config?: S3WatchConfig | FolderWatchConfig | ImapWatchConfig | Record<string, never>;
+  config?:
+    | S3WatchConfig
+    | FolderWatchConfig
+    | ImapWatchConfig
+    | GraphMailConfig
+    | Record<string, never>;
   input?: Record<string, unknown>;
   secret_access_key?: string;
   /** email_imap only; stored encrypted, never returned. */
   password?: string;
+  /** email_graph only; stored encrypted, never returned. */
+  client_secret?: string;
 }
 
 export type TriggerUpdate = Partial<Omit<TriggerCreate, "kind">>;
@@ -128,10 +153,11 @@ export function testTrigger(id: string): Promise<TriggerTestResult> {
 }
 
 /** Sign in to a mailbox and count its messages, before the trigger exists. */
-export function testTriggerConnection(body: {
-  config: ImapWatchConfig;
-  password: string;
-}): Promise<TriggerTestResult> {
+export function testTriggerConnection(
+  body:
+    | { kind?: "email_imap"; config: ImapWatchConfig; password: string }
+    | { kind: "email_graph"; config: GraphMailConfig; client_secret: string },
+): Promise<TriggerTestResult> {
   return request(`${BASE}/test-connection`, {
     method: "POST",
     body: JSON.stringify({ kind: "email_imap", ...body }),
