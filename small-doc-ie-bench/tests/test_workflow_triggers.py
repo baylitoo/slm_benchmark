@@ -752,3 +752,21 @@ def test_every_stored_trigger_file_is_owned_by_the_trigger_tenant(
     assert len(stored) == 3  # webhook upload, attachment, .eml
     tenant = trigger["tenant_id"]
     assert sorted(owners) == sorted((relkey, tenant) for relkey in stored)
+
+
+@pytest.mark.parametrize(
+    ("name", "wire"),
+    [
+        ("INBOX", "INBOX"),
+        ("Factures reçues", "Factures re&AOc-ues"),
+        ("Entwürfe", "Entw&APw-rfe"),
+        ("R&D", "R&-D"),
+        ("日本語", "&ZeVnLIqe-"),
+        ("Archive/2026", "Archive/2026"),
+    ],
+)
+def test_folder_names_are_sent_in_modified_utf7(name: str, wire: str) -> None:
+    from docie_bench.platform.workflows import email_watch
+
+    assert email_watch.encode_mailbox_name(name) == wire
+    assert email_watch.quote_mailbox(name) == f'"{wire}"'
