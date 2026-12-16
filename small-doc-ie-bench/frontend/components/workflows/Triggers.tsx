@@ -29,6 +29,7 @@ import {
   testTrigger,
   testTriggerConnection,
   updateTrigger,
+  type GraphMailConfig,
   type HookAuth,
   type ImapWatchConfig,
   type TriggerCreate,
@@ -65,14 +66,16 @@ const KIND_LABEL: Record<TriggerKind, string> = {
   s3_watch: "Bucket",
   folder_watch: "Folder",
   email_imap: "Email",
+  email_graph: "Microsoft 365",
 };
 const KIND_ICON: Record<TriggerKind, typeof Webhook> = {
   webhook: Webhook,
   s3_watch: Database,
   folder_watch: FolderOpen,
   email_imap: Mail,
+  email_graph: Mail,
 };
-const KINDS: TriggerKind[] = ["webhook", "s3_watch", "folder_watch", "email_imap"];
+const KINDS: TriggerKind[] = ["webhook", "s3_watch", "folder_watch", "email_imap", "email_graph"];
 
 function relative(iso: string | null, t: (s: string) => string): string {
   if (!iso) return t("never");
@@ -89,6 +92,8 @@ export function sourceLabel(trigger: TriggerView): string {
   if (trigger.kind === "s3_watch") return `s3://${config.bucket ?? ""}/${config.prefix ?? ""}`;
   if (trigger.kind === "email_imap")
     return `${config.username ?? ""} · ${config.host ?? ""}/${config.folder ?? "INBOX"}`;
+  if (trigger.kind === "email_graph")
+    return `${config.mailbox ?? ""} · Microsoft 365/${config.folder ?? "inbox"}`;
   const pattern = config.pattern && config.pattern !== "*" ? `/${config.pattern}` : "";
   return `${config.path ?? ""}${pattern}`;
 }
@@ -216,6 +221,11 @@ export interface Draft {
   maxSizeMb: string;
   postAction: "none" | "mark_seen" | "move";
   moveTo: string;
+  graphTenant: string;
+  graphClientId: string;
+  graphSecret: string;
+  graphMailbox: string;
+  graphFolder: string;
 }
 
 export const EMPTY_DRAFT: Draft = {
@@ -247,6 +257,11 @@ export const EMPTY_DRAFT: Draft = {
   maxSizeMb: "25",
   postAction: "mark_seen",
   moveTo: "",
+  graphTenant: "",
+  graphClientId: "",
+  graphSecret: "",
+  graphMailbox: "",
+  graphFolder: "inbox",
 };
 
 const splitList = (value: string) =>
@@ -278,6 +293,31 @@ export function imapConfig(draft: Draft): ImapWatchConfig | string {
     extensions: splitList(draft.attachmentTypes),
     max_size_mb: maxSize,
     post_action: draft.postAction,
+    move_to: draft.postAction === "move" ? draft.moveTo.trim() : "",
+    fire_existing: draft.fireExisting,
+  };
+}
+
+/** Draft -> Microsoft 365 mailbox config, or an error message. */
+export function graphConfig(draft: Draft): GraphMailConfig | string {
+  if (!draft.graphTenant.trim()) return "Tenant is required.";
+  if (!draft.graphClientId.trim()) return "Application (client) ID is required.";
+  if (!draft.graphMailbox.trim()) return "Mailbox is required.";
+  const maxSize = Number(draft.maxSizeMb);
+  if (!Number.isInteger(maxSize) || maxSize < 1 || maxSize > 50)
+    return "Max size must be between 1 and 50 MB.";
+  if (draft.postAction === "move" && !draft.moveTo.trim())
+    return "Choose the folder to move messages to.";
+  return {
+    tenant: draft.graphTenant.trim(),
+    client_id: draft.graphClientId.trim(),
+    mailbox: draft.graphMailbox.trim(),
+    folder: draft.graphFolder.trim() || "inbox",
+    from_pattern: draft.fromPattern.trim(),
+    subject_pattern: draft.subjectPattern.trim(),
+    extensions: splitList(draft.attachmentTypes),
+    max_size_mb: maxSize,
+    post_action: draft.postAction === "mark_seen" ? "mark_read" : draft.postAction,
     move_to: draft.postAction === "move" ? draft.moveTo.trim() : "",
     fire_existing: draft.fireExisting,
   };
@@ -320,6 +360,12 @@ export function toPayload(draft: Draft): TriggerCreate | string {
     if (!draft.imapPassword) return "Password is required.";
     return { ...base, config, password: draft.imapPassword };
   }
+  if (draft.kind === "email_graph") {
+    const config = graphConfig(draft);
+    if (typeof config === "string") return config;
+    if (!draft.graphSecret) return "Client secret is required.";
+    return { ...base, config, client_secret: draft.graphSecret };
+  }
   if (!draft.path.trim()) return "Folder is required.";
   return {
     ...base,
@@ -354,16 +400,25 @@ function CreateDialog({
   const roots = list?.watch_roots ?? [];
 
   async function checkConnection() {
-    const config = imapConfig(draft);
-    if (typeof config === "string" || !draft.imapPassword) {
-      setError(typeof config === "string" ? config : "Password is required.");
+    const graph = draft.kind === "email_graph";
+    const config = graph ? graphConfig(draft) : imapConfig(draft);
+    const credential = graph ? draft.graphSecret : draft.imapPassword;
+    if (typeof config === "string" || !credential) {
+      const missing = graph ? "Client secret is required." : "Password is required.";
+      setError(typeof config === "string" ? config : missing);
       return;
     }
     setProbing(true);
     setError(null);
     setProbe(null);
     try {
-      setProbe(await testTriggerConnection({ config, password: draft.imapPassword }));
+      setProbe(
+        await testTriggerConnection(
+          graph
+            ? { kind: "email_graph", config: config as GraphMailConfig, client_secret: credential }
+            : { config: config as ImapWatchConfig, password: credential },
+        ),
+      );
     } catch (exc) {
       setError(exc instanceof Error ? exc.message : String(exc));
     } finally {
@@ -624,6 +679,70 @@ function CreateDialog({
                   onChange={(e) => set("imapFolder", e.target.value)}
                 />
               </Field>
+            </div>
+          </>
+        )}
+
+        {draft.kind === "email_graph" && (
+          <>
+            <p className="text-[11px] text-muted-foreground">
+              {t(
+                "Uses a Microsoft Entra app registration with the Mail.Read application permission (Mail.ReadWrite to mark as read or move).",
+              )}
+            </p>
+            <div className="grid grid-cols-2 gap-3">
+              <Field label="Tenant" htmlFor="trigger-graph-tenant" hint="Directory ID or domain.">
+                <TextInput
+                  id="trigger-graph-tenant"
+                  value={draft.graphTenant}
+                  onChange={(e) => set("graphTenant", e.target.value)}
+                  placeholder="contoso.onmicrosoft.com"
+                />
+              </Field>
+              <Field label="Application (client) ID" htmlFor="trigger-graph-client">
+                <TextInput
+                  id="trigger-graph-client"
+                  value={draft.graphClientId}
+                  onChange={(e) => set("graphClientId", e.target.value)}
+                  autoComplete="off"
+                />
+              </Field>
+              <Field label="Client secret" htmlFor="trigger-graph-secret" hint="Stored encrypted.">
+                <TextInput
+                  id="trigger-graph-secret"
+                  type="password"
+                  value={draft.graphSecret}
+                  onChange={(e) => set("graphSecret", e.target.value)}
+                  autoComplete="new-password"
+                />
+              </Field>
+              <Field label="Mailbox" htmlFor="trigger-graph-mailbox">
+                <TextInput
+                  id="trigger-graph-mailbox"
+                  value={draft.graphMailbox}
+                  onChange={(e) => set("graphMailbox", e.target.value)}
+                  placeholder="invoices@example.com"
+                  autoComplete="off"
+                />
+              </Field>
+              <Field
+                label="Folder"
+                htmlFor="trigger-graph-folder"
+                hint="inbox, archive, or a folder ID."
+              >
+                <TextInput
+                  id="trigger-graph-folder"
+                  value={draft.graphFolder}
+                  onChange={(e) => set("graphFolder", e.target.value)}
+                />
+              </Field>
+            </div>
+          </>
+        )}
+
+        {(draft.kind === "email_imap" || draft.kind === "email_graph") && (
+          <>
+            <div className="grid grid-cols-2 gap-3">
               <Field
                 label="Attachment types"
                 htmlFor="trigger-imap-types"
@@ -702,7 +821,7 @@ function CreateDialog({
         {draft.kind !== "webhook" && (
           <Checkbox
             label={
-              draft.kind === "email_imap"
+              draft.kind === "email_imap" || draft.kind === "email_graph"
                 ? "Also start runs for messages already there"
                 : "Also start runs for files already there"
             }
@@ -1035,6 +1154,7 @@ export function Triggers({ active }: { active: boolean }) {
               { value: "s3_watch", label: "Buckets" },
               { value: "folder_watch", label: "Folders" },
               { value: "email_imap", label: "Mailboxes" },
+              { value: "email_graph", label: "Microsoft 365" },
             ]}
           />
         </Toolbar>

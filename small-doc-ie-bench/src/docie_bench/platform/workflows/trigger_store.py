@@ -29,8 +29,8 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from docie_bench.storage.db import Base, isoformat, session_scope
 
-TRIGGER_KINDS = ("webhook", "s3_watch", "folder_watch", "email_imap")
-POLLED_KINDS = ("s3_watch", "folder_watch", "email_imap")
+TRIGGER_KINDS = ("webhook", "s3_watch", "folder_watch", "email_imap", "email_graph")
+POLLED_KINDS = ("s3_watch", "folder_watch", "email_imap", "email_graph")
 HOOK_PATH = "/v1/workflows/hooks/{id}"
 
 
@@ -84,6 +84,22 @@ class WorkflowTriggerCursor(Base):
     # IMAP UIDVALIDITY and UIDs are unsigned 32-bit: they overflow a signed int4.
     uidvalidity: Mapped[int] = mapped_column(BigInteger)
     last_uid: Mapped[int] = mapped_column(BigInteger)
+    updated_at: Mapped[dt.datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, onupdate=_utcnow
+    )
+
+
+class WorkflowTriggerDelta(Base):
+    """Where a Microsoft 365 mailbox trigger resumes: a Graph next/delta link."""
+
+    __tablename__ = "workflow_trigger_delta"
+
+    trigger_id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    link: Mapped[str] = mapped_column(Text)
+    # Received time of the newest message handled, to restart from if the link expires.
+    watermark: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Messages received before this never start a run (None: existing mail is processed).
+    floor: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     updated_at: Mapped[dt.datetime] = mapped_column(
         DateTime(timezone=True), default=_utcnow, onupdate=_utcnow
     )
@@ -218,6 +234,9 @@ def delete_trigger(trigger_id: str, tenant_id: str | None) -> None:
         session.execute(
             delete(WorkflowTriggerCursor).where(WorkflowTriggerCursor.trigger_id == trigger_id)
         )
+        session.execute(
+            delete(WorkflowTriggerDelta).where(WorkflowTriggerDelta.trigger_id == trigger_id)
+        )
         session.delete(row)
 
 
@@ -277,6 +296,9 @@ def forget_seen(trigger_id: str) -> None:
         session.execute(
             delete(WorkflowTriggerCursor).where(WorkflowTriggerCursor.trigger_id == trigger_id)
         )
+        session.execute(
+            delete(WorkflowTriggerDelta).where(WorkflowTriggerDelta.trigger_id == trigger_id)
+        )
 
 
 def get_cursor(trigger_id: str) -> tuple[int, int] | None:
@@ -302,6 +324,46 @@ def set_cursor(trigger_id: str, uidvalidity: int, last_uid: int) -> None:
         else:
             row.uidvalidity = uidvalidity
             row.last_uid = last_uid
+
+
+def _utc(value: dt.datetime | None) -> dt.datetime | None:
+    # SQLite returns a stored UTC time without its zone.
+    return value.replace(tzinfo=dt.UTC) if value and not value.tzinfo else value
+
+
+def get_delta(trigger_id: str) -> tuple[str, dt.datetime | None, dt.datetime | None] | None:
+    """(link, watermark, floor) of a Microsoft 365 mailbox trigger, None before its first poll."""
+    with session_scope() as session:
+        if session is None:
+            return None
+        row = session.get(WorkflowTriggerDelta, trigger_id)
+        if row is None:
+            return None
+        return row.link, _utc(row.watermark), _utc(row.floor)
+
+
+def set_delta(
+    trigger_id: str,
+    link: str,
+    watermark: dt.datetime | None,
+    *,
+    floor: dt.datetime | None = None,
+) -> None:
+    """Store the link; ``floor`` is written only with the first link."""
+    with session_scope() as session:
+        if session is None:
+            return
+        row = session.get(WorkflowTriggerDelta, trigger_id)
+        if row is None:
+            session.add(
+                WorkflowTriggerDelta(
+                    trigger_id=trigger_id, link=link, watermark=watermark, floor=floor
+                )
+            )
+        else:
+            row.link = link
+            if watermark is not None:
+                row.watermark = watermark
 
 
 def prune_seen(trigger_id: str, keep: set[str]) -> int:

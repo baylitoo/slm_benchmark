@@ -58,6 +58,7 @@ const TRIGGER_KINDS: Record<string, string> = {
   schedule: "Schedule",
   webhook: "Webhook",
   email_imap: "Email",
+  email_graph: "Microsoft 365",
   s3_watch: "Bucket",
   folder_watch: "Folder",
 };
