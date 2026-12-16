@@ -71,7 +71,8 @@ def test_refused_media_is_an_error_and_never_forwarded(served, url, reason):
 
 def test_messages_without_remote_media_are_untouched(served):
     malformed = {"role": "user", "content": [{"type": []}, {"type": {}}]}
-    messages = [*_message("data:image/png;base64,AAAA"), {"role": "user", "content": "hi"}, malformed]
+    plain = {"role": "user", "content": "hi"}
+    messages = [*_message("data:image/png;base64,AAAA"), plain, malformed]
     assert asyncio.run(media_inline.inline_remote_media(messages)) is messages
     assert served == []
 
