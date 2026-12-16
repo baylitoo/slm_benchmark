@@ -71,6 +71,14 @@ class PlacementNotReadyError(PlacementError):
     """A placement exists but its deployment is not serving yet."""
 
 
+def runtime_of_engine(engine: object) -> str | None:
+    """``ModelProfile.runtime`` for a placement row's engine label."""
+    label = str(engine or "").strip()
+    if not label:
+        return None
+    return "llamacpp" if label == "llama-server" else label
+
+
 def _resolve_style(
     placement: dict[str, object], contract: FamilyContract | None, engine: str
 ) -> str:
@@ -554,6 +562,7 @@ def resolve_store_profile(
     contract = FAMILIES.get(str(entry.get("family") or ""))
     engine = str(placement.get("engine") or "")
     return ModelProfile(
+        runtime=runtime_of_engine(engine),
         name=f"{STORE_PROFILE_PREFIX}{name}",
         # The model id sent upstream is the llama-server --alias, which is the
         # BASE store name (model_name) — NOT the record name. They are equal for

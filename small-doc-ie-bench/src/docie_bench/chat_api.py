@@ -41,6 +41,7 @@ from docie_bench.inngest.serving_api import trigger_deployment_load
 from docie_bench.llm.model_profiles import ModelProfile
 from docie_bench.llm.mojibake import fix_completion_content
 from docie_bench.openai_protocol import error_payload, openai_error, queue_stream
+from docie_bench.platform import media_inline
 from docie_bench.security import TenantContext
 from docie_bench.serving import recency
 from docie_bench.serving.placement_resolver import (
@@ -315,6 +316,11 @@ async def chat_completions(payload: ChatCompletionRequest, tenant: TenantParam) 
     # as an explicit null in the upstream request.
     forward = payload.model_dump(exclude_unset=True)
     forward["model"] = profile.model
+    if media_inline.needs_inlining(profile.runtime) and isinstance(forward.get("messages"), list):
+        try:
+            forward["messages"] = await media_inline.inline_remote_media(forward["messages"])
+        except media_inline.MediaFetchError as exc:
+            return openai_error(str(exc), status_code=400, error_type="invalid_request_error")
     url = f"{profile.base_url}/chat/completions"
     headers = {
         "Authorization": f"Bearer {profile.api_key}",
