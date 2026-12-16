@@ -1075,8 +1075,13 @@ async def run(
     model: AssistantModel,
     current: WorkflowSpec | None = None,
     kinds: list[StepKindInfo] | None = None,
+    stock: Any = None,
 ) -> AsyncIterator[Event]:
-    """Events: status*, then spec, explanation, problems (or error), usage, done."""
+    """Events: status*, then spec, explanation, problems (or error), usage, done.
+
+    ``stock`` is what the platform runs (``assistant_prefill.Inventory``);
+    read live when omitted.
+    """
     kinds = kinds if kinds is not None else prompts.catalog()
     schema = prompts.plan_schema(kinds)
     base = build_messages(request, current, kinds)
@@ -1151,6 +1156,21 @@ async def run(
             {"role": "user", "content": prompts.repair_message(feedback)},
         ]
 
+    prefilled: list[dict[str, Any]] = []
+    if best is not None and any(p.fixable == "user" for p in best.problems):
+        from docie_bench.platform.workflows import assistant_prefill
+
+        try:
+            if stock is None:
+                stock = await asyncio.to_thread(assistant_prefill.inventory)
+            prefilled = assistant_prefill.prefill(best.compiled.payload, kinds, stock)
+        except Exception:  # noqa: BLE001 - the plan stands without the fill
+            logger.warning("workflow assistant could not prefill models", exc_info=True)
+        if prefilled:
+            problems = [Problem(path="plan", message=m) for m in best.compiled.issues]
+            problems += await asyncio.to_thread(evaluate, best.compiled.payload, kinds)
+            best = _Candidate(best.compiled, problems, best.summary)
+
     final_valid = bool(best and best.compiled.payload["steps"] and not best.model_problems)
     complete = bool(final_valid and best and not best.problems)
     if best is not None and best.compiled.payload["steps"]:
@@ -1162,6 +1182,7 @@ async def run(
             "valid": final_valid,
             "complete": complete,
             "fixes": best.compiled.fixes,
+            "prefilled": prefilled,
         }
         yield "explanation", {
             "type": "explanation",

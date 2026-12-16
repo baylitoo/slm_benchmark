@@ -495,3 +495,73 @@ def test_eval_scores_cases_against_a_scripted_model() -> None:
         "extract not before agent|chat|http|deliver", "0 conditional steps, expected 2",
     ]
     assert len(assistant_eval.CASES) == 25
+
+
+# --- prefill ------------------------------------------------------------------
+
+MATCH_PLAN = {
+    "name": "Invoice and order match",
+    "summary": "Compare the invoice with its purchase order.",
+    "steps": [
+        {"id": "parse_invoice", "kind": "parse", "after": [], "params": {}},
+        {"id": "parse_order", "kind": "parse", "after": [], "params": {}},
+        {"id": "invoice_data", "kind": "extract", "after": ["parse_invoice"],
+         "params": {"schema": "invoice", "input": "{{steps.parse_invoice.output}}"}},
+        {"id": "order_data", "kind": "extract", "after": ["parse_order"],
+         "params": {"input": "{{steps.parse_order.output}}"}},
+        {"id": "match", "kind": "chat", "after": ["invoice_data", "order_data"],
+         "params": {"prompt": "Compare {{steps.invoice_data.output}} "
+                              "with {{steps.order_data.output}}"}},
+        {"id": "match_result", "kind": "extract", "after": ["match"],
+         "params": {"input": "{{steps.match.output}}"}},
+    ],
+}
+
+
+def _stock() -> Any:
+    from docie_bench.platform.workflows.assistant_prefill import Inventory
+
+    return Inventory(
+        models={
+            "chat": ["lfm3-1.7b-63aac1"],
+            "extract": ["nuextract3", "lfm3-1.7b-63aac1"],
+            "embed": [],
+        },
+        schemas=["identity_card", "invoice", "purchase_order"],
+    )
+
+
+def _run_with(stock: Any, plan: dict[str, Any] = MATCH_PLAN) -> dict[str, Any]:
+    async def collect() -> Events:
+        return [
+            e async for e in assistant.run(_request("Match invoice and order"), FakeModel(plan),
+                                           stock=stock)
+        ]
+
+    return dict(asyncio.run(collect()))
+
+
+def test_models_and_schemas_are_filled_from_what_the_platform_runs() -> None:
+    events = _run_with(_stock())
+
+    params = {s["id"]: s["params"] for s in events["spec"]["spec"]["steps"]}
+    assert params["invoice_data"]["model"] == "nuextract3"
+    assert params["order_data"]["model"] == "nuextract3"
+    assert params["order_data"]["schema"] == "purchase_order"
+    assert params["match"]["model"] == "lfm3-1.7b-63aac1"
+    filled = {(f["step"], f["param"]) for f in events["spec"]["prefilled"]}
+    assert ("order_data", "schema") in filled
+    # No schema is named like "match_result": left for the user, nothing invented.
+    todo = {(t["step"], t["param"]) for t in events["explanation"]["todo"]}
+    assert todo == {("match_result", "schema")}
+
+
+def test_nothing_is_filled_when_nothing_matching_runs() -> None:
+    from docie_bench.platform.workflows.assistant_prefill import Inventory
+
+    events = _run_with(Inventory(models={}, schemas=["identity_card"]))
+
+    assert events["spec"]["prefilled"] == []
+    todo = {(t["step"], t["param"]) for t in events["explanation"]["todo"]}
+    assert ("match", "model") in todo
+    assert ("order_data", "schema") in todo
