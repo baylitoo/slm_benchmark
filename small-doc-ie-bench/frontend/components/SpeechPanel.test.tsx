@@ -89,3 +89,63 @@ describe("recordingFilename", () => {
     expect(api.recordingFilename("audio/ogg;codecs=opus")).toBe("recording.ogg");
   });
 });
+
+describe("microphone", () => {
+  function fakeMic() {
+    const stop = vi.fn();
+    const stream = { getTracks: () => [{ stop }] } as unknown as MediaStream;
+    let resolve!: (s: MediaStream) => void;
+    const getUserMedia = vi.fn(() => new Promise<MediaStream>((r) => (resolve = r)));
+    Object.defineProperty(navigator, "mediaDevices", { value: { getUserMedia }, configurable: true });
+    class Recorder {
+      mimeType = "audio/webm";
+      ondataavailable: ((e: { data: Blob }) => void) | null = null;
+      onstop: (() => void) | null = null;
+      start = vi.fn();
+      stop = vi.fn(() => this.onstop?.());
+      constructor(public stream: MediaStream) {}
+    }
+    vi.stubGlobal("MediaRecorder", Recorder);
+    return { stop, stream, getUserMedia, grant: () => resolve(stream) };
+  }
+
+  it("asks for the microphone once even when Record is clicked twice", async () => {
+    const mic = fakeMic();
+    const user = userEvent.setup();
+    render(<SpeechPanel deployments={[SPEECH]} transcriptionNames={speechNames} />);
+
+    const record = screen.getByRole("button", { name: /Record/ });
+    await user.click(record);
+    await user.click(record);
+    mic.grant();
+
+    await waitFor(() => expect(screen.getByRole("button", { name: /Stop recording/ })).toBeInTheDocument());
+    expect(mic.getUserMedia).toHaveBeenCalledTimes(1);
+  });
+
+  it("closes the microphone when the panel is hidden", async () => {
+    const mic = fakeMic();
+    const user = userEvent.setup();
+    const { rerender } = render(<SpeechPanel deployments={[SPEECH]} transcriptionNames={speechNames} />);
+    await user.click(screen.getByRole("button", { name: /Record/ }));
+    mic.grant();
+    await waitFor(() => expect(screen.getByRole("button", { name: /Stop recording/ })).toBeInTheDocument());
+
+    rerender(<SpeechPanel active={false} deployments={[SPEECH]} transcriptionNames={speechNames} />);
+
+    await waitFor(() => expect(mic.stop).toHaveBeenCalled());
+  });
+
+  it("drops a microphone granted after the panel was hidden", async () => {
+    const mic = fakeMic();
+    const user = userEvent.setup();
+    const { rerender } = render(<SpeechPanel deployments={[SPEECH]} transcriptionNames={speechNames} />);
+    await user.click(screen.getByRole("button", { name: /Record/ }));
+    rerender(<SpeechPanel active={false} deployments={[SPEECH]} transcriptionNames={speechNames} />);
+
+    mic.grant();
+
+    await waitFor(() => expect(mic.stop).toHaveBeenCalled());
+    expect(screen.queryByRole("button", { name: /Stop recording/ })).not.toBeInTheDocument();
+  });
+});

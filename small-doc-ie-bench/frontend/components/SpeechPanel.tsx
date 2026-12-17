@@ -39,10 +39,13 @@ export function SpeechPanel({
   deployments,
   transcriptionNames,
   onNavigate,
+  active = true,
 }: {
   deployments: DeploymentRecord[];
   transcriptionNames: Set<string>;
   onNavigate?: NavigateToDeploy;
+  /** False while the panel is hidden: an open microphone is closed then. */
+  active?: boolean;
 }) {
   const { t } = useI18n();
   const names = useMemo(
@@ -65,12 +68,21 @@ export function SpeechPanel({
   const [language, setLanguage] = useState("");
   const [clip, setClip] = useState<Clip | null>(null);
   const [recording, setRecording] = useState(false);
+  const [starting, setStarting] = useState(false);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [results, setResults] = useState<Result[]>([]);
   const recorder = useRef<MediaRecorder | null>(null);
   const fileInput = useRef<HTMLInputElement | null>(null);
+
+  const acquiring = useRef(false);
+  const activeRef = useRef(active);
+  useEffect(() => {
+    activeRef.current = active;
+    if (!active) recorder.current?.stop();
+  }, [active]);
+  useEffect(() => () => recorder.current?.stop(), []);
 
   useEffect(() => () => {
     if (clip) URL.revokeObjectURL(clip.url);
@@ -82,13 +94,21 @@ export function SpeechPanel({
   }
 
   async function startRecording() {
+    if (acquiring.current || recorder.current) return;
     setError(null);
     if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
       setError(t("This browser cannot record audio. Upload a file instead."));
       return;
     }
+    acquiring.current = true;
+    setStarting(true);
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (!activeRef.current) {
+        // Hidden while the permission prompt was open: do not start capturing.
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
       const rec = new MediaRecorder(stream);
       const chunks: Blob[] = [];
       rec.ondataavailable = (e) => {
@@ -96,6 +116,7 @@ export function SpeechPanel({
       };
       rec.onstop = () => {
         stream.getTracks().forEach((track) => track.stop());
+        recorder.current = null;
         const type = rec.mimeType || "audio/webm";
         takeClip(new Blob(chunks, { type }), recordingFilename(type), "recording");
         setRecording(false);
@@ -105,12 +126,14 @@ export function SpeechPanel({
       setRecording(true);
     } catch (e) {
       setError(e instanceof Error ? e.message : t("Microphone access was refused."));
+    } finally {
+      acquiring.current = false;
+      setStarting(false);
     }
   }
 
   function stopRecording() {
     recorder.current?.stop();
-    recorder.current = null;
   }
 
   async function run() {
@@ -210,7 +233,12 @@ export function SpeechPanel({
               <T>Stop recording</T>
             </Button>
           ) : (
-            <Button type="button" variant="secondary" onClick={startRecording} disabled={busy}>
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={startRecording}
+              disabled={busy || starting}
+            >
               <Mic className="h-4 w-4" />
               <T>Record</T>
             </Button>

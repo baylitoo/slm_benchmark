@@ -241,6 +241,7 @@ export function Playground({
       </div>
       <div hidden={mode !== "speech"}>
         <SpeechPanel
+          active={active && mode === "speech"}
           deployments={deployments.data ?? []}
           transcriptionNames={transcriptionNames}
           onNavigate={onNavigate}
