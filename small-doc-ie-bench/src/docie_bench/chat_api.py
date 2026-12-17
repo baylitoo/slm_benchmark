@@ -39,7 +39,13 @@ from docie_bench.agents.api import (
     _client,
     agents_tenant_guard,
 )
-from docie_bench.audio import AudioChunk, AudioUploadError, prepare_audio, read_audio_upload
+from docie_bench.audio import (
+    AudioChunk,
+    AudioUploadError,
+    audio_length,
+    prepare_audio,
+    read_audio_upload,
+)
 from docie_bench.inngest.serving_api import trigger_deployment_load
 from docie_bench.llm.model_profiles import ModelProfile
 from docie_bench.llm.mojibake import fix_completion_content
@@ -144,6 +150,7 @@ def _record_usage_outcome(
     outcome: Any,
     api_key_id: str | None = None,
     node_id: str | None = None,
+    audio_seconds: float | None = None,
 ) -> None:
     """One usage-ledger row for a request that RESOLVED to a deployment.
 
@@ -179,6 +186,7 @@ def _record_usage_outcome(
         completion_tokens=completion_tokens,
         status=status,
         node_id=node_id,
+        audio_seconds=audio_seconds if status == "ok" else None,
     )
 
 
@@ -1643,7 +1651,13 @@ async def transcribe_chunks(
             {k: v for k, v in p.items() if k not in ("start_s", "end_s")} for p in parts
         ])
     _record_usage_outcome(
-        profile.name, "transcribe", tenant.tenant_id, started, result, tenant.api_key_id
+        profile.name,
+        "transcribe",
+        tenant.tenant_id,
+        started,
+        result,
+        tenant.api_key_id,
+        audio_seconds=audio_length(chunks),
     )
     if isinstance(result, JSONResponse):
         return result

@@ -69,7 +69,11 @@ def ensure_usage_record_table(engine: Engine) -> bool:
         # (#261, node_id) -- same ADD-COLUMN-if-missing shape as
         # ensure_batch_tables. Nullable, no rewrite. BEFORE the index loop: an
         # index on a column an older table lacks fails startup.
-        added = (("tool_calls_json", "JSON"), ("node_id", "VARCHAR(32)"))
+        added = (
+            ("tool_calls_json", "JSON"),
+            ("node_id", "VARCHAR(32)"),
+            ("audio_seconds", "FLOAT"),
+        )
         if engine.dialect.name == "postgresql":
             for column, kind in added:
                 connection.execute(
@@ -99,6 +103,7 @@ def record_usage(
     tool_calls: list[dict[str, Any]] | None = None,
     api_key_id: str | None = None,
     node_id: str | None = None,
+    audio_seconds: float | None = None,
 ) -> bool:
     """Insert one usage row. Best-effort by contract: NEVER raises.
 
@@ -127,6 +132,7 @@ def record_usage(
                     api_key_id=api_key_id,
                     tool_calls_json=tool_calls or None,
                     node_id=(node_id or None) and node_id[:32],
+                    audio_seconds=audio_seconds,
                 )
             )
         return True
@@ -179,15 +185,14 @@ def _fold_tool_calls(
             stats["latencies"].append(latency)
 
 
-UsageRow = tuple[
-    str, str, int | None, int | None, int, dt.datetime | None, list[dict[str, Any]] | None
-]
+# The trailing audio_seconds is optional so older 7-field rows still fold.
+UsageRow = tuple[Any, ...]
 
 
 def aggregate_usage(rows: list[UsageRow]) -> list[dict[str, Any]]:
     """Fold raw ``(deployment, status, prompt_tokens, completion_tokens,
-    latency_ms, created_at, tool_calls_json)`` rows into one summary entry per
-    deployment.
+    latency_ms, created_at, tool_calls_json[, audio_seconds])`` rows into one
+    summary entry per deployment.
 
     Pure (no database) so the p95/averaging math is unit-testable. Output is
     sorted by request count descending -- busiest deployment first, which is
@@ -200,15 +205,19 @@ def aggregate_usage(rows: list[UsageRow]) -> list[dict[str, Any]]:
     latencies: dict[str, list[int]] = {}
     last_used: dict[str, dt.datetime] = {}
     tool_stats: dict[str, dict[str, dict[str, Any]]] = {}
-    for (
-        deployment,
-        status,
-        prompt_tokens,
-        completion_tokens,
-        latency_ms,
-        created_at,
-        tool_calls,
-    ) in rows:
+    # deployment -> [audio seconds, processing ms] over rows with a known length
+    audio: dict[str, list[float]] = {}
+    for row in rows:
+        (
+            deployment,
+            status,
+            prompt_tokens,
+            completion_tokens,
+            latency_ms,
+            created_at,
+            tool_calls,
+        ) = row[:7]
+        audio_seconds = row[7] if len(row) > 7 else None
         entry = grouped.setdefault(
             deployment,
             {
@@ -221,8 +230,14 @@ def aggregate_usage(rows: list[UsageRow]) -> list[dict[str, Any]]:
                 "p95_latency_ms": None,
                 "last_used_at": None,
                 "tool_calls": [],
+                "audio_seconds": None,
+                "realtime_factor": None,
             },
         )
+        if audio_seconds:
+            totals = audio.setdefault(deployment, [0.0, 0.0])
+            totals[0] += float(audio_seconds)
+            totals[1] += int(latency_ms)
         entry["requests"] += 1
         if status == "error":
             entry["errors"] += 1
@@ -244,6 +259,10 @@ def aggregate_usage(rows: list[UsageRow]) -> list[dict[str, Any]]:
         grouped[deployment]["p95_latency_ms"] = percentile(values, 0.95)
     for deployment, stamp in last_used.items():
         grouped[deployment]["last_used_at"] = isoformat(stamp)
+    for deployment, (seconds, millis) in audio.items():
+        grouped[deployment]["audio_seconds"] = round(seconds, 1)
+        # Processing time per second of audio: below 1 is faster than real time.
+        grouped[deployment]["realtime_factor"] = round(millis / 1000 / seconds, 2)
     for deployment, per_tool in tool_stats.items():
         grouped[deployment]["tool_calls"] = [
             {
@@ -280,6 +299,7 @@ def usage_summary(*, tenant_id: str, window_hours: int) -> list[dict[str, Any]]:
                 UsageRecord.latency_ms,
                 UsageRecord.created_at,
                 UsageRecord.tool_calls_json,
+                UsageRecord.audio_seconds,
             )
             .where(UsageRecord.tenant_id == tenant_id)
             .where(UsageRecord.created_at >= since)
