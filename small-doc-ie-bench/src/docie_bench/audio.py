@@ -225,7 +225,7 @@ def _wav_seconds(data: bytes) -> float | None:
         with wave.open(io.BytesIO(data), "rb") as w:
             rate = w.getframerate()
             return w.getnframes() / rate if rate else None
-    except (wave.Error, EOFError):
+    except Exception:  # noqa: BLE001 - usage metadata must never fail the request
         return None
 
 

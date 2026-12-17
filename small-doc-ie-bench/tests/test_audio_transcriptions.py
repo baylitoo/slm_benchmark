@@ -342,3 +342,17 @@ def test_an_unknown_length_is_recorded_as_unknown_not_zero(api, monkeypatch) -> 
 
     assert _post(client, name="memo.mp3", body=MP3).status_code == 200
     assert rows[-1]["audio_seconds"] is None
+
+
+def test_a_malformed_wav_header_is_an_unknown_length_not_an_error(api, monkeypatch) -> None:
+    import struct
+
+    client, _ = api
+    rows: list[dict[str, object]] = []
+    monkeypatch.setattr(
+        "docie_bench.chat_api.usage_store.record_usage", lambda **kw: rows.append(kw)
+    )
+    body = b"RIFF" + struct.pack("<I", 36) + b"WAVEJUNK" + struct.pack("<I", 0xFFFFFFFF)
+
+    assert _post(client, body=body).status_code == 200
+    assert rows[-1]["audio_seconds"] is None
