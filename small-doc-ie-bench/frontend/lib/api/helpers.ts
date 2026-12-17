@@ -31,7 +31,8 @@ export type DeployedModelType =
   | "embedding"
   | "reranker"
   | "decision"
-  | "transcription";
+  | "transcription"
+  | "voice";
 
 /**
  * The store model a deployment serves. A node-placed record has a minted name
@@ -58,9 +59,11 @@ export function deploymentModelType(
   rerankerNames?: Set<string>,
   decisionNames?: Set<string>,
   transcriptionNames?: Set<string>,
+  voiceNames?: Set<string>,
 ): DeployedModelType {
   if (r.spec?.launch?.runtime === "encoder") return "encoder";
   if (deploymentServesAny(r, transcriptionNames)) return "transcription";
+  if (deploymentServesAny(r, voiceNames)) return "voice";
   if (r.spec?.launch?.runtime === "dense_embedding") return "embedding";
   if (deploymentServesAny(r, decisionNames)) return "decision";
   if (deploymentServesAny(r, embeddingNames)) return "embedding";
@@ -85,6 +88,17 @@ export function embeddingDeploymentNames(
     (store ?? [])
       .filter((e) => e.family && embeddingFamilies.has(e.family))
       .map((e) => e.name),
+  );
+}
+
+/** Deployment names of text-to-speech models (family flagged `speech`). */
+export function voiceDeploymentNames(
+  store: StoreEntry[] | null | undefined,
+  families: ModelFamily[] | null | undefined,
+): Set<string> {
+  const voice = new Set((families ?? []).filter((f) => f.speech).map((f) => f.name));
+  return new Set(
+    (store ?? []).filter((e) => e.family && voice.has(e.family)).map((e) => e.name),
   );
 }
 

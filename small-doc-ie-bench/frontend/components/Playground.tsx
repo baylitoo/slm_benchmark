@@ -48,6 +48,7 @@ import {
   getFamilies,
   selectableDeployments,
   transcriptionDeploymentNames,
+  voiceDeploymentNames,
   isLiveDeployment,
   fileToBase64,
   renderDocument,
@@ -101,6 +102,7 @@ import { ToolCallItem } from "./ToolCallTrace";
 import { JsonView } from "./JsonView";
 import { RoutingSummary } from "./RoutingSummary";
 import { SpeechPanel } from "./SpeechPanel";
+import { VoicePanel } from "./VoicePanel";
 
 type PlaygroundMode = "chat" | "arena" | "embedrerank" | "decide" | "speech";
 
@@ -152,6 +154,10 @@ export function Playground({
     () => transcriptionDeploymentNames(store.data, families.data),
     [store.data, families.data],
   );
+  const voiceNames = useMemo(
+    () => voiceDeploymentNames(store.data, families.data),
+    [store.data, families.data],
+  );
   const selectable = useMemo(
     () =>
       selectableDeployments(deployments.data ?? []).filter(
@@ -163,9 +169,11 @@ export function Playground({
           // Decision models only answer /v1/systemone (Decide mode).
           !deploymentServesAny(d, decisionNames) &&
           // Speech models only answer /v1/audio/transcriptions.
-          !deploymentServesAny(d, transcriptionNames),
+          !deploymentServesAny(d, transcriptionNames) &&
+          // Voice models only answer /v1/audio/speech.
+          !deploymentServesAny(d, voiceNames),
       ),
-    [deployments.data, embeddingNames, structuringNames, decisionNames, transcriptionNames],
+    [deployments.data, embeddingNames, structuringNames, decisionNames, transcriptionNames, voiceNames],
   );
 
   return (
@@ -180,7 +188,7 @@ export function Playground({
               : mode === "decide"
                 ? "Score your own options about a text with a decision model: choices, levels, yes/no."
                 : mode === "speech"
-                  ? "Record or upload audio and read back what a speech-to-text model hears."
+                  ? "Turn speech into text, or text into speech."
                   : "Compute embeddings or rerank documents with your deployed models (RAG-ready)."
         }
         actions={
@@ -253,6 +261,7 @@ export function Playground({
             setMode("chat");
           }}
         />
+        <VoicePanel deployments={deployments.data ?? []} voiceNames={voiceNames} />
       </div>
     </div>
   );

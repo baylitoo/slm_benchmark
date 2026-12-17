@@ -9,6 +9,7 @@ import {
   embeddingDeploymentNames,
   rerankerDeploymentNames,
   transcriptionDeploymentNames,
+  voiceDeploymentNames,
   type StoreEntry,
   type DeploymentRecord,
 } from "@/lib/api";
@@ -68,6 +69,10 @@ export function Deploy({
   );
   const transcriptionNames = useMemo(
     () => transcriptionDeploymentNames(store.data, families.data),
+    [store.data, families.data],
+  );
+  const voiceNames = useMemo(
+    () => voiceDeploymentNames(store.data, families.data),
     [store.data, families.data],
   );
 
@@ -139,6 +144,7 @@ export function Deploy({
           embeddingNames={embeddingNames}
           rerankerNames={rerankerNames}
           transcriptionNames={transcriptionNames}
+          voiceNames={voiceNames}
           store={store}
           initialFilter={filterQuery}
         />

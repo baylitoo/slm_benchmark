@@ -280,6 +280,8 @@ export interface ModelFamily {
   dense_embedding?: boolean;
   /** Speech-to-text only: answers /v1/audio/transcriptions, never chat. */
   transcription?: boolean;
+  /** Text-to-speech only: answers /v1/audio/speech, never chat. */
+  speech?: boolean;
   /** True for analyzer (encoder) families — served by the encoder runtime. */
   analyzer?: boolean;
   /** The analyzer library for an analyzer family (e.g. "gliner" | "gliner2"). */

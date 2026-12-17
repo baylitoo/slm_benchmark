@@ -808,7 +808,7 @@ def chat_capable(family_name: str | None, name: str) -> bool:
         return not re.search(r"embed|rerank|colbert|gliner|ocr", name, re.IGNORECASE)
     if (
         family.embedding or family.reranker or family.decision or family.analyzer
-        or family.transcription
+        or family.transcription or family.speech
         or family.multi_vector or family.dense_embedding
     ):
         return False
