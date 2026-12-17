@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import shutil
 import subprocess
+from dataclasses import replace
 from pathlib import Path
 
 import httpx
@@ -148,3 +149,25 @@ def test_a_long_recording_becomes_timed_segments(api, monkeypatch, tmp_path: Pat
     assert [round(p["start_s"]) for p in pages] == [0, 25, 50]
     assert round(pages[-1]["end_s"]) == 65
     assert pages[1]["markdown"].startswith("**00:25–00:50**")
+
+
+def test_speech_models_on_other_nodes_are_found(monkeypatch) -> None:
+    from docie_bench.serving import profile_resolver
+
+    monkeypatch.setattr(profile_resolver, "_default_live_deployments", lambda: [])
+    monkeypatch.setattr(
+        profile_resolver,
+        "_profiles_on_other_nodes",
+        lambda known, yaml: {
+            "cohere-transcribe-nano-9f": replace(STT, model="cohere-transcribe-nano"),
+            "lfm2.5-350m-1a": replace(STT, model="lfm2.5-350m"),
+        },
+    )
+    monkeypatch.setattr(
+        profile_resolver,
+        "_store_family",
+        lambda key: "transcription" if key == "cohere-transcribe-nano" else None,
+    )
+    monkeypatch.setattr(profile_resolver, "_catalog_family", lambda key: None)
+
+    assert parse_api.speech_deployments() == ["cohere-transcribe-nano-9f"]

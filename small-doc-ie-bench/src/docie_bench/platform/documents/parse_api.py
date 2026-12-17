@@ -94,18 +94,26 @@ def is_audio_upload(file: UploadFile) -> bool:
 
 
 def speech_deployments() -> list[str]:
-    """Deployments of a transcription-family model, live or loadable."""
+    """Deployments of a transcription-family model across the fleet: this
+    node's file, plus the routable placements other nodes publish."""
     from docie_bench.serving.model_store import FAMILIES
     from docie_bench.serving.profile_resolver import (
         _catalog_family,
         _default_live_deployments,
+        _profiles_on_other_nodes,
         _store_family,
     )
 
+    candidates: list[tuple[str, str | None]] = [
+        (record.spec.name, getattr(record.spec.launch, "alias", None))
+        for record in _default_live_deployments()
+    ]
+    known = {name for name, _ in candidates}
+    candidates += [
+        (name, profile.model) for name, profile in _profiles_on_other_nodes(known, {}).items()
+    ]
     names = []
-    for record in _default_live_deployments():
-        name = record.spec.name
-        alias = getattr(record.spec.launch, "alias", None)
+    for name, alias in candidates:
         family = None
         for key in (name, alias):
             if key and (family := _store_family(key) or _catalog_family(key)):
