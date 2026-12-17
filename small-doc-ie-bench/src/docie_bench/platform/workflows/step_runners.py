@@ -299,6 +299,25 @@ def is_document_ref(value: Any) -> bool:
     return False
 
 
+def _audio_named(doc: Document) -> Document:
+    """Give an audio file the suffix the transcription endpoint checks: a
+    name derived from a MIME type (a ``data:`` URI) can be ``document`` or
+    ``document.weba``."""
+    from docie_bench.audio import _MIME_ALIASES, AUDIO_MIME_BY_SUFFIX
+
+    leaf = doc.filename.rsplit("/", 1)[-1]
+    suffix = "." + leaf.rsplit(".", 1)[-1].lower() if "." in leaf else ""
+    if suffix in AUDIO_MIME_BY_SUFFIX:
+        return doc
+    mime = doc.content_type.split(";")[0].strip().lower()
+    mime = _MIME_ALIASES.get(mime, mime)
+    for known, known_mime in AUDIO_MIME_BY_SUFFIX.items():
+        if known_mime == mime:
+            stem = leaf.rsplit(".", 1)[0] if "." in leaf else leaf
+            return Document(f"{stem or 'audio'}{known}", doc.content, mime)
+    return doc
+
+
 def _filename_for(name: str, content_type: str) -> str:
     leaf = name.rsplit("/", 1)[-1]
     if "." in leaf:
@@ -732,7 +751,7 @@ def build_runners(
         audio = params.get("audio")
         if audio in (None, ""):
             raise StepError("transcribe step needs an 'audio' file")
-        doc = await load_document(audio, client_factory, fetch, tenant_id=tenant_id)
+        doc = _audio_named(await load_document(audio, client_factory, fetch, tenant_id=tenant_id))
         language = str(params.get("language") or "auto").strip().lower()
         form = {"model": model}
         if language != "auto":

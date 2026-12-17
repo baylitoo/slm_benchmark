@@ -54,7 +54,8 @@ def inventory() -> Inventory:
         records = []
     for record in records:
         name = record.spec.name
-        family = FAMILIES.get(assistant._family_of(name) or "")
+        alias = getattr(record.spec.launch, "alias", None)
+        family = FAMILIES.get(assistant._family_of(name, alias) or "")
         if family is None:
             continue
         if family.transcription:

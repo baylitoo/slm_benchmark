@@ -655,3 +655,33 @@ def test_transcribe_waits_for_a_cold_speech_deployment(monkeypatch: pytest.Monke
     assert run.status == "succeeded", run.steps[0].error
     assert run.steps[0].output["text"] == "Bonjour"
     assert waits == [4.0]
+
+
+@pytest.mark.parametrize(
+    ("mime", "suffix"),
+    [
+        ("audio/wav", ".wav"),
+        ("audio/webm", ".webm"),
+        ("audio/x-m4a", ".m4a"),
+        ("audio/mpeg", ".mp3"),
+    ],
+)
+def test_transcribe_names_a_data_uri_with_a_suffix_the_endpoint_accepts(
+    mime: str, suffix: str
+) -> None:
+    names: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        names.extend(re.findall(rb'filename="([^"]+)"', request.content))
+        return httpx.Response(200, json={"text": "ok"})
+
+    uri = f"data:{mime};base64," + base64.b64encode(b"\x00\x01").decode()
+    spec = WorkflowSpec.model_validate(
+        {"name": "x", "steps": [{"id": "t", "kind": "transcribe", "params": {
+            "model": "cohere-transcribe-nano", "audio": uri,
+        }}]}
+    )
+    run = asyncio.run(execute(spec, {}, _speech(handler)))
+
+    assert run.status == "succeeded", run.steps[0].error
+    assert names[0].decode().endswith(suffix)

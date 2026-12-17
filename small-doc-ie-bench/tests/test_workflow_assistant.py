@@ -297,7 +297,7 @@ def deployments(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
         "lfm2.5-350m": "lfm2", "lfm3-1.7b": "lfm3",
     }
     monkeypatch.setattr(assistant, "_live_records", lambda: records)
-    monkeypatch.setattr(assistant, "_family_of", lambda name: families.get(name))
+    monkeypatch.setattr(assistant, "_family_of", lambda name, alias=None: families.get(name))
     monkeypatch.delenv(assistant.MODEL_ENV, raising=False)
     return records
 
@@ -601,3 +601,32 @@ def test_a_transcribe_step_stays_empty_without_a_speech_model() -> None:
 
     todo = {(t["step"], t["param"]) for t in events["explanation"]["todo"]}
     assert ("transcript", "model") in todo
+
+
+def test_a_minted_speech_deployment_is_found_through_its_served_model(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from types import SimpleNamespace
+
+    from docie_bench.platform.workflows import assistant_prefill
+    from docie_bench.serving import profile_resolver
+
+    def record(name: str, alias: str) -> Any:
+        return SimpleNamespace(
+            spec=SimpleNamespace(name=name, launch=SimpleNamespace(alias=alias, model=alias,
+                                                                   context_length=4096))
+        )
+
+    families = {"cohere-transcribe-nano": "transcription", "lfm3-1.7b": "lfm3"}
+    monkeypatch.setattr(profile_resolver, "_store_family", families.get)
+    monkeypatch.setattr(profile_resolver, "_catalog_family", lambda name: None)
+    monkeypatch.setattr(assistant, "_live_records", lambda: [
+        record("cohere-transcribe-nano-a1b2c3", "cohere-transcribe-nano"),
+        record("lfm3-1.7b-63aac1", "lfm3-1.7b"),
+    ])
+
+    stock = assistant_prefill.inventory()
+
+    assert stock.models["transcribe"] == ["cohere-transcribe-nano-a1b2c3"]
+    assert "cohere-transcribe-nano-a1b2c3" not in stock.models["chat"]
+    assert stock.models["chat"] == ["lfm3-1.7b-63aac1"]
