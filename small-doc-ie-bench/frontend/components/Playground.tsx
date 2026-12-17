@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  AudioLines,
   Boxes,
   FileText,
   Fingerprint,
@@ -99,8 +100,9 @@ import { SchemaBuilderSheet } from "./SchemaBuilderSheet";
 import { ToolCallItem } from "./ToolCallTrace";
 import { JsonView } from "./JsonView";
 import { RoutingSummary } from "./RoutingSummary";
+import { SpeechPanel } from "./SpeechPanel";
 
-type PlaygroundMode = "chat" | "arena" | "embedrerank" | "decide";
+type PlaygroundMode = "chat" | "arena" | "embedrerank" | "decide" | "speech";
 
 // Deep-link callback threaded from AppShell so first-run empty states can send
 // the user straight to Models to deploy a model. Optional everywhere: when it
@@ -175,7 +177,9 @@ export function Playground({
               ? "Send one prompt to two deployments side by side and compare their answers."
               : mode === "decide"
                 ? "Score your own options about a text with a decision model: choices, levels, yes/no."
-                : "Compute embeddings or rerank documents with your deployed models (RAG-ready)."
+                : mode === "speech"
+                  ? "Record or upload audio and read back what a speech-to-text model hears."
+                  : "Compute embeddings or rerank documents with your deployed models (RAG-ready)."
         }
         actions={
           <div className="inline-flex rounded-lg border border-border bg-muted p-0.5 text-sm">
@@ -185,6 +189,7 @@ export function Playground({
                 ["arena", "Arena", Swords],
                 ["embedrerank", "Embed/Rerank", Fingerprint],
                 ["decide", "Decide", Scale],
+                ["speech", "Speech", AudioLines],
               ] as [PlaygroundMode, string, typeof Sparkles][]
             ).map(([m, label, Icon]) => (
               <button
@@ -231,6 +236,14 @@ export function Playground({
         <DecidePanel
           deployments={deployments.data ?? []}
           decisionNames={decisionNames}
+          onNavigate={onNavigate}
+        />
+      </div>
+      <div hidden={mode !== "speech"}>
+        <SpeechPanel
+          active={active && mode === "speech"}
+          deployments={deployments.data ?? []}
+          transcriptionNames={transcriptionNames}
           onNavigate={onNavigate}
         />
       </div>
