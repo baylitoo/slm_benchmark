@@ -64,6 +64,7 @@ import {
   Fingerprint as PhFingerprint,
   Microphone as PhMicrophone,
   Waveform as PhWaveform,
+  SpeakerHigh as PhSpeakerHigh,
   Flame as PhFlame,
   Flask as PhFlask,
   FloppyDisk as PhFloppyDisk,
@@ -221,6 +222,7 @@ export const FileX2 = wrap(PhFileX, "FileX2");
 export const Fingerprint = wrap(PhFingerprint, "Fingerprint");
 export const Mic = wrap(PhMicrophone, "Mic");
 export const AudioLines = wrap(PhWaveform, "AudioLines");
+export const Volume2 = wrap(PhSpeakerHigh, "Volume2");
 export const Flame = wrap(PhFlame, "Flame");
 export const FlaskConical = wrap(PhFlask, "FlaskConical");
 export const FolderOpen = wrap(PhFolderOpen, "FolderOpen");

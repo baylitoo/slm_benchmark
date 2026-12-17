@@ -227,6 +227,10 @@ export interface StoreEntry {
   reranker?: boolean;
   /** True for decision-model families (served via /v1/systemone). */
   decision?: boolean;
+  /** True for speech-to-text families (served via /v1/audio/transcriptions). */
+  transcription?: boolean;
+  /** True for text-to-speech families (served via /v1/audio/speech). */
+  speech?: boolean;
   /** True for analyzer (encoder) families (served by the encoder runtime). */
   analyzer?: boolean;
   /** Backends that can serve THIS model faithfully — the runtime picker source. */
@@ -280,6 +284,8 @@ export interface ModelFamily {
   dense_embedding?: boolean;
   /** Speech-to-text only: answers /v1/audio/transcriptions, never chat. */
   transcription?: boolean;
+  /** Text-to-speech only: answers /v1/audio/speech, never chat. */
+  speech?: boolean;
   /** True for analyzer (encoder) families — served by the encoder runtime. */
   analyzer?: boolean;
   /** The analyzer library for an analyzer family (e.g. "gliner" | "gliner2"). */

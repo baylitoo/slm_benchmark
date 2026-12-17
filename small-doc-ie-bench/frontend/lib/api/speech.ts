@@ -28,6 +28,66 @@ export const TRANSCRIPTION_LANGUAGES: [string, string][] = [
   ["zh", "Chinese"],
 ];
 
+/** Languages LFM3-Audio speaks (the first of the speech family); "" = English. */
+export const SPEECH_LANGUAGES: [string, string][] = [
+  ["fr", "French"],
+  ["en", "English"],
+  ["nl", "Dutch"],
+  ["de", "German"],
+  ["es", "Spanish"],
+  ["it", "Italian"],
+  ["pt", "Portuguese"],
+  ["pl", "Polish"],
+  ["sv", "Swedish"],
+  ["da", "Danish"],
+  ["fi", "Finnish"],
+  ["el", "Greek"],
+  ["tr", "Turkish"],
+  ["ar", "Arabic"],
+  ["he", "Hebrew"],
+  ["ja", "Japanese"],
+  ["ko", "Korean"],
+  ["zh", "Chinese"],
+];
+
+/** Text to speech through POST /v1/audio/speech; resolves to a WAV blob. */
+export async function speak(
+  model: string,
+  input: string,
+  options: { voice?: string; language?: string } = {},
+): Promise<Blob> {
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE}/v1/audio/speech`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...authHeader() },
+      body: JSON.stringify({
+        model,
+        input,
+        response_format: "wav",
+        ...(options.voice ? { voice: options.voice } : {}),
+        ...(options.language ? { language: options.language } : {}),
+      }),
+    });
+  } catch (e) {
+    throw new ApiUnavailable(0, e instanceof Error ? e.message : "Network error");
+  }
+  if (res.ok && res.status !== 202) return res.blob();
+  const body = await readBody(res);
+  if (res.status === 202 && body && typeof body === "object") {
+    const loading = body as { status?: string; deployment?: string; eta_seconds?: number };
+    if (loading.status === "loading") {
+      throw new ModelLoading(loading.deployment ?? model, loading.eta_seconds ?? 0);
+    }
+  }
+  if (res.status === 401) throw unauthorizedError(body);
+  const err =
+    body && typeof body === "object" && "error" in body
+      ? (body as { error?: { message?: string } }).error
+      : undefined;
+  throw new ApiError(res.status, err?.message ?? detailOf(body, `Request failed (HTTP ${res.status})`));
+}
+
 /** A file name whose suffix matches what the browser recorded. */
 export function recordingFilename(mimeType: string): string {
   const type = mimeType.split(";")[0].trim().toLowerCase();

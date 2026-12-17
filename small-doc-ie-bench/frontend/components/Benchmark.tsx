@@ -22,7 +22,7 @@ import {
   getStore,
   modelPickerOptions,
   selectableDeployments,
-  withoutDecisionModels,
+  withoutNonChatModels,
   listSchemas,
   listModelProfiles,
   createPipelineProfile,
@@ -105,7 +105,7 @@ export function Benchmark({ view = "run" }: { view?: string }) {
   const modelPicker = useMemo(
     () =>
       modelPickerOptions(
-        withoutDecisionModels(selectableDeployments(deployments.data ?? []), store.data),
+        withoutNonChatModels(selectableDeployments(deployments.data ?? []), store.data),
       ),
     [deployments.data, store.data],
   );

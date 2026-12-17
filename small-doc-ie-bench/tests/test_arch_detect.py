@@ -130,7 +130,7 @@ def test_lfm3_variants_resolve_by_projector_and_tags() -> None:
         tags=("audio", "any-to-any"),
         pipeline_tag="any-to-any",
     )
-    assert (audio.verdict, audio.family) == ("unsupported", None)
+    assert (audio.verdict, audio.family) == ("supported", "speech")
 
 
 def test_qwen35_nuextract3_confirmed_by_base_model_lineage() -> None:

@@ -7,10 +7,13 @@ import { PageHeader } from "@/components/patterns/PageHeader";
 import {
   deploymentModelType,
   getDeployments,
+  getStore,
   modelPickerOptions,
   selectableDeployments,
+  withoutNonChatModels,
   type DeploymentRecord,
 } from "@/lib/api";
+import { useAsync } from "@/lib/useAsync";
 import { usePolling } from "@/lib/usePolling";
 import { cn } from "@/lib/cn";
 import { ComparePanel } from "./transform/ComparePanel";
@@ -28,14 +31,15 @@ const TABS = [
 export function Transform({ active }: { active: boolean }) {
   const [tab, setTab] = useState<Tab>("summarize");
   const deployments = usePolling<DeploymentRecord[]>(getDeployments, 15000, active);
+  const store = useAsync("store", getStore);
   const options = useMemo(
     () =>
       modelPickerOptions(
-        selectableDeployments(deployments.data ?? []).filter(
+        withoutNonChatModels(selectableDeployments(deployments.data ?? []), store.data).filter(
           (r) => deploymentModelType(r) === "chat",
         ),
       ),
-    [deployments.data],
+    [deployments.data, store.data],
   );
   return (
     <div>
