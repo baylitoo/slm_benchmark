@@ -107,7 +107,7 @@ def test_auto_backend_reads_the_snapshot_config(tmp_path: Path) -> None:
         json.dumps({"architectures": ["DebertaV2ForSequenceClassification"]}), encoding="utf-8"
     )
     assert classifier_kind_from_config(str(tmp_path)) == "classifier"
-    with pytest.raises(ValueError, match="classifier, or gliclass"):
+    with pytest.raises(ValueError, match="gliclass, or nli"):
         build_backend("lfm2.5-350m", "bogus")
 
 

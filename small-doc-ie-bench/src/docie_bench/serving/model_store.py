@@ -615,6 +615,17 @@ FAMILIES: dict[str, FamilyContract] = {
         encoder_backend="gliclass",
         ollama_faithful=False,
     ),
+    # NLI zero-shot classifiers (mDeBERTa / XLM-R xnli, mnli): any label set,
+    # scored as entailment through the transformers pipeline.
+    "encoder_nli": FamilyContract(
+        name="encoder_nli",
+        template_delivery=TemplateDelivery.OPENAI_JSON_SCHEMA,
+        response_format_style="none",
+        prompt_profile="strict_extraction_v1",
+        analyzer=True,
+        encoder_backend="nli",
+        ollama_faithful=False,
+    ),
     # Transformers / AutoModel LAST-RESORT family. A safetensors snapshot served
     # by the TRANSFORMERS runtime when no GGUF exists (or llama.cpp can't load
     # the arch). Chat + vision are handled generically by the repo's own chat

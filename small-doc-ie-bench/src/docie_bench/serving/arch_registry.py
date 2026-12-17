@@ -319,14 +319,25 @@ def _text_classifier_backend(signals: RepoSignals, *, has_gguf: bool) -> str | N
         return "gliclass"
     if _reranker_confidence(signals) is not None or _multi_vector_confidence(signals):
         return None
-    if any(a.endswith("ForSequenceClassification") for a in signals.architectures):
+    has_head = any(a.endswith("ForSequenceClassification") for a in signals.architectures)
+    # NLI checkpoints (*-xnli, *-mnli) carry the same head but score any label
+    # set; the Hub marks them zero-shot-classification.
+    if signals.pipeline_tag == "zero-shot-classification" and (
+        has_head or signals.arch in ENCODER_ARCHS
+    ):
+        return "nli"
+    if has_head:
         return "classifier"
     if signals.arch in ENCODER_ARCHS and signals.pipeline_tag == "text-classification":
         return "classifier"
     return None
 
 
-TEXT_CLASSIFIER_FAMILIES = {"classifier": "encoder_classifier", "gliclass": "encoder_gliclass"}
+TEXT_CLASSIFIER_FAMILIES = {
+    "classifier": "encoder_classifier",
+    "gliclass": "encoder_gliclass",
+    "nli": "encoder_nli",
+}
 
 
 def _decision_confidence(signals: RepoSignals) -> Confidence | None:

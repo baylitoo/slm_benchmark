@@ -16,7 +16,7 @@ external platform rely on):
   payload is mirrored under the top-level ``docie_encoder`` key so callers can
   skip content parsing.
 
-  A text-classifier backend (``classifier`` / ``gliclass``) answers instead
+  A text-classifier backend (``classifier`` / ``gliclass`` / ``nli``) answers instead
   with ``{"classification": [{"label": "MALICIOUS", "score": 0.98}, ...]}``,
   sorted by score; zero-shot classifiers require ``labels``. Past the model
   window each label keeps its highest score across chunks, so threshold the
@@ -589,6 +589,7 @@ def build_backend(model_id: str, kind: str = "auto") -> Any:
     """
     from docie_bench.encoders.classification import (
         GliclassBackend,
+        NliBackend,
         SequenceClassificationBackend,
         classifier_kind_from_config,
         classifier_kind_from_id,
@@ -614,6 +615,8 @@ def build_backend(model_id: str, kind: str = "auto") -> Any:
         return SequenceClassificationBackend(model_id)
     if normalized == "gliclass":
         return GliclassBackend(model_id)
+    if normalized == "nli":
+        return NliBackend(model_id)
     if normalized == "gliformer":
         return GliformerBackend(model_id)
     if normalized == "gliner2":
@@ -622,7 +625,7 @@ def build_backend(model_id: str, kind: str = "auto") -> Any:
         return GlinerBackend(model_id)
     raise ValueError(
         f"unknown encoder backend {kind!r} "
-        "(expected auto, gliner, gliner2, gliformer, classifier, or gliclass)"
+        "(expected auto, gliner, gliner2, gliformer, classifier, gliclass, or nli)"
     )
 
 

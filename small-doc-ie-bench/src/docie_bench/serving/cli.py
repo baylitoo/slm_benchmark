@@ -481,10 +481,11 @@ def create_app(
         backend: str = typer.Option(
             "auto",
             help=(
-                "auto | gliner | gliner2 | gliformer | classifier | gliclass. auto picks "
+                "auto | gliner | gliner2 | gliformer | classifier | gliclass | nli. auto picks "
                 "from the model id and, for a local snapshot, its config.json. classifier "
                 "serves a *ForSequenceClassification checkpoint (Prompt Guard 2, "
-                "prompt-injection DeBERTa); gliclass a GLiClass zero-shot classifier."
+                "prompt-injection DeBERTa); gliclass a GLiClass zero-shot classifier; "
+                "nli an NLI (xnli/mnli) zero-shot classifier."
             ),
         ),
         threshold: float = typer.Option(0.5, min=0.0, max=1.0, help="Default min confidence."),

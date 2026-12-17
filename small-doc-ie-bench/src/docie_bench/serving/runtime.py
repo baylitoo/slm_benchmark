@@ -1083,7 +1083,7 @@ class EncoderRuntime(RuntimeAdapter):
         # one of the GLiNER libraries (the server auto-picks gliner2 by id).
         backend = _encoder_backend_arg(spec.extra_args)
         missing: str | None = None
-        if backend in {"classifier", "sequence_classification"}:
+        if backend in {"classifier", "sequence_classification", "nli"}:
             if importlib.util.find_spec("transformers") is None:
                 missing = (
                     "transformers is not installed on the serving node "

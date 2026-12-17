@@ -9,6 +9,9 @@ returns ``[{"label": str, "score": float}, ...]`` sorted by score:
   ignored; every head label is scored.
 * :class:`GliclassBackend` — GLiClass zero-shot classifiers, which score the
   labels the caller sends.
+* :class:`NliBackend` — NLI checkpoints (``*-xnli`` / ``*-mnli``) through the
+  transformers zero-shot pipeline: each label is scored as the entailment of a
+  hypothesis built from it.
 
 Inputs longer than the model's window are scored chunk by chunk and each label
 keeps its highest score, so a payload placed after token 512 is still read. On a
@@ -178,8 +181,67 @@ class GliclassBackend:
         )
 
 
+class NliBackend:
+    """Zero-shot classification by an NLI model (lazy transformers import).
+
+    Labels are scored independently (``multi_label``): each score is the
+    entailment probability of ``hypothesis_template`` filled with the label.
+    """
+
+    zero_shot = True
+    # The hypothesis is paired with every chunk: reserve room for it.
+    _TEMPLATE_RESERVE = 8
+
+    def __init__(self, model_id: str, *, classifier: Any = None) -> None:
+        self.model_id = model_id
+        if classifier is None:
+            try:
+                from transformers import pipeline
+            except ImportError as exc:  # pragma: no cover - environment-dependent
+                raise RuntimeError(
+                    "the NLI encoder backend requires transformers "
+                    "(shipped in the 'encoders' extra): pip install 'small-doc-ie-bench[encoders]'"
+                ) from exc
+            classifier = pipeline("zero-shot-classification", model=model_id)
+        self._classifier = classifier
+        window = model_input_window(getattr(classifier, "model", None))
+        self.input_window = max(
+            1, (window or DEFAULT_CLASSIFIER_WINDOW_TOKENS) - _SPECIAL_TOKENS_RESERVE
+        )
+        self.count_tokens = _count_tokens_with(getattr(classifier, "tokenizer", None))
+
+    def score_labels(
+        self, text: str, labels: list[str] | None, threshold: float
+    ) -> list[dict[str, Any]]:
+        del threshold  # every label is reported; callers threshold
+        if not labels:
+            raise ValueError("a zero-shot classifier needs 'labels' to score")
+        longest = max(self.count_tokens(label) for label in labels)
+        budget = max(1, self.input_window - longest - self._TEMPLATE_RESERVE)
+        per_chunk: list[list[dict[str, Any]]] = []
+        for chunk in chunks_for_window(text, self.count_tokens, budget):
+            raw = self._classifier(chunk, candidate_labels=labels, multi_label=True)
+            result = raw[0] if isinstance(raw, list) else raw
+            per_chunk.append(
+                [
+                    {"label": str(label), "score": float(score)}
+                    for label, score in zip(
+                        result.get("labels", []), result.get("scores", []), strict=False
+                    )
+                ]
+            )
+        return max_scores(per_chunk)
+
+
+def _is_nli_config(config: dict[str, Any]) -> bool:
+    id2label = config.get("id2label")
+    if not isinstance(id2label, dict):
+        return False
+    return any("entail" in str(label).lower() for label in id2label.values())
+
+
 def classifier_kind_from_config(model_path: str) -> str | None:
-    """``classifier``/``gliclass`` when a local snapshot's config.json says so."""
+    """``classifier``/``gliclass``/``nli`` when a local snapshot's config.json says so."""
     config_file = Path(model_path) / "config.json"
     try:
         config = json.loads(config_file.read_text(encoding="utf-8"))
@@ -192,7 +254,8 @@ def classifier_kind_from_config(model_path: str) -> str | None:
     if "gliclass" in model_type or any(a.lower().startswith("gliclass") for a in architectures):
         return "gliclass"
     if any(a.endswith("ForSequenceClassification") for a in architectures):
-        return "classifier"
+        # An entailment head answers any label set; a fixed head only its own.
+        return "nli" if _is_nli_config(config) else "classifier"
     return None
 
 
