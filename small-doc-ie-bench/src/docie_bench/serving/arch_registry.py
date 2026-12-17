@@ -223,6 +223,14 @@ def _is_gliformer(signals: RepoSignals) -> bool:
     return "gliformer" in (signals.repo_id or "").lower()
 
 
+def _is_vela(signals: RepoSignals, *, has_gguf: bool) -> bool:
+    """A vllm-sr Vela package (vela3_encoder.py + UltraBERT custom code)."""
+    if has_gguf:
+        return False
+    tag_set = {str(t).strip().lower() for t in signals.tags or ()}
+    return "vela" in tag_set and bool(tag_set & {"system-one", DECISION_HUB_TAG})
+
+
 def _audio_only(signals: RepoSignals) -> bool:
     """A projector repo tagged for audio with no image signal (LFM3-Audio-2B):
     its mmproj is an audio encoder, so a vision upgrade would be wrong."""
@@ -568,6 +576,18 @@ def resolve_family(
     if _is_gliformer(signals):
         return SupportVerdict(
             "supported", "encoder_gliformer", "GLiFormer analyzer (library_name=gliformer)"
+        )
+
+    # Vela packages carry the decision-model tag but no GGUF: the decision
+    # branch below would call them unservable. Never "supported": serving one
+    # executes the repo's Python, so the operator confirms the family.
+    if _is_vela(signals, has_gguf=has_gguf):
+        return SupportVerdict(
+            "needs_family",
+            "encoder_vela",
+            "Vela decision encoder → encoder_vela (/v1/systemone: choice, yes/no and "
+            "spans). Loading it runs the repo's own Python on the serving node "
+            "(trust_remote_code); confirm only if you trust that code.",
         )
 
     # Text classifiers share encoder backbones with decision models and, for

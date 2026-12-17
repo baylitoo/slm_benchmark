@@ -34,6 +34,7 @@ import {
   createAgent,
   deleteAgent,
   deployModel,
+  decisionDeploymentNames,
   deploymentModelType,
   deploymentServedModel,
   deploymentServesAny,
@@ -702,16 +703,21 @@ export function CreateView({
     () => new Map(chatPicker.map((o) => [o.value, o.label])),
     [chatPicker],
   );
+  // Decision encoders (Vela) share the encoder runtime but only answer
+  // /v1/systemone, so they are no analyzer for an agent.
+  const decisionNames = useMemo(() => decisionDeploymentNames(store.data), [store.data]);
   const encoderDeployments = useMemo(() => {
     const records = (deployments.data ?? []).filter(
-      (d) => deploymentModelType(d) === "encoder" && !!d.spec?.name,
+      (d) =>
+        deploymentModelType(d, undefined, undefined, decisionNames) === "encoder" &&
+        !!d.spec?.name,
     );
     return modelPickerOptions(records).map((o) => {
       // A model-level option is offered only while a replica is live.
       const record = records.find((r) => r.spec?.name === o.value);
       return { ...o, live: record ? isLiveDeployment(record) : true };
     });
-  }, [deployments.data]);
+  }, [deployments.data, decisionNames]);
   // Analyzer models SEEDED into the store but not yet deployed — offered as
   // one-click "Deploy" shortcuts (store path, no hardcoded repo, no
   // download-at-boot). Generic: whatever analyzer entries the store holds.
@@ -723,7 +729,7 @@ export function CreateView({
         .map(deploymentServedModel),
     );
     return (store.data ?? [])
-      .filter((e) => e.analyzer && !deployed.has(e.name))
+      .filter((e) => e.analyzer && !e.decision && !deployed.has(e.name))
       .map((e) => e.name);
   }, [store.data, deployments.data]);
 

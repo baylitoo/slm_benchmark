@@ -110,7 +110,7 @@ export function HfSearchSeed({
   const activeBlockers = (inspect?.blockers ?? []).filter((blocker) => {
     if (blocker.code === "insufficient_memory") return selectedFit === false;
     if (blocker.code === "remote_code_approval_required") {
-      return family !== "transformers_trust_remote_code";
+      return !families?.find((f) => f.name === family)?.trust_remote_code;
     }
     return true;
   });
@@ -353,7 +353,7 @@ export function HfSearchSeed({
                     <ShieldAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                     <span>
                       <strong><T>Runs custom code.</T></strong>{" "}
-                      <T>This checkpoint executes the repo's own Python on the serving node. To load it, select the transformers_trust_remote_code family below — a deliberate choice, never the default. Only deploy code you trust.</T>
+                      <T>This checkpoint executes the repo's own Python on the serving node. To load it, select a family marked "runs repo code" below — a deliberate choice, never the default. Only deploy code you trust.</T>
                     </span>
                   </p>
                 )}

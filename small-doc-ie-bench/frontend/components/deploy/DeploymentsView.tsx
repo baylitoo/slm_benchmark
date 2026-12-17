@@ -23,6 +23,8 @@ import {
   updateDeployment,
   getDeploymentLogs,
   decisionDeploymentNames,
+  deploymentServesAny,
+  remoteCodeDeploymentNames,
   deploymentModelType,
   formatBytes,
   type DeploymentLogs,
@@ -438,6 +440,7 @@ export function DeploymentsView({
   >("all");
   const [nodeFilter, setNodeFilter] = useState("all");
   const decisionNames = useMemo(() => decisionDeploymentNames(store.data), [store.data]);
+  const remoteCodeNames = useMemo(() => remoteCodeDeploymentNames(store.data), [store.data]);
   // Which row's runtime log is expanded (click a row to see WHY it failed).
   const [expanded, setExpanded] = useState<string | null>(null);
   // One in-flight lifecycle action at a time, keyed "name:action" so exactly
@@ -643,6 +646,13 @@ export function DeploymentsView({
       render: (r) => (
         <span className="inline-flex items-center gap-1.5">
           <span className="font-medium text-foreground">{r.spec?.name ?? "—"}</span>
+          {deploymentServesAny(r, remoteCodeNames) && (
+            <Badge tone="warn">
+              <span title="Serving this model executes the repository's own Python (trust_remote_code).">
+                runs repo code
+              </span>
+            </Badge>
+          )}
           {(r.replicas ?? 1) > 1 && (
             <Badge tone="info">
               <span

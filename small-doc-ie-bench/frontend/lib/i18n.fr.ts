@@ -688,7 +688,7 @@ export const FR_MESSAGES: Record<string, string> = {
   "gated": "accès restreint",
   "Pick a model to see its support verdict and deploy it.": "Choisissez un modèle pour afficher son verdict de prise en charge et le déployer.",
   "Runs custom code.": "Exécute du code personnalisé.",
-  "This checkpoint executes the repo's own Python on the serving node. To load it, select the transformers_trust_remote_code family below — a deliberate choice, never the default. Only deploy code you trust.": "Ce checkpoint exécute le code Python du dépôt sur le nœud d’inférence. Pour le charger, sélectionnez ci-dessous la famille transformers_trust_remote_code — un choix explicite, jamais la valeur par défaut. Ne déployez que du code fiable.",
+  "This checkpoint executes the repo's own Python on the serving node. To load it, select a family marked \"runs repo code\" below — a deliberate choice, never the default. Only deploy code you trust.": "Ce checkpoint exécute le code Python du dépôt sur le nœud d’inférence. Pour le charger, sélectionnez ci-dessous une famille marquée « runs repo code » — un choix explicite, jamais la valeur par défaut. Ne déployez que du code fiable.",
   "Each choice updates the download, RAM, and fit estimate above.": "Chaque choix met à jour les estimations de téléchargement, de RAM et de capacité ci-dessus.",
   "No confirmed family for this architecture — pick one and try, or add a family contract for it.": "Aucune famille confirmée pour cette architecture — choisissez-en une à essayer ou ajoutez un contrat de famille.",
   "This store name already exists": "Ce nom existe déjà dans le registre",

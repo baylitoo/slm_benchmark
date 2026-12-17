@@ -67,6 +67,8 @@ services:
       # Lifecycle + reconciler only. Extraction and benchmark functions stay on
       # the central `worker`; this node registers the serving app alone.
       DOCIE_WORKER_ROLE: serving
+      # Vela decision encoders run in the embeddings environment (newer transformers).
+      DOCIE_VELA_EXECUTABLE: /opt/docie-embeddings/bin/docie
 
       # Node-local state: desired state (deployments.json), this node's id and
       # the applied-state file. NEVER share this volume between machines --

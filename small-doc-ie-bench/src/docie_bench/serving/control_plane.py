@@ -1159,7 +1159,7 @@ class _DefaultSupervisor:
                 ("--backend", contract.encoder_backend)
                 if contract.encoder_backend
                 else ()
-            )
+            ) + (("--trust-remote-code",) if contract.trust_remote_code else ())
         elif contract.transformers_runtime:
             # LAST-RESORT: a safetensors snapshot served by the TRANSFORMERS
             # runtime (no GGUF / arch llama.cpp can't load). The snapshot dir is

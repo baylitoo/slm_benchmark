@@ -58,6 +58,13 @@ export function errText(err: unknown, fallback: string): string {
 // The generic capability tag for a family, derived purely from its flags — so
 // any family the backend adds reads sensibly with no per-name UI change.
 function familyTypeTag(f: ModelFamily): string {
+  const tag = baseFamilyTypeTag(f);
+  // Never hidden behind a more specific tag: serving it runs the repo's Python.
+  return f.trust_remote_code && !tag.includes("remote code") ? `${tag} · runs repo code` : tag;
+}
+
+function baseFamilyTypeTag(f: ModelFamily): string {
+  if (f.decision && f.analyzer) return "decision encoder · /v1/systemone";
   if (f.analyzer) return "encoder / analyzer";
   if (f.embedding) return "embedding · vectors (RAG)";
   // Transformers/AutoModel is the last-resort path (no GGUF) — label it as such

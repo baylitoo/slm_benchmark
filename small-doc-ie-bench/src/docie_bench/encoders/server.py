@@ -574,7 +574,7 @@ def _completion(model_id: str, payload: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def build_backend(model_id: str, kind: str = "auto") -> Any:
+def build_backend(model_id: str, kind: str = "auto", *, trust_remote_code: bool = False) -> Any:
     """Instantiate the right backend for ``model_id``.
 
     ``auto`` keys on the model id, case-insensitive, so a deploy needs no extra
@@ -593,10 +593,13 @@ def build_backend(model_id: str, kind: str = "auto") -> Any:
         classifier_kind_from_config,
         classifier_kind_from_id,
     )
+    from docie_bench.encoders.vela import VelaBackend, is_vela_snapshot
 
     normalized = kind.strip().lower()
     if normalized == "sequence_classification":
         normalized = "classifier"
+    if normalized == "auto" and is_vela_snapshot(model_id):
+        normalized = "vela"
     if normalized == "auto":
         lowered = model_id.lower()
         classifier_kind = classifier_kind_from_config(model_id) or classifier_kind_from_id(
@@ -614,6 +617,8 @@ def build_backend(model_id: str, kind: str = "auto") -> Any:
         return SequenceClassificationBackend(model_id)
     if normalized == "gliclass":
         return GliclassBackend(model_id)
+    if normalized == "vela":
+        return VelaBackend(model_id, trust_remote_code=trust_remote_code)
     if normalized == "gliformer":
         return GliformerBackend(model_id)
     if normalized == "gliner2":
@@ -622,7 +627,7 @@ def build_backend(model_id: str, kind: str = "auto") -> Any:
         return GlinerBackend(model_id)
     raise ValueError(
         f"unknown encoder backend {kind!r} "
-        "(expected auto, gliner, gliner2, gliformer, classifier, or gliclass)"
+        "(expected auto, gliner, gliner2, gliformer, classifier, gliclass, or vela)"
     )
 
 
@@ -651,6 +656,7 @@ def create_encoder_app(
     backend_kind: str = "auto",
     default_labels: list[str] | None = None,
     default_threshold: float = DEFAULT_THRESHOLD,
+    trust_remote_code: bool = False,
 ) -> FastAPI:
     """Build the encoder shim app. ``backend=None`` loads one at startup
     (``backend_kind="auto"`` picks GLiNER2 for GLiNER2 model ids)."""
@@ -661,7 +667,9 @@ def create_encoder_app(
         # Load at startup (not first request) so a missing extra/weights fails
         # the deploy immediately instead of 500ing the first caller.
         if app.state.backend is None:
-            app.state.backend = build_backend(model_id, backend_kind)
+            app.state.backend = build_backend(
+                model_id, backend_kind, trust_remote_code=trust_remote_code
+            )
         yield
 
     app = FastAPI(
@@ -689,6 +697,35 @@ def create_encoder_app(
                 }
             ],
         }
+
+    @app.post("/v1/systemone")
+    async def systemone(request: Request) -> Any:
+        system_one = getattr(app.state.backend, "system_one", None)
+        if system_one is None:
+            return openai_error(
+                "this encoder does not answer /v1/systemone (not a decision model)",
+                status_code=501,
+                error_type="invalid_request_error",
+            )
+        try:
+            body = await request.json()
+        except ValueError:
+            return openai_error(
+                "request body must be valid JSON",
+                status_code=400,
+                error_type="invalid_request_error",
+            )
+        questions = body.get("questions") if isinstance(body, dict) else None
+        if not isinstance(questions, dict) or not questions:
+            return openai_error(
+                "missing required 'questions' field (an object of question id -> question)",
+                status_code=400,
+                error_type="invalid_request_error",
+            )
+        try:
+            return await asyncio.to_thread(system_one, body.get("state"), questions)
+        except ValueError as exc:
+            return openai_error(str(exc), status_code=400, error_type="invalid_request_error")
 
     @app.post("/v1/chat/completions")
     async def chat_completions(request: Request) -> Any:

@@ -1703,7 +1703,9 @@ def _joined_transcripts(parts: list[dict[str, Any]]) -> dict[str, Any]:
     return {"text": text, "usage": usage}
 
 
-_DECISION_QUESTION_TYPES = frozenset({"choice", "score", "noul"})
+# span / set are answered by Vela encoders; a llama-server decision model
+# refuses them itself.
+_DECISION_QUESTION_TYPES = frozenset({"choice", "score", "noul", "span", "set"})
 
 
 @router.post("/v1/systemone")
@@ -1756,7 +1758,7 @@ async def systemone(request: Request, tenant: TenantParam) -> Any:
         if qtype not in _DECISION_QUESTION_TYPES:
             return openai_error(
                 f"question {qid!r} must be an object whose 'type' is one of "
-                "choice, score, noul",
+                "choice, score, noul, span, set",
                 status_code=400,
                 error_type="invalid_request_error",
             )

@@ -59,10 +59,12 @@ export function deploymentModelType(
   decisionNames?: Set<string>,
   transcriptionNames?: Set<string>,
 ): DeployedModelType {
+  // Before the runtime: a Vela decision encoder runs on the encoder runtime
+  // but only answers /v1/systemone.
+  if (deploymentServesAny(r, decisionNames)) return "decision";
   if (r.spec?.launch?.runtime === "encoder") return "encoder";
   if (deploymentServesAny(r, transcriptionNames)) return "transcription";
   if (r.spec?.launch?.runtime === "dense_embedding") return "embedding";
-  if (deploymentServesAny(r, decisionNames)) return "decision";
   if (deploymentServesAny(r, embeddingNames)) return "embedding";
   if (deploymentServesAny(r, rerankerNames)) return "reranker";
   return "chat";
@@ -160,6 +162,13 @@ export function decisionDeploymentNames(
   store: StoreEntry[] | null | undefined,
 ): Set<string> {
   return new Set((store ?? []).filter((e) => e.decision).map((e) => e.name));
+}
+
+/** Store names whose family executes the repo's own Python (trust_remote_code). */
+export function remoteCodeDeploymentNames(
+  store: StoreEntry[] | null | undefined,
+): Set<string> {
+  return new Set((store ?? []).filter((e) => e.trust_remote_code).map((e) => e.name));
 }
 
 /** Drop decision deployments from a chat/extraction picker's candidates. */
