@@ -786,10 +786,17 @@ def _live_records() -> list[Any]:
     return [r for r in _default_live_deployments() if _is_live(r)]
 
 
-def _family_of(name: str) -> str | None:
+def _family_of(name: str, alias: str | None = None) -> str | None:
+    """Family of a deployment. A minted name (``<model>-<hex>``) is not in the
+    store index, so its served model (``launch.alias``) is tried too."""
     from docie_bench.serving.profile_resolver import _catalog_family, _store_family
 
-    return _store_family(name) or _catalog_family(name)
+    for key in (name, alias):
+        if key:
+            family = _store_family(key) or _catalog_family(key)
+            if family:
+                return family
+    return None
 
 
 def chat_capable(family_name: str | None, name: str) -> bool:
@@ -828,8 +835,8 @@ def local_chat_models() -> list[dict[str, Any]]:
     models = []
     for record in _live_records():
         name = record.spec.name
-        family = _family_of(name)
         launch = record.spec.launch
+        family = _family_of(name, getattr(launch, "alias", None))
         if not chat_capable(family, f"{name} {launch.model}"):
             continue
         contract = FAMILIES.get(family or "")

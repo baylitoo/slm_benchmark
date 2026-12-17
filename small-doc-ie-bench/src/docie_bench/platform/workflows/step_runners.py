@@ -76,6 +76,9 @@ PII_ROUTE = "/v1/security/pii/detect"
 ANONYMIZE_ROUTE = "/v1/security/anonymize"
 GUARDRAILS_ROUTE = "/v1/security/guardrails/check"
 CHAT_ROUTE = "/v1/chat/completions"
+TRANSCRIBE_ROUTE = "/v1/audio/transcriptions"
+# A cold speech deployment answers 202 while it loads; wait this many times.
+TRANSCRIBE_LOAD_RETRIES = 10
 ARTIFACT_PREFIX = "/v1/studio/artifacts/"
 
 _TIMEOUT = httpx.Timeout(300.0, connect=10.0)
@@ -294,6 +297,25 @@ def is_document_ref(value: Any) -> bool:
             ("data:", ARTIFACT_PREFIX, "http://", "https://")
         )
     return False
+
+
+def _audio_named(doc: Document) -> Document:
+    """Give an audio file the suffix the transcription endpoint checks: a
+    name derived from a MIME type (a ``data:`` URI) can be ``document`` or
+    ``document.weba``."""
+    from docie_bench.audio import _MIME_ALIASES, AUDIO_MIME_BY_SUFFIX
+
+    leaf = doc.filename.rsplit("/", 1)[-1]
+    suffix = "." + leaf.rsplit(".", 1)[-1].lower() if "." in leaf else ""
+    if suffix in AUDIO_MIME_BY_SUFFIX:
+        return doc
+    mime = doc.content_type.split(";")[0].strip().lower()
+    mime = _MIME_ALIASES.get(mime, mime)
+    for known, known_mime in AUDIO_MIME_BY_SUFFIX.items():
+        if known_mime == mime:
+            stem = leaf.rsplit(".", 1)[0] if "." in leaf else leaf
+            return Document(f"{stem or 'audio'}{known}", doc.content, mime)
+    return doc
 
 
 def _filename_for(name: str, content_type: str) -> str:
@@ -722,6 +744,38 @@ def build_runners(
             response = await client.post(CHAT_ROUTE, json=_chat_body(model, params.get("prompt")))
         return _with_text(_check(response, "chat"))
 
+    async def transcribe(params: dict[str, Any]) -> Any:
+        model = str(params.get("model") or "").strip()
+        if not model:
+            raise StepError("transcribe step needs a 'model' (a speech-to-text deployment)")
+        audio = params.get("audio")
+        if audio in (None, ""):
+            raise StepError("transcribe step needs an 'audio' file")
+        doc = _audio_named(await load_document(audio, client_factory, fetch, tenant_id=tenant_id))
+        language = str(params.get("language") or "auto").strip().lower()
+        form = {"model": model}
+        if language != "auto":
+            form["language"] = language
+        for _ in range(TRANSCRIBE_LOAD_RETRIES):
+            async with client_factory() as client:
+                response = await client.post(
+                    TRANSCRIBE_ROUTE,
+                    files={"file": (doc.filename, doc.content, doc.content_type)},
+                    data=form,
+                )
+            if response.status_code != 202:
+                break
+            eta = _json_or_text(response)
+            wait = eta.get("eta_seconds") if isinstance(eta, dict) else None
+            await asyncio.sleep(min(max(float(wait or 5), 2.0), 15.0))
+        body = _dict(_check(response, f"transcribe ({TRANSCRIBE_ROUTE})"), "transcribe")
+        return {
+            "text": str(body.get("text") or ""),
+            "language": language,
+            "filename": doc.filename,
+            "usage": body.get("usage") or {},
+        }
+
     async def agent(params: dict[str, Any]) -> Any:
         name = str(params.get("name") or "").strip()
         if not name:
@@ -773,6 +827,7 @@ def build_runners(
         "pii_detect": pii_detect,
         "anonymize": anonymize,
         "guardrails": guardrails,
+        "transcribe": transcribe,
         "chat": chat,
         "agent": agent,
         "http": webhook,

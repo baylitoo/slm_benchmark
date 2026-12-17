@@ -47,17 +47,20 @@ def inventory() -> Inventory:
     if default is not None:
         chat.remove(default["deployment"])
         chat.insert(0, default["deployment"])
-    extractors, embedders = [], []
+    extractors, embedders, speech = [], [], []
     try:
         records = assistant._live_records()
     except Exception:  # noqa: BLE001 - no serving catalog: nothing to offer
         records = []
     for record in records:
         name = record.spec.name
-        family = FAMILIES.get(assistant._family_of(name) or "")
+        alias = getattr(record.spec.launch, "alias", None)
+        family = FAMILIES.get(assistant._family_of(name, alias) or "")
         if family is None:
             continue
-        if family.embedding or family.dense_embedding:
+        if family.transcription:
+            speech.append(name)
+        elif family.embedding or family.dense_embedding:
             embedders.append(name)
         elif family.template_delivery != TemplateDelivery.OPENAI_JSON_SCHEMA and not (
             family.analyzer or family.reranker or family.decision or family.multi_vector
@@ -72,6 +75,7 @@ def inventory() -> Inventory:
             "chat": chat,
             "extract": sorted(extractors) + chat,
             "embed": sorted(embedders),
+            "transcribe": sorted(speech),
         },
         schemas=sorted({*SCHEMA_REGISTRY, *saved}),
     )
@@ -107,7 +111,7 @@ def prefill(
                 continue
             value: str | None = None
             reason = ""
-            if param.picker == "model":
+            if param.picker in ("model", "speech_model"):
                 kind = info.kind
                 if kind in used:
                     value, reason = used[kind], f"same model as the other {kind} steps"

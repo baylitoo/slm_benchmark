@@ -13,6 +13,7 @@ export type WorkflowStepKind =
   | "pii_detect"
   | "anonymize"
   | "guardrails"
+  | "transcribe"
   | "chat"
   | "agent"
   | "http"
@@ -63,7 +64,7 @@ export interface StepParamInfo {
   default: unknown;
   help: string;
   options: string[];
-  picker?: "model" | "schema" | "agent" | "connector" | null;
+  picker?: "model" | "speech_model" | "schema" | "agent" | "connector" | null;
 }
 
 export interface StepOutputInfo {

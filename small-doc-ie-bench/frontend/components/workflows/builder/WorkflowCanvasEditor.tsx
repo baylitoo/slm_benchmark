@@ -16,7 +16,15 @@ import { getAgents } from "@/lib/api/agents";
 import { ApiUnavailable } from "@/lib/api/core";
 import { listModelProfiles } from "@/lib/api/modelProfiles";
 import { listDynamicSchemas, listSchemas } from "@/lib/api/schemas";
-import { getDeployments } from "@/lib/api/serving";
+import { deploymentServesAny, transcriptionDeploymentNames } from "@/lib/api/helpers";
+import {
+  getDeployments,
+  getFamilies,
+  getStore,
+  type DeploymentRecord,
+  type ModelFamily,
+  type StoreEntry,
+} from "@/lib/api/serving";
 import {
   createWorkflowDefinition,
   getWorkflowRun,
@@ -130,11 +138,34 @@ function names<T>(call: () => Promise<T[]>, pick: (item: T) => string | undefine
     );
 }
 
+/** Deployments split by what answers them: speech models only answer
+ * /v1/audio/transcriptions, so they get their own picker. */
+export function modelPickers(
+  deployments: DeploymentRecord[] | null | undefined,
+  store: StoreEntry[] | null | undefined,
+  families: ModelFamily[] | null | undefined,
+  profiles: string[] | null | undefined,
+): { model: string[]; speech_model: string[] } {
+  const speechNames = transcriptionDeploymentNames(store, families);
+  const named = (deployments ?? []).filter((d) => d.spec?.name);
+  const nameOf = (d: DeploymentRecord) => d.spec?.name ?? "";
+  return {
+    model: [
+      ...new Set([
+        ...named.filter((d) => !deploymentServesAny(d, speechNames)).map(nameOf),
+        ...(profiles ?? []),
+      ]),
+    ],
+    speech_model: named.filter((d) => deploymentServesAny(d, speechNames)).map(nameOf),
+  };
+}
+
 function usePickers(): PickerOptions {
-  const deployments = useAsync(
-    "workflows:builder:deployments",
-    names(getDeployments, (d) => d.spec?.name),
+  const deployments = useAsync("workflows:builder:deployments", () =>
+    getDeployments().catch(() => []),
   );
+  const store = useAsync("workflows:builder:store", () => getStore().catch(() => []));
+  const families = useAsync("workflows:builder:families", () => getFamilies().catch(() => []));
   const profiles = useAsync(
     "workflows:builder:profiles",
     names(listModelProfiles, (p) => p.name),
@@ -157,15 +188,23 @@ function usePickers(): PickerOptions {
       () => [] as string[],
     ),
   );
-  return useMemo(
-    () => ({
-      model: [...new Set([...(deployments.data ?? []), ...(profiles.data ?? [])])],
+  return useMemo(() => {
+    return {
+      ...modelPickers(deployments.data, store.data, families.data, profiles.data),
       schema: [...new Set([...(schemas.data ?? []), ...(dynamic.data ?? [])])],
       agent: agents.data ?? [],
       connector: connectors.data ?? [],
-    }),
-    [deployments.data, profiles.data, schemas.data, dynamic.data, agents.data, connectors.data],
-  );
+    };
+  }, [
+    deployments.data,
+    store.data,
+    families.data,
+    profiles.data,
+    schemas.data,
+    dynamic.data,
+    agents.data,
+    connectors.data,
+  ]);
 }
 
 function isTyping(target: EventTarget | null): boolean {

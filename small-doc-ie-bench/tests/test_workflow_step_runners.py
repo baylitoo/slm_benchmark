@@ -18,6 +18,7 @@ from docie_bench.platform.workflows.executor import execute
 
 PDF = b"%PDF-1.7 fake invoice"
 DOCUMENT = {"filename": "inv-2041.pdf", "content_b64": base64.b64encode(PDF).decode()}
+AUDIO = {"filename": "question.wav", "content_b64": base64.b64encode(b"RIFF....WAVE").decode()}
 MARKDOWN = "# Invoice INV-2041\n\nBill to Jane Doe, jane@acme.test.\n\n## Lines\n\nBolts x2."
 
 # The "Invoice intake" and "Index a document" starter templates of the Builder.
@@ -362,6 +363,7 @@ CATALOG_PARAMS: dict[str, dict[str, Any]] = {
     "pii_detect": {"entity_types": ["EMAIL"], "input": "mail jane@acme.test"},
     "anonymize": {"operators": "mask", "reversible": False, "input": "mail jane@acme.test"},
     "guardrails": {"checks": ["jailbreak"], "input": "hello"},
+    "transcribe": {"model": "cohere-transcribe-nano", "audio": AUDIO, "language": "nl"},
     "chat": {"model": "lfm2.5-350m", "prompt": "Summarize INV-2041"},
     "agent": {"name": "invoice-helper", "input": "What is due?"},
     "http": {"url": "https://hooks.example.test/in", "method": "PUT", "body": '{"ok": true}'},
@@ -386,6 +388,10 @@ WIRE: dict[str, tuple[str, dict[str, Any]]] = {
     "pii_detect": ("/v1/security/pii/detect", {"entity_types": ["EMAIL"]}),
     "anonymize": ("/v1/security/anonymize", {"default_operator": {"op": "mask"}}),
     "guardrails": ("/v1/security/guardrails/check", {"checks": ["jailbreak"], "text": "hello"}),
+    "transcribe": (
+        "/v1/audio/transcriptions",
+        {"model": "cohere-transcribe-nano", "language": "nl"},
+    ),
     "chat": ("/v1/chat/completions", {"model": "lfm2.5-350m", "stream": False}),
     "agent": ("/v1/agents/invoice-helper/chat/completions", {"model": "invoice-helper"}),
     "http": ("/in", {"ok": True}),
@@ -594,3 +600,88 @@ def test_a_saved_schema_name_is_sent_as_its_definition(monkeypatch: pytest.Monke
     assert bodies[0]["dynamic_schema"] == spec_po
     assert bodies[1]["schema_name"] == "invoice"
     assert "dynamic_schema" not in bodies[1]
+
+
+def _speech(handler: Any) -> Any:
+    def factory() -> httpx.AsyncClient:
+        return httpx.AsyncClient(transport=httpx.MockTransport(handler), base_url="http://p.test")
+
+    return step_runners.build_runners(client_factory=factory, webhook_client_factory=factory)
+
+
+def test_transcribe_returns_the_transcript_and_sends_the_audio_file() -> None:
+    sent: list[bytes] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(request.content)
+        body = {"text": "Hallo, waar is het station?", "usage": {"total_tokens": 9}}
+        return httpx.Response(200, json=body)
+
+    spec = WorkflowSpec.model_validate(
+        {"name": "x", "steps": [{"id": "t", "kind": "transcribe", "params": {
+            "model": "cohere-transcribe-nano", "audio": AUDIO,
+        }}]}
+    )
+    run = asyncio.run(execute(spec, {}, _speech(handler)))
+
+    assert run.status == "succeeded", run.steps[0].error
+    output = run.steps[0].output
+    assert output["text"] == "Hallo, waar is het station?"
+    assert output["filename"] == "question.wav"
+    assert output["language"] == "auto"
+    assert b'filename="question.wav"' in sent[0]
+    assert b'name="language"' not in sent[0]
+
+
+def test_transcribe_waits_for_a_cold_speech_deployment(monkeypatch: pytest.MonkeyPatch) -> None:
+    waits: list[float] = []
+
+    async def no_sleep(seconds: float) -> None:
+        waits.append(seconds)
+
+    monkeypatch.setattr(step_runners.asyncio, "sleep", no_sleep)
+    answers = iter([
+        httpx.Response(202, json={"status": "loading", "deployment": "nano", "eta_seconds": 4}),
+        httpx.Response(200, json={"text": "Bonjour"}),
+    ])
+    spec = WorkflowSpec.model_validate(
+        {"name": "x", "steps": [{"id": "t", "kind": "transcribe", "params": {
+            "model": "cohere-transcribe-nano", "audio": AUDIO, "language": "fr",
+        }}]}
+    )
+
+    run = asyncio.run(execute(spec, {}, _speech(lambda request: next(answers))))
+
+    assert run.status == "succeeded", run.steps[0].error
+    assert run.steps[0].output["text"] == "Bonjour"
+    assert waits == [4.0]
+
+
+@pytest.mark.parametrize(
+    ("mime", "suffix"),
+    [
+        ("audio/wav", ".wav"),
+        ("audio/webm", ".webm"),
+        ("audio/x-m4a", ".m4a"),
+        ("audio/mpeg", ".mp3"),
+    ],
+)
+def test_transcribe_names_a_data_uri_with_a_suffix_the_endpoint_accepts(
+    mime: str, suffix: str
+) -> None:
+    names: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        names.extend(re.findall(rb'filename="([^"]+)"', request.content))
+        return httpx.Response(200, json={"text": "ok"})
+
+    uri = f"data:{mime};base64," + base64.b64encode(b"\x00\x01").decode()
+    spec = WorkflowSpec.model_validate(
+        {"name": "x", "steps": [{"id": "t", "kind": "transcribe", "params": {
+            "model": "cohere-transcribe-nano", "audio": uri,
+        }}]}
+    )
+    run = asyncio.run(execute(spec, {}, _speech(handler)))
+
+    assert run.status == "succeeded", run.steps[0].error
+    assert names[0].decode().endswith(suffix)
