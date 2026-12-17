@@ -128,7 +128,7 @@ def create_app(
         fleet, and either can fail without the other being wrong.
         """
         from docie_bench.serving.model_repository import (
-            iter_store_files,
+            publish_store_entry,
             repository_from_settings,
         )
 
@@ -139,25 +139,7 @@ def create_app(
                 "DOCIE_MODEL_STORE_S3_BUCKET (and the matching credentials) "
                 "on the node that publishes"
             )
-        entry = _store().entry(name)
-        from docie_bench.serving.node_identity import resolve_node_id
-
-        kind = "snapshot" if Path(entry.model_path).is_dir() else "gguf"
-        result = repository.publish(
-            name=entry.name,
-            family=entry.family,
-            kind=kind,
-            files=list(iter_store_files(entry)),
-            source=entry.source,
-            published_by=resolve_node_id(),
-        )
-        return {
-            "name": result.name,
-            "manifest": result.manifest_digest,
-            "uploaded": list(result.uploaded),
-            "skipped": list(result.skipped),
-            "already_complete": result.already_complete,
-        }
+        return publish_store_entry(repository, _store().entry(name))
 
     @store_app.command("publish")
     def store_publish(

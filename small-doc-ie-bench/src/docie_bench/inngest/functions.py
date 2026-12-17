@@ -1937,6 +1937,7 @@ async def seed_ollama_job(ctx: inngest.Context) -> dict[str, Any]:
         await _publish_error_safely(channel, str(exc))
         raise
     complete_seed_run(event_id=ctx.event.id, result=result)
+    await ctx.step.run("publish-to-repository", lambda: _auto_publish(data, result, channel))
     # The seed already SUCCEEDED (blob transferred, index + catalog written) and
     # is durable. A post-success realtime publish sits OUTSIDE the try/except, so
     # if this publish raised it would mark the whole run failed even though the
@@ -1985,6 +1986,8 @@ async def run_node_seed(args: dict[str, Any]) -> None:
         await _publish_error_safely(channel, error)
     else:
         await asyncio.to_thread(complete_seed_run, event_id=request_id, result=result)
+        if data.get("kind") != "repository":
+            await _auto_publish(data, result, channel)
         try:
             await publish(channel, TOPIC_RESULT, result)
         except Exception:  # noqa: BLE001 - the result is durable
@@ -1992,6 +1995,29 @@ async def run_node_seed(args: dict[str, Any]) -> None:
     finally:
         if not interrupted:
             await _settle_node_seed(request_id, channel, error)
+
+
+async def _auto_publish(
+    data: dict[str, Any], result: dict[str, Any], channel: str
+) -> dict[str, Any] | None:
+    """After a Hugging Face / Ollama download, publish it to the shared
+    repository when this node is set to (central). Never fails the seed."""
+    from docie_bench.serving.model_repository import auto_publish
+    from docie_bench.serving.model_store import ModelStore
+
+    name = str(result.get("name") or data.get("name") or "")
+    if not name:
+        return None
+    store = ModelStore(model_store_root())
+    async with _seed_lock(name):
+        outcome = await asyncio.to_thread(auto_publish, store, name)
+    if outcome is not None:
+        state = "publish_failed" if "error" in outcome else "published"
+        try:
+            await publish(channel, TOPIC_STATUS, {"state": state, **outcome})
+        except Exception:  # noqa: BLE001 - informational only
+            logger.debug("could not announce the publication of %s", name, exc_info=True)
+    return outcome
 
 
 def _materialize_here(data: dict[str, Any]) -> dict[str, Any]:
@@ -2366,6 +2392,7 @@ async def seed_hf_job(ctx: inngest.Context) -> dict[str, Any]:
     # The download is done — drop the pollable progress sidecar so a later poll
     # sees the result, not a stale 100%.
     await asyncio.to_thread(clear_progress, channel)
+    await ctx.step.run("publish-to-repository", lambda: _auto_publish(data, result, channel))
     try:
         await publish(channel, TOPIC_RESULT, result)
     except Exception:  # noqa: BLE001 - result is durable; a failed publish must not fail the run

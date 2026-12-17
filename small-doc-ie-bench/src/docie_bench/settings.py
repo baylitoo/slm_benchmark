@@ -331,6 +331,15 @@ class Settings(BaseSettings):
             "DOCIE_MODEL_STORE_S3_PREFIX", "model_store_s3_prefix"
         ),
     )
+    # Publish every Hugging Face / Ollama download to the repository once it
+    # lands. Set it only where the credentials can write (central); serving
+    # nodes keep read-only credentials and leave it off.
+    model_store_auto_publish: bool = Field(
+        default=False,
+        validation_alias=AliasChoices(
+            "DOCIE_MODEL_STORE_AUTO_PUBLISH", "model_store_auto_publish"
+        ),
+    )
 
     # Sizing safety margin (PR-3): the slice of node TOTAL RAM the fit table
     # holds back before pricing prospective instances — explicit and surfaced
