@@ -227,6 +227,9 @@ class ServingNode(Base):
     # chosen to serve it has the file, and without this nothing shows which
     # nodes do. NULL means a node that has not reported its store yet.
     store_models: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Whether this node can copy a model it lacks from the shared repository
+    # (#595). NULL = not reported (a node that predates the column).
+    repository_pull: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     # Per store model, what THIS node measured: steady-state RSS and the
     # projector size, as a JSON object keyed by model name. Both live on the
     # node's disk, so central sizing reads them here. NULL = not reported.
@@ -447,6 +450,7 @@ _SERVING_NODE_ADDED_COLUMNS: tuple[tuple[str, TypeEngine[Any], bool], ...] = (
     ("reclaimable_bytes", BigInteger(), False),
     # Which store models this node actually holds on disk (#562). JSON array.
     ("store_models", Text(), False),
+    ("repository_pull", Boolean(), True),
     # Monotonic counter bumped by any desired-state write for this node (#534).
     ("desired_generation", Integer(), False),
     # When an operator declared this node drained (#536).
@@ -896,6 +900,7 @@ def _node_view(row: ServingNode) -> dict[str, Any]:
         # never mistake one machine's capacity for the whole fleet's.
         "node_id": row.id,
         "store_models": _decode_store_models(row.store_models),
+        "repository_pull": row.repository_pull,
         "model_footprints": _decode_model_footprints(row.model_footprints),
         "desired_generation": row.desired_generation,
         # None means admitting. Reported on the capacity row because every
@@ -1306,6 +1311,7 @@ class ModelCatalog:
         sum_rss_bytes: int,
         reclaimable_bytes: int = 0,
         store_models: Sequence[str] | None = None,
+        repository_pull: bool | None = None,
         model_footprints: Mapping[str, Mapping[str, int]] | None = None,
         ceiling_bytes: int | None = None,
         working_set_bytes: int | None = None,
@@ -1340,6 +1346,8 @@ class ModelCatalog:
         }
         if store_models is not None:
             values["store_models"] = json.dumps(sorted(set(store_models)))
+        if repository_pull is not None:
+            values["repository_pull"] = repository_pull
         if model_footprints is not None:
             values["model_footprints"] = json.dumps(
                 {name: dict(entry) for name, entry in model_footprints.items()},

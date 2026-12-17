@@ -251,9 +251,14 @@ def _desired_state_deployer(control_plane: Any) -> Callable[[str, dict[str, Any]
         for knob in DESIRED_LAUNCH_KNOBS:
             if spec.get(knob) is not None:
                 kwargs[knob] = spec[knob]
-        return control_plane.supervisor.serve_store_model(
-            str(spec.get("model") or name), **kwargs
-        )
+        model = str(spec.get("model") or name)
+        digest = spec.get("pull_digest")
+        if isinstance(digest, str) and digest:
+            from docie_bench.serving.materialize import ensure_pulled
+
+            # Raises ProvisioningError while the copy runs; a later cycle starts it.
+            ensure_pulled(model, digest)
+        return control_plane.supervisor.serve_store_model(model, **kwargs)
 
     return deploy
 

@@ -12,6 +12,7 @@ Blocking (network + hashing): callers run it in a thread.
 
 from __future__ import annotations
 
+import logging
 import shutil
 import threading
 from collections.abc import Iterator
@@ -34,6 +35,13 @@ _LOCKS: dict[str, threading.Lock] = {}
 _LOCKS_GUARD = threading.Lock()
 #: Active pulls: name -> (staging directory, bytes it holds when complete).
 _RESERVED: dict[str, tuple[Path, int]] = {}
+
+
+logger = logging.getLogger(__name__)
+
+
+class ProvisioningError(RuntimeError):
+    """The model is still being copied onto this node; a later cycle starts it."""
 
 
 class MaterializeError(RuntimeError):
@@ -149,3 +157,96 @@ def materialize(
 
 
 __all__ = ["HEADROOM_MARGIN_BYTES", "MaterializeError", "materialize"]
+
+
+def published_digest(name: str) -> str | None:
+    """The manifest ``name`` resolves to in the shared repository, or ``None``
+    without a repository, when it is not published, or when it is unreadable."""
+    from docie_bench.serving.model_repository import repository_from_settings
+
+    if not name:
+        return None
+    try:
+        # Inside the try: building the client can fail too (no boto3 here).
+        repository = repository_from_settings()
+        if repository is None:
+            return None
+        return repository.resolve(name)
+    except ModelRepositoryError:
+        return None
+    except Exception:  # noqa: BLE001 - an unreachable bucket means "not published"
+        logger.warning("shared model repository unreadable while resolving %s", name,
+                       exc_info=True)
+        return None
+
+
+def digest_if_missing_somewhere(model: str, snapshots: Any) -> str | None:
+    """The published build of ``model``, looked up only when some node lacks it."""
+    if not any(
+        isinstance(row.get("store_models"), list) and model not in row["store_models"]
+        for row in snapshots
+    ):
+        return None
+    return published_digest(model)
+
+
+def can_pull() -> bool:
+    """Whether this node is configured to copy models from the shared repository."""
+    from docie_bench.settings import get_settings
+
+    if not getattr(get_settings(), "model_store_s3_bucket", None):
+        return False
+    try:
+        import boto3  # noqa: F401
+    except ImportError:
+        return False
+    return True
+
+
+_PULLS: dict[str, threading.Thread] = {}
+_PULL_ERRORS: dict[str, str] = {}
+_PULLS_GUARD = threading.Lock()
+
+
+def ensure_pulled(name: str, digest: str) -> None:
+    """Return once ``name`` is in this node's store; until then copy it in the
+    background and raise :class:`ProvisioningError`.
+
+    Called from the reconcile cycle, which must not block for a multi-GB
+    transfer. A failed copy is raised once as :class:`MaterializeError`, and
+    the call after that starts a new attempt.
+    """
+    from docie_bench.serving.model_repository import repository_from_settings
+    from docie_bench.serving.paths import model_store_root
+
+    store = ModelStore(model_store_root())
+    if name in {entry.name for entry in store.list()}:
+        return
+    with _PULLS_GUARD:
+        error = _PULL_ERRORS.pop(name, None)
+        if error is not None:
+            raise MaterializeError(f"copying {name!r} from the shared store failed: {error}")
+        running = _PULLS.get(name)
+        if running is not None and running.is_alive():
+            raise ProvisioningError(f"still copying {name!r} from the shared store")
+        repository = repository_from_settings()
+        if repository is None:
+            raise MaterializeError(
+                f"{name!r} is not on this node and no shared store is configured here"
+            )
+
+        def pull() -> None:
+            try:
+                materialize(repository, store, name, digest)
+            except Exception as exc:  # noqa: BLE001 - reported on the next call
+                logger.warning("copying %s from the shared store failed", name, exc_info=True)
+                with _PULLS_GUARD:
+                    _PULL_ERRORS[name] = str(exc)
+            finally:
+                with _PULLS_GUARD:
+                    _PULLS.pop(name, None)
+
+        thread = threading.Thread(target=pull, name=f"pull-{name}", daemon=True)
+        _PULLS[name] = thread
+        thread.start()
+    raise ProvisioningError(f"copying {name!r} from the shared store")

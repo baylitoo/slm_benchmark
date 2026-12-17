@@ -214,3 +214,85 @@ def test_a_locally_seeded_model_is_not_taken_for_a_publication(repo, tmp_path: P
 
     with pytest.raises(MaterializeError, match="another source"):
         materialize(repo, store, "nuextract3", digest)
+
+
+# --- a deploy that needs the model copies it in the background --------------
+
+
+@pytest.fixture
+def node(repo, tmp_path: Path, monkeypatch):
+    from docie_bench.serving import model_repository
+
+    monkeypatch.setenv("DOCIE_MODEL_STORE_DIR", str(tmp_path / "node"))
+    monkeypatch.setattr(model_repository, "repository_from_settings", lambda: repo)
+    mat._PULLS.clear()
+    mat._PULL_ERRORS.clear()
+    yield ModelStore(tmp_path / "node")
+    for thread in list(mat._PULLS.values()):
+        thread.join(5)
+
+
+def _settle() -> None:
+    for thread in list(mat._PULLS.values()):
+        thread.join(5)
+
+
+def test_a_missing_model_is_copied_while_the_start_waits(repo, node, tmp_path: Path) -> None:
+    digest = _publish_gguf(repo, tmp_path)
+
+    with pytest.raises(mat.ProvisioningError):
+        mat.ensure_pulled("nuextract3", digest)
+    _settle()
+
+    mat.ensure_pulled("nuextract3", digest)  # present now: returns
+    assert node.entry("nuextract3").mmproj_path is not None
+
+
+def test_a_failed_copy_is_reported_once_then_retried(
+    repo, node, tmp_path: Path, monkeypatch
+) -> None:
+    digest = _publish_gguf(repo, tmp_path)
+    real = repo.fetch_blob
+    attempts: list[int] = []
+
+    def fails_first(entry, dest):
+        attempts.append(1)
+        if len(attempts) == 1:
+            raise ConnectionError("bucket went away")
+        real(entry, dest)
+
+    monkeypatch.setattr(repo, "fetch_blob", fails_first)
+    with pytest.raises(mat.ProvisioningError):
+        mat.ensure_pulled("nuextract3", digest)
+    _settle()
+
+    with pytest.raises(MaterializeError, match="bucket went away"):
+        mat.ensure_pulled("nuextract3", digest)
+    with pytest.raises(mat.ProvisioningError):
+        mat.ensure_pulled("nuextract3", digest)
+    _settle()
+
+    mat.ensure_pulled("nuextract3", digest)
+    assert node.list()
+
+
+def test_the_start_hook_copies_before_serving(repo, node, tmp_path: Path) -> None:
+    from types import SimpleNamespace
+
+    from docie_bench.inngest.worker import _desired_state_deployer
+
+    digest = _publish_gguf(repo, tmp_path)
+    served: list[str] = []
+    plane = SimpleNamespace(
+        supervisor=SimpleNamespace(serve_store_model=lambda model, **kw: served.append(model))
+    )
+    deploy = _desired_state_deployer(plane)
+    spec = {"model": "nuextract3", "pull_digest": digest}
+
+    with pytest.raises(mat.ProvisioningError):
+        deploy("nuextract3-a1b2c3", spec)
+    assert served == []
+    _settle()
+
+    deploy("nuextract3-a1b2c3", spec)
+    assert served == ["nuextract3"]

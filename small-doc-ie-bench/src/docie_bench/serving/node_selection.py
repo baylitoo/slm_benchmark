@@ -60,6 +60,8 @@ class NodeCandidate:
     free_effective_bytes: int | None
     #: Placements this node already owns. The spread preference.
     owned: int
+    #: Eligible only by copying the model from the shared repository first.
+    needs_pull: bool = False
 
     @property
     def priced(self) -> bool:
@@ -73,6 +75,7 @@ class NodeCandidate:
             "fits_now": self.fits_now,
             "free_effective_bytes": self.free_effective_bytes,
             "owned": self.owned,
+            "needs_pull": self.needs_pull,
         }
 
 
@@ -81,6 +84,7 @@ def _gate(
     *,
     model: str,
     stale: Collection[str],
+    published: bool = False,
 ) -> str:
     """The first hard reason this node cannot take ``model``, or ""."""
     node_id = str(snapshot.get("node_id") or "")
@@ -96,8 +100,17 @@ def _gate(
     # accepts it for exactly that reason, so this one does too rather than
     # silently excluding a node that may well hold the blob.
     if isinstance(held, list) and model not in held:
+        if published and snapshot.get("repository_pull") is True:
+            return ""
+        if published:
+            return "does not hold this model's blob and cannot copy it from the shared store"
         return "does not hold this model's blob"
     return ""
+
+
+def _needs_pull(snapshot: Mapping[str, Any], model: str) -> bool:
+    held = snapshot.get("store_models")
+    return isinstance(held, list) and model not in held
 
 
 def rank_nodes(
@@ -110,6 +123,7 @@ def rank_nodes(
     context_length: int | None = None,
     n_parallel: int = 1,
     margin_fraction: float = DEFAULT_MARGIN_FRACTION,
+    published: bool = False,
 ) -> list[NodeCandidate]:
     """Every known node, judged for ``model``, best first.
 
@@ -124,9 +138,11 @@ def rank_nodes(
        replica goes to a different machine rather than stacking on the roomiest
        one. Spreading is the point of having a fleet: two replicas on one node
        share its fate.
-    2. most instances that still fit, then most free budget -- headroom, so a
+    2. a node that holds the model before one that must copy it from the
+       shared repository first.
+    3. most instances that still fit, then most free budget -- headroom, so a
        node that is nearly full is not chosen while a roomier one idles.
-    3. priced before unpriceable, then node id for a deterministic result.
+    4. priced before unpriceable, then node id for a deterministic result.
     """
     owned: dict[str, int] = {}
     for row in placements:
@@ -139,7 +155,7 @@ def rank_nodes(
         node_id = str(snapshot.get("node_id") or "")
         if not node_id:
             continue
-        reason = _gate(snapshot, model=model, stale=stale)
+        reason = _gate(snapshot, model=model, stale=stale, published=published)
         fits_now: int | None = None
         free_effective: int | None = None
         if not reason:
@@ -173,6 +189,7 @@ def rank_nodes(
                 fits_now=fits_now,
                 free_effective_bytes=free_effective,
                 owned=owned.get(node_id, 0),
+                needs_pull=not reason and _needs_pull(snapshot, model),
             )
         )
 
@@ -180,6 +197,7 @@ def rank_nodes(
         key=lambda c: (
             not c.eligible,
             c.owned,
+            c.needs_pull,
             -(c.fits_now or 0),
             -(c.free_effective_bytes or 0),
             not c.priced,
@@ -200,6 +218,7 @@ def select_nodes(
     context_length: int | None = None,
     n_parallel: int = 1,
     margin_fraction: float = DEFAULT_MARGIN_FRACTION,
+    published: bool = False,
 ) -> tuple[list[str], list[NodeCandidate]]:
     """``(chosen, all_candidates)`` -- up to ``count`` DISTINCT nodes.
 
@@ -221,6 +240,7 @@ def select_nodes(
         context_length=context_length,
         n_parallel=n_parallel,
         margin_fraction=margin_fraction,
+        published=published,
     )
     chosen = [c.node_id for c in candidates if c.eligible][: max(0, count)]
     return chosen, candidates
