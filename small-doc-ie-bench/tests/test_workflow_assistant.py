@@ -565,3 +565,39 @@ def test_nothing_is_filled_when_nothing_matching_runs() -> None:
     todo = {(t["step"], t["param"]) for t in events["explanation"]["todo"]}
     assert ("match", "model") in todo
     assert ("order_data", "schema") in todo
+
+
+VOICE_PLAN = {
+    "name": "Voicemail summary",
+    "summary": "Transcribe a voicemail, then summarize it.",
+    "steps": [
+        {"id": "transcript", "kind": "transcribe", "after": [],
+         "params": {"audio": "{{input.document}}"}},
+        {"id": "summary", "kind": "chat", "after": ["transcript"],
+         "params": {"prompt": "Summarize {{steps.transcript.output.text}}"}},
+    ],
+}
+
+
+def test_a_transcribe_step_gets_a_speech_model_never_a_chat_model() -> None:
+    from docie_bench.platform.workflows.assistant_prefill import Inventory
+
+    stock = Inventory(
+        models={"chat": ["lfm3-1.7b-63aac1"], "transcribe": ["cohere-transcribe-nano-a1b2c3"]},
+        schemas=[],
+    )
+
+    events = _run_with(stock, VOICE_PLAN)
+
+    params = {s["id"]: s["params"] for s in events["spec"]["spec"]["steps"]}
+    assert params["transcript"]["model"] == "cohere-transcribe-nano-a1b2c3"
+    assert params["summary"]["model"] == "lfm3-1.7b-63aac1"
+
+
+def test_a_transcribe_step_stays_empty_without_a_speech_model() -> None:
+    from docie_bench.platform.workflows.assistant_prefill import Inventory
+
+    events = _run_with(Inventory(models={"chat": ["lfm3-1.7b-63aac1"]}, schemas=[]), VOICE_PLAN)
+
+    todo = {(t["step"], t["param"]) for t in events["explanation"]["todo"]}
+    assert ("transcript", "model") in todo

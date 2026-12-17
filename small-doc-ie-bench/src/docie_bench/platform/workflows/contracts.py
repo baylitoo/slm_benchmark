@@ -25,6 +25,7 @@ STEP_KINDS = (
     "pii_detect",  # POST /v1/security/pii/detect
     "anonymize",  # POST /v1/security/anonymize
     "guardrails",  # POST /v1/security/guardrails/check
+    "transcribe",  # /v1/audio/transcriptions on a speech deployment
     "chat",  # /v1/chat/completions on a deployment
     "agent",  # /v1/agents/{name}
     "http",  # outbound webhook
@@ -40,6 +41,7 @@ StepKind = Literal[
     "pii_detect",
     "anonymize",
     "guardrails",
+    "transcribe",
     "chat",
     "agent",
     "http",

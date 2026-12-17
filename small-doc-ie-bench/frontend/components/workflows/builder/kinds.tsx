@@ -1,4 +1,5 @@
 import {
+  AudioLines,
   Bot,
   Clock,
   FileSearch,
@@ -30,6 +31,7 @@ const KIND_ICONS: Record<string, Icon> = {
   pii_detect: Fingerprint,
   anonymize: ShieldCheck,
   guardrails: ShieldAlert,
+  transcribe: AudioLines,
   chat: MessageSquare,
   agent: Bot,
   http: Webhook,
@@ -105,6 +107,7 @@ const KIND_TONE: Record<string, StepTone> = {
   pii_detect: "amber",
   anonymize: "amber",
   guardrails: "amber",
+  transcribe: "teal",
   chat: "teal",
   agent: "teal",
   http: "rose",

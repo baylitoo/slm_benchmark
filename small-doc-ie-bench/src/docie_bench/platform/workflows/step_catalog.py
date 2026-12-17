@@ -22,7 +22,12 @@ ParamType = Literal[
     "duration",  # "30s", "15m", "2h", "3d"
 ]
 # Which list the Builder offers for a string param (free text stays allowed).
-ParamPicker = Literal["model", "schema", "agent", "connector"]
+ParamPicker = Literal["model", "speech_model", "schema", "agent", "connector"]
+
+# Languages Cohere Transcribe 2 lists; "auto" lets the model detect it.
+TRANSCRIBE_LANGUAGES = [
+    "auto", "en", "fr", "nl", "de", "es", "it", "pt", "pl", "el", "ar", "ja", "ko", "vi", "zh",
+]
 PaletteGroup = Literal["documents", "security", "models", "output", "logic"]
 # Hue of the step's icon on the canvas.
 Tone = Literal["orange", "violet", "blue", "teal", "rose", "amber"]
@@ -235,6 +240,42 @@ STEP_CATALOG: list[StepKindInfo] = [
         outputs=[
             _o("verdict", "string", "allow, or flag; a block fails the step."),
             _o("checks", "array", "The result of each check."),
+        ],
+    ),
+    StepKindInfo(
+        kind="transcribe",
+        label="Transcribe audio",
+        category="inference",
+        description="Turn speech in an audio file into text with a speech-to-text deployment.",
+        params=[
+            _p(
+                "model",
+                "string",
+                "Speech-to-text deployment name.",
+                required=True,
+                picker="speech_model",
+            ),
+            _p(
+                "audio",
+                "template",
+                "Audio file to transcribe (WAV, MP3, FLAC, M4A, Ogg, WebM), "
+                "e.g. {{input.document}}.",
+                required=True,
+            ),
+            _p(
+                "language",
+                "select",
+                "Set it when known; detection on short clips can guess wrong.",
+                default="auto",
+                options=TRANSCRIBE_LANGUAGES,
+            ),
+        ],
+        group="models",
+        outputs=[
+            _o("text", "string", "The transcript."),
+            _o("language", "string", "The language asked for, or auto."),
+            _o("filename", "string", "Name of the audio file."),
+            _o("usage", "object", "Token usage."),
         ],
     ),
     StepKindInfo(
