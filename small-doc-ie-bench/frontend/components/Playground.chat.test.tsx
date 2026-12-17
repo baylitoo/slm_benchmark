@@ -1256,3 +1256,40 @@ describe("ChatPanel", () => {
     expect(screen.queryByRole("button", { name: "Stop" })).not.toBeInTheDocument();
   });
 });
+
+describe("ChatPanel draft from Speech", () => {
+  beforeAll(() => {
+    Element.prototype.scrollIntoView = vi.fn();
+  });
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(api.listMcpServers).mockResolvedValue([]);
+  });
+
+  function renderWithDraft(draft: { id: number; text: string } | null) {
+    return (
+      <SWRConfig value={{ provider: () => new Map() }}>
+        <ToastProvider>
+          <ChatPanel
+            deployments={makePolling(RECORDS)}
+            selectable={RECORDS}
+            store={makePolling([])}
+            draft={draft}
+          />
+        </ToastProvider>
+      </SWRConfig>
+    );
+  }
+
+  it("puts a transcript in the composer, after what was already typed", async () => {
+    const user = userEvent.setup();
+    const view = render(renderWithDraft(null));
+    const composer = screen.getByPlaceholderText(/Type a message/);
+    await user.type(composer, "Translate:");
+
+    view.rerender(renderWithDraft({ id: 1, text: "Waar is het station?" }));
+
+    await waitFor(() => expect(composer).toHaveValue("Translate:\n\nWaar is het station?"));
+  });
+});

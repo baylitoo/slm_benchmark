@@ -37,6 +37,22 @@ describe("SpeechPanel", () => {
     expect(screen.queryByRole("option", { name: CHAT.spec!.name })).not.toBeInTheDocument();
   });
 
+  it("hands a transcript to Chat", async () => {
+    vi.mocked(api.transcribe).mockResolvedValue({ text: "Waar is het station?" });
+    const onSendToChat = vi.fn();
+    const user = userEvent.setup();
+    render(
+      <SpeechPanel deployments={[SPEECH]} transcriptionNames={speechNames} onSendToChat={onSendToChat} />,
+    );
+
+    const file = new File([new Uint8Array([82, 73, 70, 70])], "vraag.wav", { type: "audio/wav" });
+    await user.upload(screen.getByLabelText("Audio file"), file);
+    await user.click(screen.getByRole("button", { name: /Transcribe/ }));
+    await user.click(await screen.findByRole("button", { name: /Send to Chat/ }));
+
+    expect(onSendToChat).toHaveBeenCalledWith("Waar is het station?");
+  });
+
   it("says how to get a speech model when none is deployed", () => {
     render(<SpeechPanel deployments={[CHAT]} transcriptionNames={speechNames} />);
 

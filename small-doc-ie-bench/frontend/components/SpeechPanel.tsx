@@ -1,7 +1,17 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { AlertCircle, AudioLines, Boxes, Copy, Mic, Square, Upload, X } from "lucide-react";
+import {
+  AlertCircle,
+  AudioLines,
+  Boxes,
+  Copy,
+  MessageSquare,
+  Mic,
+  Square,
+  Upload,
+  X,
+} from "lucide-react";
 import {
   ApiError,
   ApiUnavailable,
@@ -39,11 +49,14 @@ export function SpeechPanel({
   deployments,
   transcriptionNames,
   onNavigate,
+  onSendToChat,
   active = true,
 }: {
   deployments: DeploymentRecord[];
   transcriptionNames: Set<string>;
   onNavigate?: NavigateToDeploy;
+  /** Puts a transcript in the Chat composer. */
+  onSendToChat?: (text: string) => void;
   /** False while the panel is hidden: an open microphone is closed then. */
   active?: boolean;
 }) {
@@ -299,14 +312,20 @@ export function SpeechPanel({
         {error && <Alert tone="err">{error}</Alert>}
 
         {results.map((r, i) => (
-          <TranscriptCard key={results.length - i} result={r} />
+          <TranscriptCard key={results.length - i} result={r} onSendToChat={onSendToChat} />
         ))}
       </div>
     </Card>
   );
 }
 
-function TranscriptCard({ result }: { result: Result }) {
+function TranscriptCard({
+  result,
+  onSendToChat,
+}: {
+  result: Result;
+  onSendToChat?: (text: string) => void;
+}) {
   const { t } = useI18n();
   const [copied, setCopied] = useState(false);
   const tokens = result.usage?.total_tokens;
@@ -330,6 +349,12 @@ function TranscriptCard({ result }: { result: Result }) {
           <Copy className="h-4 w-4" />
           {copied ? t("Copied") : t("Copy")}
         </Button>
+        {onSendToChat && result.text && (
+          <Button type="button" size="sm" variant="ghost" onClick={() => onSendToChat(result.text)}>
+            <MessageSquare className="h-4 w-4" />
+            {t("Send to Chat")}
+          </Button>
+        )}
       </div>
       <p className="whitespace-pre-wrap text-sm leading-relaxed" data-testid="transcript">
         {result.text || <span className="text-muted-foreground">{t("(no speech detected)")}</span>}
