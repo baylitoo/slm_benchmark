@@ -155,8 +155,12 @@ def place_replicas(
 
     holders = {node for node in view.owners.values() if node}
     open_snapshots = [s for s in view.snapshots if str(s.get("node_id") or "") not in holders]
+    from docie_bench.serving.materialize import digest_if_missing_somewhere
+
+    digest = digest_if_missing_somewhere(base, open_snapshots)
     chosen, candidates = select_nodes(
         base,
+        published=digest is not None,
         count=count,
         models=view.models,
         snapshots=open_snapshots,
@@ -183,11 +187,16 @@ def place_replicas(
     spec.pop("port", None)  # each replica gets its own port on its node
     if context_length is not None:
         spec["context_length"] = context_length
+    spec.pop("pull_digest", None)
+    pulls = {c.node_id for c in candidates if c.needs_pull}
     placed: list[dict[str, Any]] = []
     for node_id in chosen:
         name = mint_deployment_name(base)
+        node_spec = {**spec, "pull_digest": digest} if node_id in pulls else spec
         try:
-            catalog.set_desired_deployment(node_id, name, desired_state="running", spec=spec)
+            catalog.set_desired_deployment(
+                node_id, name, desired_state="running", spec=node_spec
+            )
         except DesiredStateConflictError as exc:
             raise HTTPException(
                 status_code=409,

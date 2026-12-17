@@ -199,3 +199,60 @@ def test_an_unconfigured_catalog_is_refused_with_the_untargeted_hint(
 
     assert caught.value.status_code == 503
     assert "node_id" in str(caught.value.detail)
+
+
+# --- copying from the shared repository (#595) ------------------------------
+
+
+def _can_pull(node_id: str = NODE) -> None:
+    with db.session_scope() as session:
+        assert session is not None
+        row = session.get(ServingNode, node_id)
+        assert row is not None
+        row.repository_pull = True
+
+
+def test_a_published_model_is_copied_onto_a_node_that_can_pull(
+    catalog: ModelCatalog, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from docie_bench.inngest.studio_api import deploy
+
+    monkeypatch.setattr(deploy, "_published_digest", lambda name: "sha256:" + "a" * 64)
+    _node(catalog, store_models=["something-else"])
+    _can_pull()
+
+    _deploy()
+
+    (row,) = catalog.desired_snapshot(NODE)["deployments"]
+    assert row["spec"]["pull_digest"] == "sha256:" + "a" * 64
+
+
+def test_a_node_that_cannot_pull_is_still_refused_when_published(
+    catalog: ModelCatalog, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from docie_bench.inngest.studio_api import deploy
+
+    monkeypatch.setattr(deploy, "_published_digest", lambda name: "sha256:" + "a" * 64)
+    _node(catalog, store_models=["something-else"])
+
+    with pytest.raises(HTTPException) as caught:
+        _deploy()
+
+    assert caught.value.status_code == 409
+    assert "not configured to copy" in str(caught.value.detail)
+
+
+def test_a_node_holding_the_model_gets_no_pull_digest(
+    catalog: ModelCatalog, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from docie_bench.inngest.studio_api import deploy
+
+    looked_up: list[str] = []
+    monkeypatch.setattr(deploy, "_published_digest", lambda name: looked_up.append(name))
+    _node(catalog, store_models=[MODEL])
+
+    _deploy()
+
+    (row,) = catalog.desired_snapshot(NODE)["deployments"]
+    assert "pull_digest" not in row["spec"]
+    assert looked_up == []

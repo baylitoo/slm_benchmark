@@ -431,3 +431,46 @@ def test_an_untargeted_deploy_on_one_node_still_sends_the_event(
     assert len(sent) == 1
     assert result.event_ids == ["evt-1"]
     assert _desired("only") == []
+
+
+# --- the shared repository (#595) -----------------------------------------
+
+
+def test_without_a_publication_a_node_lacking_the_model_stays_ineligible() -> None:
+    puller = {**_snapshot("puller", store_models=[]), "repository_pull": True}
+
+    ranked = _rank([puller], placements=[])
+
+    assert not ranked["puller"].eligible
+    assert ranked["puller"].reason == "does not hold this model's blob"
+
+
+def test_a_published_model_makes_a_node_that_can_pull_eligible() -> None:
+    puller = {**_snapshot("puller", store_models=[]), "repository_pull": True}
+
+    candidate = _rank([puller], placements=[], published=True)["puller"]
+
+    assert candidate.eligible
+    assert candidate.needs_pull
+
+
+def test_a_node_that_cannot_pull_stays_ineligible_even_when_published() -> None:
+    no_bucket = {**_snapshot("no-bucket", store_models=[]), "repository_pull": False}
+    old_node = _snapshot("old-node", store_models=[])  # predates the flag
+
+    ranked = _rank([no_bucket, old_node], placements=[], published=True)
+
+    assert not ranked["no-bucket"].eligible
+    assert "cannot copy it" in ranked["no-bucket"].reason
+    assert not ranked["old-node"].eligible
+
+
+def test_a_node_holding_the_model_outranks_one_that_must_copy_it() -> None:
+    holder = _snapshot("holder", free_gib=3)
+    puller = {**_snapshot("puller", store_models=[], free_gib=6), "repository_pull": True}
+
+    chosen, _ = select_nodes(
+        MODEL, models=_models(), snapshots=[puller, holder], placements=[], published=True
+    )
+
+    assert chosen == ["holder"]

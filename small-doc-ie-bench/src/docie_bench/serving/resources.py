@@ -793,6 +793,15 @@ class ResourceTracker:
 # ----------------------------------------------------------------- publish
 
 
+def _can_pull() -> bool:
+    from docie_bench.serving.materialize import can_pull
+
+    try:
+        return can_pull()
+    except Exception:  # noqa: BLE001 - never break the reconcile cycle
+        return False
+
+
 def _local_store_models() -> list[str]:
     """Names in THIS node's blob store (#562).
 
@@ -862,6 +871,7 @@ def publish_snapshot_via_catalog(snapshot: NodeSnapshot) -> None:
         ModelCatalog().publish_node_snapshot(
             node_id=resolve_node_id(),
             store_models=_local_store_models(),
+            repository_pull=_can_pull(),
             model_footprints=_local_model_footprints(),
             total_bytes=snapshot.total_bytes,
             free_bytes=snapshot.free_bytes,

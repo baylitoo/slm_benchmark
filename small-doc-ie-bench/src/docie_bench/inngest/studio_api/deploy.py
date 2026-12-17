@@ -147,7 +147,8 @@ async def _trigger_replicated_deploy(
     if view is not None and view.is_fleet and to_add:
         # More than one node: an untargeted event may land anywhere, so place
         # by fit as desired state instead (#664 A4).
-        placed = place_replicas(
+        placed = await asyncio.to_thread(
+            place_replicas,
             payload.model,
             len(to_add),
             view,
@@ -292,16 +293,22 @@ def _target_node_deploy(
             ),
         )
     held = node.get("store_models")
+    pull_digest: str | None = None
     if isinstance(held, list) and payload.model not in held:
-        raise HTTPException(
-            status_code=409,
-            detail=(
-                f"serving node {payload.node_id!r} does not hold {payload.model!r}. "
-                f"The catalog knows the model globally but the blob store is "
-                f"node-local, so seed it there first "
-                f"(`docie-serving store seed-ollama ...` on that node)"
-            ),
-        )
+        pull_digest = _published_digest(payload.model)
+        if pull_digest is None or node.get("repository_pull") is not True:
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    f"serving node {payload.node_id!r} does not hold {payload.model!r}"
+                    + (
+                        " and is not configured to copy it from the shared store"
+                        if pull_digest is not None
+                        else ""
+                    )
+                    + "; seed it onto that node first (Models > Add model)"
+                ),
+            )
     from docie_bench.inngest.serving_api import admit_replica_ram
 
     admit_replica_ram(
@@ -318,7 +325,7 @@ def _target_node_deploy(
             str(payload.node_id),
             deployment_name,
             desired_state="running",
-            spec=_desired_spec(payload),
+            spec=_desired_spec(payload, pull_digest=pull_digest),
         )
     except DesiredStateConflictError as exc:
         raise HTTPException(
@@ -331,13 +338,17 @@ def _target_node_deploy(
         topics=[],
         detail=(
             f"recorded as desired state for node {payload.node_id!r} "
-            f"(generation {written['node_desired_generation']}); that node's "
-            f"reconciler converges within one cycle"
+            f"(generation {written['node_desired_generation']}); "
+            + (
+                "that node copies the model from the shared store, then starts it"
+                if pull_digest
+                else "that node's reconciler converges within one cycle"
+            )
         ),
     )
 
 
-def _desired_spec(payload: DeployRequest) -> dict[str, Any]:
+def _desired_spec(payload: DeployRequest, *, pull_digest: str | None = None) -> dict[str, Any]:
     """The spec a desired-state row carries for a deploy.
 
     Deliberately thin. The owning node resolves the store entry, allocates the
@@ -353,6 +364,9 @@ def _desired_spec(payload: DeployRequest) -> dict[str, Any]:
     }
     if payload.port is not None:
         spec["port"] = payload.port
+    if pull_digest:
+        # The publication the node copies when it lacks the model.
+        spec["pull_digest"] = pull_digest
     for knob in DESIRED_LAUNCH_KNOBS:
         value = getattr(payload, knob)
         if value is not None and not (knob == "n_parallel" and value == 1):
@@ -435,8 +449,12 @@ def _auto_place_deploy(
             ),
         )
 
+    from docie_bench.serving.materialize import digest_if_missing_somewhere
+
+    digest = digest_if_missing_somewhere(payload.model, snapshots)
     chosen, candidates = select_nodes(
         payload.model,
+        published=digest is not None,
         count=payload.replicas,
         models=models,
         snapshots=snapshots,
@@ -463,6 +481,7 @@ def _auto_place_deploy(
             ).strip(),
         )
 
+    pulls = {c.node_id for c in candidates if c.needs_pull}
     placed: list[dict[str, Any]] = []
     for node_id in chosen:
         deployment_name = payload.name or mint_deployment_name(payload.model)
@@ -471,7 +490,7 @@ def _auto_place_deploy(
                 node_id,
                 deployment_name,
                 desired_state="running",
-                spec=_desired_spec(payload),
+                spec=_desired_spec(payload, pull_digest=digest if node_id in pulls else None),
             )
         except DesiredStateConflictError as exc:
             # A minted name collided, or a concurrent write touched this row.
@@ -527,15 +546,16 @@ async def trigger_deploy(
         )
     if payload.auto_place:
         _refuse_runtime_on_desired_path(payload)
-        return _auto_place_deploy(payload, tenant)
+        # Off the event loop: placement may read the shared repository.
+        return await asyncio.to_thread(_auto_place_deploy, payload, tenant)
     if payload.node_id:
         _refuse_runtime_on_desired_path(payload)
-        return _target_node_deploy(payload, tenant)
+        return await asyncio.to_thread(_target_node_deploy, payload, tenant)
     if payload.replicas > 1:
         return await _trigger_replicated_deploy(payload, tenant)
     if not payload.runtime and _is_fleet(payload.model):
         # An untargeted event on a fleet lands on whichever node Inngest picks.
-        return _auto_place_deploy(payload, tenant)
+        return await asyncio.to_thread(_auto_place_deploy, payload, tenant)
     channel = f"deploy:{uuid.uuid4().hex}"
     data: dict[str, Any] = payload.model_dump(exclude_none=True)
     data["channel"] = channel
@@ -580,28 +600,10 @@ class SeedHfRequest(BaseModel):
 
 
 def _published_digest(name: str) -> str | None:
-    """The manifest ``name`` resolves to in the shared repository, pinned now so
-    a retry on the node copies the same build. ``None`` without a repository,
-    when the name is not published, or when the repository cannot be read."""
-    from docie_bench.serving.model_repository import (
-        ModelRepositoryError,
-        repository_from_settings,
-    )
+    """Pinned at request time, so a retry on the node copies the same build."""
+    from docie_bench.serving.materialize import published_digest
 
-    if not name:
-        return None
-    try:
-        # Inside the try: building the client can fail too (no boto3 here).
-        repository = repository_from_settings()
-        if repository is None:
-            return None
-        return repository.resolve(name)
-    except ModelRepositoryError:
-        return None
-    except Exception:  # noqa: BLE001 - an unreachable bucket falls back to the source
-        logger.warning("shared model repository unreadable; seeding %s from source", name,
-                       exc_info=True)
-        return None
+    return published_digest(name)
 
 
 def _seed_on_node(kind: str, data: dict[str, Any], tenant: Any) -> _shared.TriggerResponse:

@@ -1240,8 +1240,11 @@ class ServingReconciler:
                 continue
             try:
                 self._deployer(name, specs.get(name, {}))
-            except Exception:  # noqa: BLE001 - one failure must not stall the plan
-                logger.warning("desired-state start of %s failed", name, exc_info=True)
+            except Exception as exc:  # noqa: BLE001 - one failure must not stall the plan
+                if type(exc).__name__ == "ProvisioningError":
+                    logger.info("desired-state start of %s waits: %s", name, exc)
+                else:
+                    logger.warning("desired-state start of %s failed", name, exc_info=True)
                 ok = False
             self._heartbeat()
 
