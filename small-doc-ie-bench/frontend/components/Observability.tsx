@@ -549,6 +549,13 @@ function formatLatency(ms: number | null): string {
   return `${Math.round(ms)}ms`;
 }
 
+/** "12.5 min · 0.31× real time"; "—" for a deployment with no audio. */
+export function formatAudio(seconds?: number | null, factor?: number | null): string {
+  if (seconds == null) return "—";
+  const length = seconds < 60 ? `${Math.round(seconds)} s` : `${(seconds / 60).toFixed(1)} min`;
+  return factor == null ? length : `${length} · ${factor}× real time`;
+}
+
 function totalTokens(entry: UsageDeployment): number {
   return entry.prompt_tokens + entry.completion_tokens;
 }
@@ -571,6 +578,7 @@ export function UsageCard({ active }: { active: boolean }) {
   const nodes = usage.data?.nodes ?? [];
   const maxTokens = Math.max(1, ...entries.map(totalTokens));
   const anyTokens = entries.some((entry) => totalTokens(entry) > 0);
+  const anyAudio = entries.some((entry) => entry.audio_seconds != null);
 
   return (
     <Card
@@ -657,6 +665,11 @@ export function UsageCard({ active }: { active: boolean }) {
                   <th className="py-1.5 pr-3 text-right font-medium"><T>Tokens out</T></th>
                   <th className="py-1.5 pr-3 text-right font-medium"><T>Avg latency</T></th>
                   <th className="py-1.5 pr-3 text-right font-medium"><T>p95</T></th>
+                  {anyAudio && (
+                    <th className="py-1.5 pr-3 text-right font-medium" title="Audio transcribed · processing time per second of audio">
+                      <T>Audio</T>
+                    </th>
+                  )}
                   <th className="py-1.5 text-right font-medium"><T>Last used</T></th>
                 </tr>
               </thead>
@@ -726,6 +739,11 @@ export function UsageCard({ active }: { active: boolean }) {
                         <td className="py-1.5 pr-3 text-right tabular-nums">
                           {formatLatency(entry.p95_latency_ms)}
                         </td>
+                        {anyAudio && (
+                          <td className="py-1.5 pr-3 text-right tabular-nums">
+                            {formatAudio(entry.audio_seconds, entry.realtime_factor)}
+                          </td>
+                        )}
                         <td className="py-1.5 text-right text-xs text-muted-foreground">
                           {entry.last_used_at
                             ? `${formatAge(secondsAgo(entry.last_used_at))} ago`
@@ -734,7 +752,7 @@ export function UsageCard({ active }: { active: boolean }) {
                       </tr>
                       {hasTools && isOpen && (
                         <tr className="border-b border-border/60 last:border-0">
-                          <td colSpan={8} className="bg-muted/40 py-2 pl-8 pr-3">
+                          <td colSpan={anyAudio ? 9 : 8} className="bg-muted/40 py-2 pl-8 pr-3">
                             <table className="w-full max-w-md text-left text-xs">
                               <thead>
                                 <tr className="text-muted-foreground">

@@ -87,6 +87,10 @@ export interface UsageDeployment {
   p95_latency_ms: number | null;
   last_used_at: string | null;
   tool_calls: UsageToolCall[];
+  /** Seconds of audio transcribed (speech models only). */
+  audio_seconds?: number | null;
+  /** Processing time per second of audio; below 1 is faster than real time. */
+  realtime_factor?: number | null;
 }
 
 /** The same aggregates per serving node (``node_id`` null = not attributed). */

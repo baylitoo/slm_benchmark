@@ -18,6 +18,7 @@ from sqlalchemy import (
     BigInteger,
     Boolean,
     DateTime,
+    Float,
     ForeignKey,
     Integer,
     String,
@@ -226,6 +227,10 @@ class UsageRecord(Base):
     # The serving node that answered, so traffic, errors and latency can be
     # read per machine. Null when unknown (a store route spread over replicas).
     node_id: Mapped[str | None] = mapped_column(String(32), index=True, nullable=True)
+    # Seconds of audio a "transcribe" request carried; null for every other
+    # surface, for an error, and when the length is unknown (an undecoded
+    # non-WAV upload on a node without ffmpeg).
+    audio_seconds: Mapped[float | None] = mapped_column(Float, nullable=True)
     created_at: Mapped[dt.datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, index=True
     )

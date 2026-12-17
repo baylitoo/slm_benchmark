@@ -319,3 +319,40 @@ def test_decoding_stops_just_past_the_limit(monkeypatch, tmp_path: Path) -> None
     pcm = audio._decode_pcm(upload, shutil.which("ffmpeg") or "ffmpeg")
 
     assert len(pcm) <= 3.1 * audio.SAMPLE_RATE * 2
+
+
+def test_usage_records_the_seconds_of_audio(api, monkeypatch) -> None:
+    client, _ = api
+    rows: list[dict[str, object]] = []
+    monkeypatch.setattr(
+        "docie_bench.chat_api.usage_store.record_usage", lambda **kw: rows.append(kw)
+    )
+    two_seconds = audio._wav(array("h", [0] * (2 * audio.SAMPLE_RATE)))
+
+    assert _post(client, body=two_seconds).status_code == 200
+    assert rows[-1]["audio_seconds"] == 2.0
+
+
+def test_an_unknown_length_is_recorded_as_unknown_not_zero(api, monkeypatch) -> None:
+    client, _ = api
+    rows: list[dict[str, object]] = []
+    monkeypatch.setattr(
+        "docie_bench.chat_api.usage_store.record_usage", lambda **kw: rows.append(kw)
+    )
+
+    assert _post(client, name="memo.mp3", body=MP3).status_code == 200
+    assert rows[-1]["audio_seconds"] is None
+
+
+def test_a_malformed_wav_header_is_an_unknown_length_not_an_error(api, monkeypatch) -> None:
+    import struct
+
+    client, _ = api
+    rows: list[dict[str, object]] = []
+    monkeypatch.setattr(
+        "docie_bench.chat_api.usage_store.record_usage", lambda **kw: rows.append(kw)
+    )
+    body = b"RIFF" + struct.pack("<I", 36) + b"WAVEJUNK" + struct.pack("<I", 0xFFFFFFFF)
+
+    assert _post(client, body=body).status_code == 200
+    assert rows[-1]["audio_seconds"] is None

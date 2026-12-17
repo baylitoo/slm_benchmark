@@ -196,7 +196,11 @@ def _wav(samples: array[int]) -> bytes:
 def _prepare(upload: AudioUpload) -> list[AudioChunk]:
     binary = ffmpeg()
     if binary is None:
-        return [AudioChunk(upload.filename, upload.mime_type, upload.data)]
+        return [
+            AudioChunk(
+                upload.filename, upload.mime_type, upload.data, 0.0, _wav_seconds(upload.data)
+            )
+        ]
     samples = array("h")
     samples.frombytes(_decode_pcm(upload, binary))
     if len(samples) > MAX_AUDIO_S * SAMPLE_RATE:
@@ -211,6 +215,25 @@ def _prepare(upload: AudioUpload) -> list[AudioChunk]:
         for i, (a, b) in enumerate(zip(bounds, bounds[1:], strict=False))
         if b > a
     ]
+
+
+def _wav_seconds(data: bytes) -> float | None:
+    """Length of a WAV from its header; None for anything else or a bad header."""
+    if not data.startswith(b"RIFF"):
+        return None
+    try:
+        with wave.open(io.BytesIO(data), "rb") as w:
+            rate = w.getframerate()
+            return w.getnframes() / rate if rate else None
+    except Exception:  # noqa: BLE001 - usage metadata must never fail the request
+        return None
+
+
+def audio_length(chunks: list[AudioChunk]) -> float | None:
+    """Total seconds of audio across ``chunks``; None when any length is unknown."""
+    if any(chunk.end_s is None for chunk in chunks):
+        return None
+    return round(sum((chunk.end_s or 0.0) - chunk.start_s for chunk in chunks), 2)
 
 
 async def prepare_audio(upload: AudioUpload) -> list[AudioChunk]:
