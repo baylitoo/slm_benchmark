@@ -8,8 +8,14 @@ import { Table, type Column } from "../patterns/Table";
 import { Alert, Badge, Button, Card, EmptyState, Field, Segmented, Select, TextInput } from "../ui";
 import { useAsync } from "@/lib/useAsync";
 import { useI18n } from "@/lib/i18n";
+import { ModelLoading } from "@/lib/api/core";
+import { deploymentServesAny, transcriptionDeploymentNames } from "@/lib/api/helpers";
+import { getDeployments, getFamilies, getStore } from "@/lib/api/serving";
 import {
+  AUDIO_SUFFIXES,
+  clock,
   fileSuffix,
+  isAudioFile,
   listParseStrategies,
   parseDocument,
   type ParseBlock,
@@ -27,7 +33,43 @@ interface RunSlot {
   error?: string;
 }
 
-const ACCEPT = ".pdf,.png,.jpg,.jpeg,.tif,.tiff,.txt";
+const ACCEPT = [".pdf", ".png", ".jpg", ".jpeg", ".tif", ".tiff", ".txt", ...AUDIO_SUFFIXES].join(",");
+const TRANSCRIBE = "transcribe";
+const MAX_LOAD_RETRIES = 6;
+
+/** Speech-to-text deployments, for an audio file. */
+function useSpeechModels(): string[] {
+  const deployments = useAsync("documents-parse-deployments", () => getDeployments().catch(() => []));
+  const store = useAsync("documents-parse-store", () => getStore().catch(() => []));
+  const families = useAsync("documents-parse-families", () => getFamilies().catch(() => []));
+  return useMemo(() => {
+    const speech = transcriptionDeploymentNames(store.data, families.data);
+    return (deployments.data ?? [])
+      .filter((d) => deploymentServesAny(d, speech))
+      .map((d) => d.spec?.name ?? "")
+      .filter(Boolean);
+  }, [deployments.data, store.data, families.data]);
+}
+
+/** Parse, waiting while a cold speech model loads. */
+async function parseWaiting(
+  file: File,
+  options: Parameters<typeof parseDocument>[1],
+  onWait: (message: string | null) => void,
+): Promise<ParseResult> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const result = await parseDocument(file, options);
+      onWait(null);
+      return result;
+    } catch (e) {
+      if (!(e instanceof ModelLoading) || attempt >= MAX_LOAD_RETRIES) throw e;
+      const wait = Math.min(Math.max(e.etaSeconds, 2), 15);
+      onWait(`Model ${e.deployment} is starting, retrying in ${Math.ceil(wait)}s…`);
+      await new Promise((r) => setTimeout(r, wait * 1000));
+    }
+  }
+}
 
 /** Why a strategy can't run on this file, or null when it can. */
 function blockedReason(s: ParseStrategy, file: File | null): string | null {
@@ -54,6 +96,13 @@ export function Parse({ active: _active }: { active: boolean }) {
   const [language, setLanguage] = useState("");
   const [running, setRunning] = useState(false);
   const [slots, setSlots] = useState<RunSlot[]>([]);
+  const [waiting, setWaiting] = useState<string | null>(null);
+  const speechModels = useSpeechModels();
+  const [speechModel, setSpeechModel] = useState("");
+  const audio = isAudioFile(file);
+  useEffect(() => {
+    if (speechModels.length && !speechModels.includes(speechModel)) setSpeechModel(speechModels[0]);
+  }, [speechModels, speechModel]);
   // Bumped on every run and file change; a finishing run only writes results if it is still current.
   const runId = useRef(0);
 
@@ -66,8 +115,9 @@ export function Parse({ active: _active }: { active: boolean }) {
     if (!ok(right) || right === nextLeft) setRight(firstUsable(list, file, nextLeft));
   }, [list, file, left, right]);
 
-  const chosen = (mode === "compare" ? [left, right] : [left]).filter(Boolean);
-  const canRun = Boolean(file) && chosen.length === (mode === "compare" ? 2 : 1) && !running;
+  const chosen = audio ? [TRANSCRIBE] : (mode === "compare" ? [left, right] : [left]).filter(Boolean);
+  const canRun =
+    Boolean(file) && (audio || chosen.length === (mode === "compare" ? 2 : 1)) && !running;
 
   async function run() {
     if (!file || !canRun) return;
@@ -75,7 +125,9 @@ export function Parse({ active: _active }: { active: boolean }) {
     setRunning(true);
     setSlots(chosen.map((strategy) => ({ strategy })));
     const settled = await Promise.allSettled(
-      chosen.map((strategy) => parseDocument(file, { strategy, pages, language })),
+      audio
+        ? [parseWaiting(file, { strategy: TRANSCRIBE, language, model: speechModel || undefined }, setWaiting)]
+        : chosen.map((strategy) => parseDocument(file, { strategy, pages, language })),
     );
     if (id !== runId.current) return;
     setSlots(
@@ -91,7 +143,8 @@ export function Parse({ active: _active }: { active: boolean }) {
     setRunning(false);
   }
 
-  const label = (id: string) => list.find((s) => s.id === id)?.label ?? id;
+  const label = (id: string) =>
+    id === TRANSCRIBE ? t("Transcript") : (list.find((s) => s.id === id)?.label ?? id);
 
   function pickFile(next: File | null) {
     runId.current += 1;
@@ -104,7 +157,7 @@ export function Parse({ active: _active }: { active: boolean }) {
     <div>
       <PageHeader
         title="Parse"
-        subtitle="Turn PDFs and images into text, markdown and layout with the strategy of your choice."
+        subtitle="Turn PDFs and images into text, markdown and layout, or audio into a timed transcript."
         actions={
           <Button onClick={run} disabled={!canRun} loading={running}>
             <Play className="h-4 w-4" /> {t("Run parse")}
@@ -114,7 +167,7 @@ export function Parse({ active: _active }: { active: boolean }) {
 
       <Card icon={<FileText className="h-5 w-5" />} title="Document" className="mb-4">
         <div className="grid gap-4 md:grid-cols-2">
-          <Field label="File" required hint="PDF, PNG, JPEG, TIFF or plain text.">
+          <Field label="File" required hint="PDF, PNG, JPEG, TIFF, plain text, or audio (WAV, MP3, M4A, Ogg, WebM).">
             <div className="flex h-10 items-center gap-2">
               <input
                 ref={fileInput}
@@ -133,6 +186,16 @@ export function Parse({ active: _active }: { active: boolean }) {
               </span>
             </div>
           </Field>
+          {audio ? (
+            <SpeechFields
+              models={speechModels}
+              model={speechModel}
+              onModel={setSpeechModel}
+              language={language}
+              onLanguage={setLanguage}
+            />
+          ) : (
+          <>
           <Field label="Mode">
             <div className="flex h-10 items-center">
               <Segmented<Mode>
@@ -168,7 +231,14 @@ export function Parse({ active: _active }: { active: boolean }) {
               aria-label="Language"
             />
           </Field>
+          </>
+          )}
         </div>
+        {waiting && (
+          <Alert tone="info" className="mt-3">
+            {waiting}
+          </Alert>
+        )}
       </Card>
 
       {slots.length > 0 ? (
@@ -181,6 +251,48 @@ export function Parse({ active: _active }: { active: boolean }) {
         <StrategyCatalog list={list} loading={strategies.loading} error={strategies.error} />
       )}
     </div>
+  );
+}
+
+function SpeechFields({
+  models,
+  model,
+  onModel,
+  language,
+  onLanguage,
+}: {
+  models: string[];
+  model: string;
+  onModel: (name: string) => void;
+  language: string;
+  onLanguage: (code: string) => void;
+}) {
+  return (
+    <>
+      <Field label="Speech model" hint="Audio is transcribed: one segment per pause, with its time range.">
+        {models.length ? (
+          <Select value={model} onChange={(e) => onModel(e.target.value)} aria-label="Speech model">
+            {models.map((name) => (
+              <option key={name} value={name}>
+                {name}
+              </option>
+            ))}
+          </Select>
+        ) : (
+          <Alert tone="warn">
+            No speech model is deployed. Add ggml-org/cohere-transcribe-2.0-nano-GGUF from Models, then deploy it.
+          </Alert>
+        )}
+      </Field>
+      <Field label="Language" hint="ISO code such as nl, fr or en. Empty = detected.">
+        <TextInput
+          value={language}
+          onChange={(e) => onLanguage(e.target.value)}
+          placeholder="nl"
+          aria-label="Language"
+        />
+      </Field>
+    </>
   );
 }
 
@@ -352,7 +464,9 @@ function ResultPanel({ title, slot, running }: { title: string; slot: RunSlot; r
             <option value="all">All pages</option>
             {result.pages.map((p) => (
               <option key={p.page} value={String(p.page)}>
-                {t("Page {n}", { n: p.page })}
+                {p.start_s != null
+                  ? `${clock(p.start_s)}–${clock(p.end_s)}`
+                  : t("Page {n}", { n: p.page })}
               </option>
             ))}
           </Select>

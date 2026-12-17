@@ -24,6 +24,7 @@ import asyncio
 import json
 import time
 from collections.abc import AsyncIterator, Callable, Coroutine
+from dataclasses import dataclass
 from typing import Annotated, Any
 
 import httpx
@@ -38,7 +39,7 @@ from docie_bench.agents.api import (
     _client,
     agents_tenant_guard,
 )
-from docie_bench.audio import AudioUploadError, prepare_audio, read_audio_upload
+from docie_bench.audio import AudioChunk, AudioUploadError, prepare_audio, read_audio_upload
 from docie_bench.inngest.serving_api import trigger_deployment_load
 from docie_bench.llm.model_profiles import ModelProfile
 from docie_bench.llm.mojibake import fix_completion_content
@@ -1569,6 +1570,38 @@ async def audio_transcriptions(
         chunks = await prepare_audio(upload)
     except AudioUploadError as exc:
         return openai_error(str(exc), status_code=exc.status_code, error_type="invalid_audio")
+    outcome = await transcribe_chunks(
+        tenant, model, chunks, language=language, temperature=temperature
+    )
+    if isinstance(outcome, JSONResponse):
+        return outcome
+    result = outcome.joined
+    if response_format == "text":
+        text = str(result.get("text") or "")
+        return PlainTextResponse(text + "\n" if text else "")
+    return result
+
+
+@dataclass
+class TranscriptionOutcome:
+    """Per-chunk transcripts in order (each with ``start_s``/``end_s``), and
+    the joined transcript the OpenAI route answers with."""
+
+    deployment: str
+    parts: list[dict[str, Any]]
+    joined: dict[str, Any]
+
+
+async def transcribe_chunks(
+    tenant: TenantContext,
+    model: str,
+    chunks: list[AudioChunk],
+    *,
+    language: str | None = None,
+    temperature: float | None = None,
+) -> TranscriptionOutcome | JSONResponse:
+    """Transcribe prepared chunks on ``model`` as ``tenant``: one usage row and
+    a recency stamp, like every inference route. Nothing is kept."""
     resolved = await _resolve_or_error(model)
     if isinstance(resolved, JSONResponse):
         return resolved
@@ -1581,11 +1614,10 @@ async def audio_transcriptions(
         data["temperature"] = str(temperature)
     client: httpx.AsyncClient = _client()
     started = time.perf_counter()
-    result: dict[str, Any] | JSONResponse
+    result: dict[str, Any] | JSONResponse = {}
     # Chunks go one after another: llama-server serves one request at a time
     # for encoder-decoder models, and the text must keep its order.
     parts: list[dict[str, Any]] = []
-    result = {}
     for chunk in chunks:
         try:
             upstream = await client.post(
@@ -1605,19 +1637,18 @@ async def audio_transcriptions(
         result = _transcription_result(upstream)
         if isinstance(result, JSONResponse):
             break
-        parts.append(result)
+        parts.append({**result, "start_s": chunk.start_s, "end_s": chunk.end_s})
     if not isinstance(result, JSONResponse):
-        result = _joined_transcripts(parts)
+        result = _joined_transcripts([
+            {k: v for k, v in p.items() if k not in ("start_s", "end_s")} for p in parts
+        ])
     _record_usage_outcome(
         profile.name, "transcribe", tenant.tenant_id, started, result, tenant.api_key_id
     )
     if isinstance(result, JSONResponse):
         return result
     recency.stamp_served_profile(profile.name)
-    if response_format == "text":
-        text = str(result.get("text") or "")
-        return PlainTextResponse(text + "\n" if text else "")
-    return result
+    return TranscriptionOutcome(deployment=profile.name, parts=parts, joined=result)
 
 
 def _transcription_result(upstream: httpx.Response) -> dict[str, Any] | JSONResponse:

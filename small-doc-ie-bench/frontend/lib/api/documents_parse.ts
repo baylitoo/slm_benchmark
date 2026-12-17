@@ -2,7 +2,22 @@
 
 import { API_BASE } from "../env";
 import { authHeader } from "../apiKey";
-import { ApiError, ApiUnavailable, detailOf, readBody, request, unauthorizedError } from "./core";
+import {
+  ApiError,
+  ApiUnavailable,
+  ModelLoading,
+  detailOf,
+  readBody,
+  request,
+  unauthorizedError,
+} from "./core";
+
+/** Suffixes the parse endpoint transcribes instead of reading as a document. */
+export const AUDIO_SUFFIXES = [".wav", ".mp3", ".flac", ".m4a", ".mp4", ".ogg", ".oga", ".opus", ".webm"];
+
+export function isAudioFile(file: File | null): boolean {
+  return !!file && AUDIO_SUFFIXES.includes(fileSuffix(file.name));
+}
 
 export type ParseFormat = "text" | "markdown" | "blocks";
 
@@ -40,6 +55,9 @@ export interface ParsePage {
   text: string | null;
   markdown: string | null;
   blocks: ParseBlock[];
+  /** Audio only: where the segment sits in the recording, in seconds. */
+  start_s?: number | null;
+  end_s?: number | null;
 }
 
 export interface ParseResult {
@@ -66,6 +84,8 @@ export interface ParseOptions {
   pages?: string;
   language?: string;
   formats?: ParseFormat[];
+  /** Audio only: the speech-to-text deployment. */
+  model?: string;
 }
 
 export function listParseStrategies(): Promise<ParseStrategy[]> {
@@ -79,6 +99,7 @@ export async function parseDocument(file: File, options: ParseOptions): Promise<
   if (options.pages?.trim()) form.append("pages", options.pages.trim());
   if (options.language?.trim()) form.append("language", options.language.trim());
   if (options.formats?.length) form.append("formats", options.formats.join(","));
+  if (options.model) form.append("model", options.model);
 
   let res: Response;
   try {
@@ -91,9 +112,22 @@ export async function parseDocument(file: File, options: ParseOptions): Promise<
     throw new ApiUnavailable(0, e instanceof Error ? e.message : "Network error");
   }
   const body = await readBody(res);
+  if (res.status === 202 && body && typeof body === "object") {
+    const loading = body as { status?: string; deployment?: string; eta_seconds?: number };
+    if (loading.status === "loading") {
+      throw new ModelLoading(loading.deployment ?? options.model ?? "model", loading.eta_seconds ?? 0);
+    }
+  }
   if (res.ok) return body as ParseResult;
   if (res.status === 401) throw unauthorizedError(body);
   throw new ApiError(res.status, detailOf(body, `Parse failed (HTTP ${res.status})`));
+}
+
+/** "01:05" for 65 seconds; "?" when unknown. */
+export function clock(seconds: number | null | undefined): string {
+  if (seconds == null) return "?";
+  const whole = Math.floor(seconds);
+  return `${String(Math.floor(whole / 60)).padStart(2, "0")}:${String(whole % 60).padStart(2, "0")}`;
 }
 
 /** Lower-cased suffix of a file name, e.g. ".pdf". */

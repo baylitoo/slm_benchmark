@@ -62,6 +62,9 @@ class ParsePage(BaseModel):
     text: str | None = None
     markdown: str | None = None
     blocks: list[ParseBlock] = Field(default_factory=list)
+    #: Audio only: where this segment sits in the recording, in seconds.
+    start_s: float | None = None
+    end_s: float | None = None
 
 
 class ParseResponse(BaseModel):

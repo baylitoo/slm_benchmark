@@ -130,6 +130,10 @@ class AudioChunk:
     filename: str
     mime_type: str
     data: bytes
+    #: Where the chunk sits in the original audio; ``end_s`` is None when the
+    #: audio was passed through undecoded (no ffmpeg), so its length is unknown.
+    start_s: float = 0.0
+    end_s: float | None = None
 
 
 def ffmpeg() -> str | None:
@@ -201,7 +205,9 @@ def _prepare(upload: AudioUpload) -> list[AudioChunk]:
         )
     bounds = [0, *split_points(samples), len(samples)]
     return [
-        AudioChunk(f"audio-{i}.wav", "audio/wav", _wav(samples[a:b]))
+        AudioChunk(
+            f"audio-{i}.wav", "audio/wav", _wav(samples[a:b]), a / SAMPLE_RATE, b / SAMPLE_RATE
+        )
         for i, (a, b) in enumerate(zip(bounds, bounds[1:], strict=False))
         if b > a
     ]
