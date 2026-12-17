@@ -1,0 +1,91 @@
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { SpeechPanel } from "@/components/SpeechPanel";
+import * as api from "@/lib/api";
+import type { DeploymentRecord } from "@/lib/api";
+
+vi.mock("@/lib/api", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/api")>();
+  return { ...actual, transcribe: vi.fn() };
+});
+
+function deployment(name: string): DeploymentRecord {
+  return {
+    spec: { name, launch: { runtime: "llama_cpp", model: `${name}.gguf` } },
+    state: "ready",
+    endpoint: "http://127.0.0.1:8081",
+  };
+}
+
+const SPEECH_NAME = "cohere-transcribe-nano-a1b2c3";
+const SPEECH = deployment(SPEECH_NAME);
+const CHAT = deployment("lfm2.5-350m-d4e5f6");
+const speechNames = new Set(["cohere-transcribe-nano-a1b2c3"]);
+
+describe("SpeechPanel", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    URL.createObjectURL = vi.fn(() => "blob:clip");
+    URL.revokeObjectURL = vi.fn();
+  });
+
+  it("offers only speech deployments", () => {
+    render(<SpeechPanel deployments={[SPEECH, CHAT]} transcriptionNames={speechNames} />);
+
+    expect(screen.getByRole("option", { name: SPEECH_NAME })).toBeInTheDocument();
+    expect(screen.queryByRole("option", { name: CHAT.spec!.name })).not.toBeInTheDocument();
+  });
+
+  it("says how to get a speech model when none is deployed", () => {
+    render(<SpeechPanel deployments={[CHAT]} transcriptionNames={speechNames} />);
+
+    expect(screen.getByText("No speech model deployed yet.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Transcribe/ })).toBeDisabled();
+  });
+
+  it("sends an uploaded file with the chosen language and shows the transcript", async () => {
+    vi.mocked(api.transcribe).mockResolvedValue({ text: "Bonjour, une table pour deux." });
+    const user = userEvent.setup();
+    render(<SpeechPanel deployments={[SPEECH]} transcriptionNames={speechNames} />);
+
+    await user.selectOptions(screen.getByRole("combobox", { name: /Language/ }), "fr");
+    const file = new File([new Uint8Array([82, 73, 70, 70])], "question.wav", { type: "audio/wav" });
+    await user.upload(screen.getByLabelText("Audio file"), file);
+    await user.click(screen.getByRole("button", { name: /Transcribe/ }));
+
+    await waitFor(() =>
+      expect(screen.getByTestId("transcript")).toHaveTextContent("Bonjour, une table pour deux."),
+    );
+    expect(api.transcribe).toHaveBeenCalledWith(SPEECH_NAME, file, "question.wav", "fr");
+  });
+
+  it("waits for a cold model instead of failing", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.mocked(api.transcribe)
+      .mockRejectedValueOnce(new api.ModelLoading(SPEECH_NAME, 2))
+      .mockResolvedValueOnce({ text: "Hallo" });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    render(<SpeechPanel deployments={[SPEECH]} transcriptionNames={speechNames} />);
+
+    await user.upload(
+      screen.getByLabelText("Audio file"),
+      new File([new Uint8Array([1])], "q.mp3", { type: "audio/mpeg" }),
+    );
+    await user.click(screen.getByRole("button", { name: /Transcribe/ }));
+    await waitFor(() => expect(screen.getByText(/is starting/)).toBeInTheDocument());
+    await vi.advanceTimersByTimeAsync(2500);
+
+    await waitFor(() => expect(screen.getByTestId("transcript")).toHaveTextContent("Hallo"));
+    expect(api.transcribe).toHaveBeenCalledTimes(2);
+    vi.useRealTimers();
+  });
+});
+
+describe("recordingFilename", () => {
+  it("matches the suffix to what the browser recorded", () => {
+    expect(api.recordingFilename("audio/webm;codecs=opus")).toBe("recording.webm");
+    expect(api.recordingFilename("audio/mp4")).toBe("recording.m4a");
+    expect(api.recordingFilename("audio/ogg;codecs=opus")).toBe("recording.ogg");
+  });
+});

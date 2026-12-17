@@ -60,3 +60,4 @@ export * from "./evaluators";
 export * from "./agents";
 export * from "./helpers";
 export * from "./browser";
+export * from "./speech";
