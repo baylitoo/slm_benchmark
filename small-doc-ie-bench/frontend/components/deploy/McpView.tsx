@@ -11,7 +11,7 @@ import {
   getStore,
   listMcpCatalog,
   selectableDeployments,
-  withoutDecisionModels,
+  withoutNonChatModels,
   testMcpServer,
   type CodeInterpreterQueue,
   type McpCatalogEntry,
@@ -37,7 +37,7 @@ export function McpView({ active = true }: { active?: boolean }) {
   const store = useAsync("store", getStore);
   const chatDeployments = useMemo(
     () =>
-      withoutDecisionModels(selectableDeployments(deployments.data ?? []), store.data)
+      withoutNonChatModels(selectableDeployments(deployments.data ?? []), store.data)
         .filter((d) => deploymentModelType(d) === "chat")
         .map((d) => d.spec?.name)
         .filter((n): n is string => !!n),

@@ -185,6 +185,18 @@ export function withoutDecisionModels<T extends DeploymentRecord>(
   return deployments.filter((d) => !deploymentServesAny(d, names));
 }
 
+/** Drop every deployment that does not answer chat completions -- decision,
+ * speech-to-text and text-to-speech models -- from a chat/extraction picker. */
+export function withoutNonChatModels<T extends DeploymentRecord>(
+  deployments: T[],
+  store: StoreEntry[] | null | undefined,
+): T[] {
+  const names = new Set(
+    (store ?? []).filter((e) => e.decision || e.transcription || e.speech).map((e) => e.name),
+  );
+  return deployments.filter((d) => !deploymentServesAny(d, names));
+}
+
 export type DecisionQuestion =
   | { type: "choice"; instructions?: string; criteria: Record<string, string | null> }
   | { type: "score"; instructions?: string; criteria: string[] }
