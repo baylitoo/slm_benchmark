@@ -296,3 +296,13 @@ def test_the_start_hook_copies_before_serving(repo, node, tmp_path: Path) -> Non
 
     deploy("nuextract3-a1b2c3", spec)
     assert served == ["nuextract3"]
+
+
+def test_a_start_refuses_a_different_build_already_on_the_node(repo, node, tmp_path: Path) -> None:
+    first = _publish_gguf(repo, tmp_path)
+    with pytest.raises(mat.ProvisioningError):
+        mat.ensure_pulled("nuextract3", first)
+    _settle()
+
+    with pytest.raises(MaterializeError, match="already holds"):
+        mat.ensure_pulled("nuextract3", "sha256:" + "b" * 64)

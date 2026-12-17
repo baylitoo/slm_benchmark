@@ -111,21 +111,29 @@ def _register(store: ModelStore, manifest: Manifest, staging: Path) -> None:
     )
 
 
+def _holds(store: ModelStore, name: str, digest: str) -> bool:
+    """Whether this node holds exactly that publication of ``name``; a
+    different build under the name is a conflict, never a substitute."""
+    if name not in {e.name for e in store.list()}:
+        return False
+    marker = store.root / name / BUILD_MARKER
+    held = marker.read_text(encoding="utf-8").strip() if marker.is_file() else None
+    if held == digest:
+        return True
+    raise MaterializeError(
+        f"this node already holds {name!r} "
+        + (f"as publication {held}" if held else "from another source")
+        + f", not {digest}; remove it from this node first to replace it"
+    )
+
+
 def materialize(
     repository: ModelRepository, store: ModelStore, name: str, digest: str
 ) -> dict[str, Any]:
     """Put publication ``digest`` of ``name`` in ``store``; idempotent."""
     with _lock(name):
-        if name in {e.name for e in store.list()}:
-            marker = store.root / name / BUILD_MARKER
-            held = marker.read_text(encoding="utf-8").strip() if marker.is_file() else None
-            if held == digest:
-                return {"name": name, "manifest": digest, "fetched": [], "already_present": True}
-            raise MaterializeError(
-                f"this node already holds {name!r} "
-                + (f"as publication {held}" if held else "from another source")
-                + f", not {digest}; remove it from this node first to replace it"
-            )
+        if _holds(store, name, digest):
+            return {"name": name, "manifest": digest, "fetched": [], "already_present": True}
         try:
             manifest = repository.manifest(name, digest)
         except ModelRepositoryError as exc:
@@ -220,7 +228,7 @@ def ensure_pulled(name: str, digest: str) -> None:
     from docie_bench.serving.paths import model_store_root
 
     store = ModelStore(model_store_root())
-    if name in {entry.name for entry in store.list()}:
+    if _holds(store, name, digest):
         return
     with _PULLS_GUARD:
         error = _PULL_ERRORS.pop(name, None)

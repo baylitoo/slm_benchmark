@@ -147,7 +147,8 @@ async def _trigger_replicated_deploy(
     if view is not None and view.is_fleet and to_add:
         # More than one node: an untargeted event may land anywhere, so place
         # by fit as desired state instead (#664 A4).
-        placed = place_replicas(
+        placed = await asyncio.to_thread(
+            place_replicas,
             payload.model,
             len(to_add),
             view,
@@ -545,15 +546,16 @@ async def trigger_deploy(
         )
     if payload.auto_place:
         _refuse_runtime_on_desired_path(payload)
-        return _auto_place_deploy(payload, tenant)
+        # Off the event loop: placement may read the shared repository.
+        return await asyncio.to_thread(_auto_place_deploy, payload, tenant)
     if payload.node_id:
         _refuse_runtime_on_desired_path(payload)
-        return _target_node_deploy(payload, tenant)
+        return await asyncio.to_thread(_target_node_deploy, payload, tenant)
     if payload.replicas > 1:
         return await _trigger_replicated_deploy(payload, tenant)
     if not payload.runtime and _is_fleet(payload.model):
         # An untargeted event on a fleet lands on whichever node Inngest picks.
-        return _auto_place_deploy(payload, tenant)
+        return await asyncio.to_thread(_auto_place_deploy, payload, tenant)
     channel = f"deploy:{uuid.uuid4().hex}"
     data: dict[str, Any] = payload.model_dump(exclude_none=True)
     data["channel"] = channel

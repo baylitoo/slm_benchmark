@@ -16,6 +16,7 @@ when the database is down.
 
 from __future__ import annotations
 
+import asyncio
 import datetime as dt
 import json
 import logging
@@ -1411,7 +1412,7 @@ async def trigger_deployment_load(name: str) -> tuple[str, float] | None:
     eta = load_timeout_s(None, size_bytes=size_bytes if isinstance(size_bytes, int) else None)
 
     if not placements:
-        fleet_target = _place_first_fleet_replica(name)
+        fleet_target = await asyncio.to_thread(_place_first_fleet_replica, name)
         if fleet_target is not None:
             return fleet_target, eta
         channel = f"deploy:{uuid.uuid4().hex}"
@@ -2020,7 +2021,8 @@ async def scale_store_model(
     current = count_replica_deployments(name, existing)
     if view is not None and view.is_fleet and (to_add or to_remove):
         placed = (
-            place_replicas(
+            await asyncio.to_thread(
+                place_replicas,
                 name,
                 len(to_add),
                 view,
