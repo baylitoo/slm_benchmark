@@ -636,6 +636,50 @@ def repository_from_settings() -> ModelRepository | None:
     return ModelRepository(store, prefix=getattr(settings, "model_store_s3_prefix", ""))
 
 
+def publish_store_entry(repository: ModelRepository, entry: Any) -> dict[str, Any]:
+    """Publish one local store entry; the outcome as a plain dict."""
+    from docie_bench.serving.node_identity import resolve_node_id
+
+    kind = "snapshot" if Path(entry.model_path).is_dir() else "gguf"
+    result = repository.publish(
+        name=entry.name,
+        family=entry.family,
+        kind=kind,
+        files=list(iter_store_files(entry)),
+        source=entry.source,
+        published_by=resolve_node_id(),
+    )
+    return {
+        "name": result.name,
+        "manifest": result.manifest_digest,
+        "uploaded": list(result.uploaded),
+        "skipped": list(result.skipped),
+        "already_complete": result.already_complete,
+    }
+
+
+def auto_publish(store: Any, name: str) -> dict[str, Any] | None:
+    """Publish a freshly downloaded model when this node is set to
+    (``DOCIE_MODEL_STORE_AUTO_PUBLISH`` with a repository); ``None`` when not.
+
+    Never raises: the download already succeeded, and a failed publication is
+    reported as ``{"error": ...}`` for the operator to retry with
+    ``docie-serving store publish``.
+    """
+    from docie_bench.settings import get_settings
+
+    if not getattr(get_settings(), "model_store_auto_publish", False):
+        return None
+    try:
+        repository = repository_from_settings()
+        if repository is None:
+            return None
+        return publish_store_entry(repository, store.entry(name))
+    except Exception as exc:  # noqa: BLE001 - the download stands on its own
+        logger.warning("auto-publish of %s to the shared repository failed", name, exc_info=True)
+        return {"name": name, "error": str(exc) or type(exc).__name__}
+
+
 def iter_store_files(entry: Any) -> Iterator[tuple[str, str, Path]]:
     """``(role, relative_path, local_path)`` for a local store entry.
 
