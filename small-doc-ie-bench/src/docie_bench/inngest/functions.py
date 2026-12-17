@@ -1863,9 +1863,12 @@ async def _run_seed_ollama(data: dict[str, Any]) -> dict[str, Any]:
     # Blocking file I/O (hard-link or copy of multi-GB blobs, plus a one-time
     # full-file rehash to verify integrity) -> off the loop. The rehash adds one
     # multi-GB read per seed; acceptable as a one-time, threaded cost.
-    entry = await asyncio.to_thread(
-        store.seed_from_ollama, reference, name=name, family=family, mmproj_source=mmproj
-    )
+    # Same per-name lock as the HF seeds and the publication: replacing the
+    # files while they are being hashed and uploaded would publish wrong bytes.
+    async with _seed_lock(str(name)):
+        entry = await asyncio.to_thread(
+            store.seed_from_ollama, reference, name=name, family=family, mmproj_source=mmproj
+        )
     # Shared with the HF seeds: no-catalog degrades to store-only success,
     # a FAILED catalog write compensates (removes the on-disk entry) and
     # re-raises so the seed stays all-or-nothing. This path previously carried
@@ -1917,7 +1920,11 @@ async def seed_ollama_job(ctx: inngest.Context) -> dict[str, Any]:
         reference=str(data["reference"]) if data.get("reference") is not None else None,
     )
     if outcome == "exists":
-        return claimed.get("result") or {}
+        # The download is durable, but a replay can land before its
+        # publication finished: let that step run (memoized when it did).
+        done = claimed.get("result") or {}
+        await ctx.step.run("publish-to-repository", lambda: _auto_publish(data, done, channel))
+        return done
 
     await publish(channel, TOPIC_STATUS, {"state": "seeding", "reference": data.get("reference")})
     try:
@@ -2375,7 +2382,11 @@ async def seed_hf_job(ctx: inngest.Context) -> dict[str, Any]:
         reference=str(data["repo"]) if data.get("repo") is not None else None,
     )
     if outcome == "exists":
-        return claimed.get("result") or {}
+        # The download is durable, but a replay can land before its
+        # publication finished: let that step run (memoized when it did).
+        done = claimed.get("result") or {}
+        await ctx.step.run("publish-to-repository", lambda: _auto_publish(data, done, channel))
+        return done
 
     await publish(channel, TOPIC_STATUS, {"state": "seeding", "repo": data.get("repo")})
     try:

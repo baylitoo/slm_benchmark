@@ -188,3 +188,25 @@ async def test_seed_runs_are_tenant_scoped() -> None:
 
     assert [r["event_id"] for r in list_seed_runs(tenant_id="tenant-a")] == ["ev1"]
     assert [r["event_id"] for r in list_seed_runs(tenant_id="tenant-b")] == ["ev2"]
+
+
+async def test_a_replay_after_completion_still_runs_the_publication(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    published: list[dict[str, Any]] = []
+
+    async def _fake_run(data: dict[str, Any]) -> dict[str, Any]:
+        return {"name": "lfm2.5-350m"}
+
+    async def _fake_auto_publish(data: dict[str, Any], result: dict[str, Any], channel: str):
+        published.append(result)
+
+    monkeypatch.setattr(functions, "_run_seed_ollama", _fake_run)
+    monkeypatch.setattr(functions, "_auto_publish", _fake_auto_publish)
+    monkeypatch.setattr(functions, "publish", _fake_publish)
+
+    data = {"reference": "lfm2.5:350m", "name": "lfm2.5-350m", "channel": "s:2", "tenant_id": "t1"}
+    await _ollama_handler(_FakeCtx(dict(data), event_id="ev2"))
+    await _ollama_handler(_FakeCtx(dict(data), event_id="ev2"))
+
+    assert published == [{"name": "lfm2.5-350m"}] * 2
