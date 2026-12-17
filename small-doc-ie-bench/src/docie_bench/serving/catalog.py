@@ -1837,6 +1837,23 @@ class ModelCatalog:
             )
             return int(getattr(result, "rowcount", 0) or 0)
 
+    def open_node_request(self, node_id: str, deployment: str, verb: str) -> dict[str, Any] | None:
+        """A pending or running request for the same action, if one exists."""
+        with session_scope() as session:
+            if session is None:
+                raise CatalogUnavailableError("DATABASE_URL is not configured")
+            row = session.scalars(
+                select(NodeRequest)
+                .where(
+                    NodeRequest.node_id == node_id,
+                    NodeRequest.deployment == deployment,
+                    NodeRequest.verb == verb,
+                    NodeRequest.status.in_(["pending", "running"]),
+                )
+                .order_by(NodeRequest.created_at)
+            ).first()
+            return _node_request_view(row) if row is not None else None
+
     def latest_node_requests(
         self, deployments: Sequence[str], *, within_s: float = 3600.0
     ) -> dict[str, dict[str, Any]]:
