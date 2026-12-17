@@ -119,6 +119,8 @@ export function Playground({
   onNavigate?: NavigateToDeploy;
 }) {
   const [mode, setMode] = useState<PlaygroundMode>("chat");
+  // A transcript handed to Chat; the id makes sending the same text twice count.
+  const [chatDraft, setChatDraft] = useState<{ id: number; text: string } | null>(null);
 
   // Auto-refreshing lists shared by every mode — held at the top level so
   // switching modes never re-fetches or remounts a poller.
@@ -219,6 +221,7 @@ export function Playground({
           selectable={selectable}
           store={store}
           onNavigate={onNavigate}
+          draft={chatDraft}
         />
       </div>
       <div hidden={mode !== "arena"}>
@@ -245,6 +248,10 @@ export function Playground({
           deployments={deployments.data ?? []}
           transcriptionNames={transcriptionNames}
           onNavigate={onNavigate}
+          onSendToChat={(text) => {
+            setChatDraft((prev) => ({ id: (prev?.id ?? 0) + 1, text }));
+            setMode("chat");
+          }}
         />
       </div>
     </div>
@@ -363,11 +370,14 @@ export function ChatPanel({
   selectable,
   store,
   onNavigate,
+  draft,
 }: {
   deployments: ReturnType<typeof usePolling<DeploymentRecord[]>>;
   selectable: DeploymentRecord[];
   store: ReturnType<typeof usePolling<StoreEntry[]>>;
   onNavigate?: NavigateToDeploy;
+  /** Text to put in the composer (a transcript from Speech), appended to any draft. */
+  draft?: { id: number; text: string } | null;
 }) {
   const { t } = useI18n();
   const { toast } = useToast();
@@ -446,6 +456,9 @@ export function ChatPanel({
   // resume it; Stop discards the rest of the current round for good.
   const abortRef = useRef<AbortController | null>(null);
   const [input, setInput] = useState("");
+  useEffect(() => {
+    if (draft?.text) setInput((current) => (current.trim() ? `${current}\n\n${draft.text}` : draft.text));
+  }, [draft]);
   const [msgs, setMsgs] = useState<ChatMsg[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
