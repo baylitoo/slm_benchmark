@@ -28,8 +28,22 @@ class FakeZeroShot:
         self.scores = scores
         self.calls: list[dict[str, Any]] = []
 
-    def __call__(self, text: str, *, candidate_labels: list[str], multi_label: bool) -> Any:
-        self.calls.append({"text": text, "labels": candidate_labels, "multi_label": multi_label})
+    def __call__(
+        self,
+        text: str,
+        *,
+        candidate_labels: list[str],
+        multi_label: bool,
+        hypothesis_template: str = "This example is {}.",
+    ) -> Any:
+        self.calls.append(
+            {
+                "text": text,
+                "labels": candidate_labels,
+                "multi_label": multi_label,
+                "template": hypothesis_template,
+            }
+        )
         ranked = sorted(candidate_labels, key=lambda label: -self.scores.get(label, 0.0))
         return {
             "sequence": text,
@@ -91,3 +105,52 @@ async def test_classify_page_reads_zero_shot_scores() -> None:
         )
     ranked = [(s.label, round(s.score, 2)) for s in scores]
     assert ranked[:2] == [("invoice", 0.88), ("receipt", 0.3)]
+
+
+def _decide(backend: NliBackend, body: dict[str, Any]) -> httpx.Response:
+    from fastapi.testclient import TestClient
+
+    with TestClient(create_encoder_app(model_id="nli", backend=backend)) as client:
+        return client.post("/v1/systemone", json=body)
+
+
+def test_systemone_answers_choice_and_noul_by_entailment() -> None:
+    pipe = FakeZeroShot(
+        {
+            "La phrase révèle une donnée de santé.": 0.9,
+            "La phrase ne révèle aucune donnée sensible.": 0.1,
+            "La personne est malade.": 0.8,
+        }
+    )
+    questions = {
+        "art9": {
+            "type": "choice",
+            "criteria": {
+                "sante": "La phrase révèle une donnée de santé.",
+                "aucune": "La phrase ne révèle aucune donnée sensible.",
+            },
+        },
+        "malade": {"type": "noul", "instructions": "La personne est malade."},
+        "note": {"type": "score"},
+    }
+    response = _decide(
+        NliBackend(NLI_REPO, classifier=pipe),
+        {"state": "Il suit une chimiothérapie.", "questions": questions},
+    )
+    assert response.status_code == 200
+    answers = response.json()["answers"]
+    assert answers["art9"]["choice"] == "sante"
+    assert answers["art9"]["probabilities"] == pytest.approx({"sante": 0.9, "aucune": 0.1})
+    assert answers["art9"]["confidence"] == pytest.approx(0.9)
+    assert answers["malade"] == {"type": "noul", "noul": pytest.approx(0.8)}
+    assert answers["note"]["error"] == "unsupported_type"
+    # The description is the hypothesis itself, not wrapped in an English template.
+    assert {call["template"] for call in pipe.calls} == {"{}"}
+
+
+def test_systemone_needs_a_text_state() -> None:
+    response = _decide(
+        NliBackend(NLI_REPO, classifier=FakeZeroShot({})),
+        {"state": None, "questions": {"q": {"type": "noul", "instructions": "x"}}},
+    )
+    assert response.status_code == 400
