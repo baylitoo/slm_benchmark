@@ -1084,9 +1084,17 @@ async def inspect_repo(
                 ),
             }
         )
+        from docie_bench.serving.model_store import FAMILIES
+
+        suggested = FAMILIES.get(result.family or "")
+        trusted_family = (
+            result.family
+            if suggested is not None and suggested.trust_remote_code
+            else "transformers_trust_remote_code"
+        )
         recommendations.append(
-            "Review the repository code, then explicitly select "
-            "transformers_trust_remote_code only if it is trusted."
+            f"Review the repository code, then explicitly select {trusted_family} "
+            "only if it is trusted."
         )
     if recommended_quant:
         recommendations.append(

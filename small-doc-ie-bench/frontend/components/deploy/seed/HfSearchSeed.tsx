@@ -23,6 +23,7 @@ import {
   type BadgeTone,
   Button,
   Card,
+  Checkbox,
   Field,
   RangeSlider,
   Select,
@@ -87,6 +88,9 @@ export function HfSearchSeed({
   const [inspect, setInspect] = useState<HfInspect | null>(null);
   const [name, setName] = useState("");
   const [family, setFamily] = useState("");
+  // Explicit, per-repo: picking a trusting family (even the suggested one) is
+  // not by itself consent to run the repository's code.
+  const [remoteCodeApproved, setRemoteCodeApproved] = useState(false);
   const [quant, setQuant] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [trigger, setTrigger] = useState<TriggerResponse | null>(null);
@@ -110,7 +114,7 @@ export function HfSearchSeed({
   const activeBlockers = (inspect?.blockers ?? []).filter((blocker) => {
     if (blocker.code === "insufficient_memory") return selectedFit === false;
     if (blocker.code === "remote_code_approval_required") {
-      return family !== "transformers_trust_remote_code";
+      return !(remoteCodeApproved && families?.find((f) => f.name === family)?.trust_remote_code);
     }
     return true;
   });
@@ -139,6 +143,7 @@ export function HfSearchSeed({
     setSeedingRepo(null);
     setName("");
     setFamily("");
+    setRemoteCodeApproved(false);
     setQuant("");
   }
 
@@ -165,6 +170,7 @@ export function HfSearchSeed({
     setSelected(repo);
     setInspect(null);
     setTrigger(null);
+    setRemoteCodeApproved(false);
     setInspecting(true);
     try {
       const v = await inspectHf(repo);
@@ -353,7 +359,13 @@ export function HfSearchSeed({
                     <ShieldAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                     <span>
                       <strong><T>Runs custom code.</T></strong>{" "}
-                      <T>This checkpoint executes the repo's own Python on the serving node. To load it, select the transformers_trust_remote_code family below — a deliberate choice, never the default. Only deploy code you trust.</T>
+                      <T>This checkpoint executes the repo's own Python on the serving node. To load it, select a family marked "runs repo code" below — a deliberate choice, never the default. Only deploy code you trust.</T>
+                      <Checkbox
+                        className="mt-2"
+                        label="I have reviewed this repository and trust its code"
+                        checked={remoteCodeApproved}
+                        onChange={(e) => setRemoteCodeApproved(e.target.checked)}
+                      />
                     </span>
                   </p>
                 )}

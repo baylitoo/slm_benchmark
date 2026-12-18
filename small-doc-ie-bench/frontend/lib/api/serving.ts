@@ -233,6 +233,8 @@ export interface StoreEntry {
   speech?: boolean;
   /** True for analyzer (encoder) families (served by the encoder runtime). */
   analyzer?: boolean;
+  /** True when serving it executes the repo's own Python (trust_remote_code). */
+  trust_remote_code?: boolean;
   /** Backends that can serve THIS model faithfully — the runtime picker source. */
   available_backends?: string[];
   has_mmproj?: boolean;

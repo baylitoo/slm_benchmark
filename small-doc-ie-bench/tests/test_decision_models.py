@@ -42,7 +42,9 @@ def test_decision_families_contract() -> None:
     assert not text.embedding
     assert not text.reranker
     assert not text.snapshot
-    assert sorted(n for n, f in FAMILIES.items() if f.decision) == ["decision", "decision_vl"]
+    assert sorted(n for n, f in FAMILIES.items() if f.decision) == [
+        "decision", "decision_vl", "encoder_vela",
+    ]
     assert _runtime_for_family("decision", has_gguf=True) == "llama.cpp"
 
 
