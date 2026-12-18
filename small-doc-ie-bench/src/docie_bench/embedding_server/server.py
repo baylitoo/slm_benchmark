@@ -123,6 +123,9 @@ class SentenceTransformersEmbeddingBackend:
             if torch.cuda.is_available() and torch.cuda.is_bf16_supported()
             else torch.float32
         )
+        from docie_bench.torch_compat import ensure_torch_jit_script
+
+        ensure_torch_jit_script()
         self._model = SentenceTransformer(
             model_id,
             config_kwargs={"vision_config": None, "audio_config": None},
