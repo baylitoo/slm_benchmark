@@ -232,6 +232,66 @@ class NliBackend:
             )
         return max_scores(per_chunk)
 
+    def system_one(self, state: Any, questions: dict[str, Any]) -> dict[str, Any]:
+        """``/v1/systemone`` by entailment: ``choice`` scores each option's
+        description (or its key) as a hypothesis, ``noul`` scores the question's
+        ``instructions`` sentence. Other types answer with an error."""
+        if not isinstance(state, str) or not state.strip():
+            raise ValueError("an NLI model needs a text 'state'")
+        answers = {qid: self._answer(state, question) for qid, question in questions.items()}
+        return {
+            "model": self.model_id,
+            "answers": answers,
+            "usage": {"input_tokens": self.count_tokens(state), "output_tokens": 0},
+        }
+
+    def _answer(self, state: str, question: Any) -> dict[str, Any]:
+        if not isinstance(question, dict):
+            return {"error": "invalid_question", "message": "a question must be an object"}
+        qtype = question.get("type", "choice")
+        template = str(question.get("hypothesis_template") or "{}")
+        if qtype == "choice":
+            criteria = question.get("criteria")
+            if not isinstance(criteria, dict) or len(criteria) < 2:
+                return {"type": qtype, "error": "invalid_question",
+                        "message": "a choice needs at least two criteria"}
+            hypotheses = {str(key): str(desc or key) for key, desc in criteria.items()}
+            entail = self._entailment(state, list(hypotheses.values()), template)
+            raw = {key: entail.get(hyp, 0.0) for key, hyp in hypotheses.items()}
+            total = sum(raw.values()) or 1.0
+            probabilities = {key: score / total for key, score in raw.items()}
+            choice = max(probabilities, key=lambda key: probabilities[key])
+            return {
+                "type": qtype,
+                "choice": choice,
+                "probabilities": probabilities,
+                "confidence": probabilities[choice],
+            }
+        if qtype == "noul":
+            hypothesis = str(question.get("instructions") or "").strip()
+            if not hypothesis:
+                return {"type": qtype, "error": "invalid_question",
+                        "message": "a noul question needs 'instructions' (the statement to test)"}
+            score = self._entailment(state, [hypothesis], template)[hypothesis]
+            return {"type": qtype, "noul": score}
+        return {"type": qtype, "error": "unsupported_type",
+                "message": f"an NLI model answers choice and noul questions, not {qtype!r}"}
+
+    def _entailment(self, state: str, hypotheses: list[str], template: str) -> dict[str, float]:
+        """Each hypothesis's entailment probability, max over the state's chunks."""
+        longest = max(self.count_tokens(hypothesis) for hypothesis in hypotheses)
+        budget = max(1, self.input_window - longest - self._TEMPLATE_RESERVE)
+        best: dict[str, float] = {}
+        for chunk in chunks_for_window(state, self.count_tokens, budget):
+            raw = self._classifier(
+                chunk, candidate_labels=hypotheses, multi_label=True, hypothesis_template=template
+            )
+            result = raw[0] if isinstance(raw, list) else raw
+            pairs = zip(result.get("labels", []), result.get("scores", []), strict=False)
+            for label, score in pairs:
+                best[str(label)] = max(best.get(str(label), 0.0), float(score))
+        return best
+
 
 def _is_nli_config(config: dict[str, Any]) -> bool:
     id2label = config.get("id2label")
