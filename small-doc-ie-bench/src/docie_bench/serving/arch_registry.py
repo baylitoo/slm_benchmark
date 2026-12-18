@@ -235,6 +235,12 @@ def _audio_only(signals: RepoSignals) -> bool:
     }
 
 
+# Text archs whose audio projector GENERATES speech (llama-server
+# /v1/audio/speech). LFM3-Audio's GGUF reports plain "lfm3", so the audio
+# signal comes from the repo (see _audio_only), not the arch.
+SPEECH_ARCHS = frozenset({"lfm3"})
+
+
 # Speech-to-text archs llama-server serves on /v1/audio/transcriptions
 # (GGUF + audio mmproj).
 TRANSCRIPTION_ARCHS = frozenset({"cohere_asr_v2"})
@@ -764,6 +770,14 @@ def resolve_family(
         # backbone (LFM2-VL → "lfm2", Qwen2-VL → "qwen2"): upgrade to a vision
         # family so the deploy gets --mmproj + the right response contract.
         if has_mmproj and family not in VISION_FAMILIES:
+            if _audio_only(signals) and arch in SPEECH_ARCHS:
+                return SupportVerdict(
+                    "supported",
+                    "speech",
+                    f"architecture {architecture!r} with an audio projector → speech "
+                    "(llama-server /v1/audio/speech)",
+                    runtime_note=runtime_note,
+                )
             if _audio_only(signals):
                 return SupportVerdict(
                     "unsupported",

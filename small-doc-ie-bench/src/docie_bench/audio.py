@@ -198,7 +198,7 @@ def _prepare(upload: AudioUpload) -> list[AudioChunk]:
     if binary is None:
         return [
             AudioChunk(
-                upload.filename, upload.mime_type, upload.data, 0.0, _wav_seconds(upload.data)
+                upload.filename, upload.mime_type, upload.data, 0.0, wav_seconds(upload.data)
             )
         ]
     samples = array("h")
@@ -217,7 +217,7 @@ def _prepare(upload: AudioUpload) -> list[AudioChunk]:
     ]
 
 
-def _wav_seconds(data: bytes) -> float | None:
+def wav_seconds(data: bytes) -> float | None:
     """Length of a WAV from its header; None for anything else or a bad header."""
     if not data.startswith(b"RIFF"):
         return None

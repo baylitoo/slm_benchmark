@@ -8,6 +8,7 @@ import {
   deleteEvaluator,
   deploymentModelType,
   deploymentServesAny,
+  withoutNonChatModels,
   getAgents,
   getDeployments,
   getEvaluatorTemplates,
@@ -573,7 +574,9 @@ function EditorDialog({
     const judges = deployments.filter((x) =>
       d.judge === "decision"
         ? deploymentServesAny(x, decision)
-        : !deploymentServesAny(x, decision) && deploymentModelType(x) === "chat",
+        : !deploymentServesAny(x, decision) &&
+          withoutNonChatModels([x], store).length > 0 &&
+          deploymentModelType(x) === "chat",
     );
     const options = modelPickerOptions(judges);
     if (d.model && !options.some((o) => o.value === d.model)) {

@@ -16,7 +16,7 @@ import {
   retryBatchFailed,
   selectableDeployments,
   triggerBatchExtract,
-  withoutDecisionModels,
+  withoutNonChatModels,
   type BatchDocumentInput,
   type BatchItemView,
   type BatchRunDetail,
@@ -191,7 +191,7 @@ export function BatchView({ active = true }: { active?: boolean }) {
   const deploymentOptions = useMemo(
     () =>
       modelPickerOptions(
-        withoutDecisionModels(selectableDeployments(deployments.data ?? []), store.data).filter(
+        withoutNonChatModels(selectableDeployments(deployments.data ?? []), store.data).filter(
           (d) => !["encoder", "dense_embedding"].includes(d.spec?.launch?.runtime ?? ""),
         ),
       ),

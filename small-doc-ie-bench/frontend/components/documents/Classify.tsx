@@ -24,8 +24,10 @@ import {
   deploymentModelType,
   fileToBase64,
   getDeployments,
+  getStore,
   isLiveDeployment,
   renderDocument,
+  withoutNonChatModels,
 } from "@/lib/api";
 import {
   classifyDocument,
@@ -67,6 +69,7 @@ export function Classify({ active: _active }: { active: boolean }) {
   const { t } = useI18n();
   const presets = useAsync("classify-presets", getClassifyPresets);
   const deployments = useAsync("deployments", getDeployments);
+  const store = useAsync("store", getStore);
 
   const [mode, setMode] = useState<Mode>("classify");
   const [file, setFile] = useState<File | null>(null);
@@ -95,11 +98,11 @@ export function Classify({ active: _active }: { active: boolean }) {
 
   const models = useMemo(() => {
     const wanted = backend === "encoder" ? "encoder" : "chat";
-    return (deployments.data ?? [])
+    return withoutNonChatModels(deployments.data ?? [], store.data)
       .filter((r) => isLiveDeployment(r) && deploymentModelType(r) === wanted)
       .map((r) => r.spec?.name)
       .filter((name): name is string => !!name);
-  }, [deployments.data, backend]);
+  }, [deployments.data, store.data, backend]);
 
   useEffect(() => {
     if (backend !== "rules" && !models.includes(model)) setModel(models[0] ?? "");
