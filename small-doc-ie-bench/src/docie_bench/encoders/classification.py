@@ -35,6 +35,8 @@ logger = logging.getLogger("docie_bench.encoders.classification")
 DEFAULT_CLASSIFIER_WINDOW_TOKENS = 512
 # [CLS]/[SEP] (or <s>/</s>) are added by the tokenizer on top of the text.
 _SPECIAL_TOKENS_RESERVE = 2
+# A premise/hypothesis pair adds a separator between them ([SEP] or </s></s>).
+_PAIR_SPECIAL_TOKENS = 2
 
 
 def _count_tokens_with(tokenizer: Any) -> Callable[[str], int]:
@@ -189,8 +191,8 @@ class NliBackend:
     """
 
     zero_shot = True
-    # The hypothesis is paired with every chunk: reserve room for it.
-    _TEMPLATE_RESERVE = 8
+    # The transformers zero-shot pipeline's own default, used by score_labels.
+    LABEL_TEMPLATE = "This example is {}."
 
     def __init__(self, model_id: str, *, classifier: Any = None) -> None:
         self.model_id = model_id
@@ -216,8 +218,7 @@ class NliBackend:
         del threshold  # every label is reported; callers threshold
         if not labels:
             raise ValueError("a zero-shot classifier needs 'labels' to score")
-        longest = max(self.count_tokens(label) for label in labels)
-        budget = max(1, self.input_window - longest - self._TEMPLATE_RESERVE)
+        budget = self._premise_budget(labels, self.LABEL_TEMPLATE)
         per_chunk: list[list[dict[str, Any]]] = []
         for chunk in chunks_for_window(text, self.count_tokens, budget):
             raw = self._classifier(chunk, candidate_labels=labels, multi_label=True)
@@ -277,10 +278,16 @@ class NliBackend:
         return {"type": qtype, "error": "unsupported_type",
                 "message": f"an NLI model answers choice and noul questions, not {qtype!r}"}
 
+    def _premise_budget(self, hypotheses: list[str], template: str) -> int:
+        """Tokens left for a state chunk once the longest hypothesis, as the
+        model sees it (template applied), and the pair separators are paired
+        with it, so the pipeline never truncates a chunk."""
+        longest = max(self.count_tokens(template.format(h)) for h in hypotheses)
+        return max(1, self.input_window - longest - _PAIR_SPECIAL_TOKENS)
+
     def _entailment(self, state: str, hypotheses: list[str], template: str) -> dict[str, float]:
         """Each hypothesis's entailment probability, max over the state's chunks."""
-        longest = max(self.count_tokens(hypothesis) for hypothesis in hypotheses)
-        budget = max(1, self.input_window - longest - self._TEMPLATE_RESERVE)
+        budget = self._premise_budget(hypotheses, template)
         best: dict[str, float] = {}
         for chunk in chunks_for_window(state, self.count_tokens, budget):
             raw = self._classifier(

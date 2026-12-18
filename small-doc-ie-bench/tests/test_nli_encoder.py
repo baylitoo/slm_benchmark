@@ -154,3 +154,20 @@ def test_systemone_needs_a_text_state() -> None:
         {"state": None, "questions": {"q": {"type": "noul", "instructions": "x"}}},
     )
     assert response.status_code == 400
+
+
+def test_long_templates_shrink_the_chunks_instead_of_truncating_them() -> None:
+    pipe = FakeZeroShot({})
+    backend = NliBackend(NLI_REPO, classifier=pipe)
+    backend.input_window = 60
+    backend.count_tokens = lambda text: len(text.split())  # type: ignore[method-assign]
+    template = " ".join(["Selon le texte ci-dessus, il est établi que"] * 3) + " {}."
+    question = {
+        "type": "noul",
+        "instructions": "la personne est malade",
+        "hypothesis_template": template,
+    }
+    backend.system_one(" ".join(["mot"] * 200), {"q": question})
+    pair = backend.count_tokens(template.format(question["instructions"])) + 2
+    assert len(pipe.calls) > 1
+    assert all(backend.count_tokens(call["text"]) + pair <= 60 for call in pipe.calls)
