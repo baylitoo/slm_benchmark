@@ -198,6 +198,9 @@ services:
       # Pinned for the same reason as on `api`: one shared serving home.
       DOCIE_SERVING_HOME: /app/.serving
       DOCIE_DENSE_EMBEDDING_EXECUTABLE: /opt/docie-embeddings/bin/docie
+      # Vela decision encoders need a newer transformers than the GLiNER-capped
+      # encoder environment; the embeddings environment has it.
+      DOCIE_VELA_EXECUTABLE: /opt/docie-embeddings/bin/docie
       # Deliberately NOT `${DOCIE_SERVING_ADVERTISE_HOST:-serving}`: a .env
       # written before the PR-1 service split carries
       # DOCIE_SERVING_ADVERTISE_HOST=worker, and interpolating the legacy

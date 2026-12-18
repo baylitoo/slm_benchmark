@@ -481,13 +481,18 @@ def create_app(
         backend: str = typer.Option(
             "auto",
             help=(
-                "auto | gliner | gliner2 | gliformer | classifier | gliclass. auto picks "
+                "auto | gliner | gliner2 | gliformer | classifier | gliclass | vela. auto picks "
                 "from the model id and, for a local snapshot, its config.json. classifier "
                 "serves a *ForSequenceClassification checkpoint (Prompt Guard 2, "
                 "prompt-injection DeBERTa); gliclass a GLiClass zero-shot classifier."
             ),
         ),
         threshold: float = typer.Option(0.5, min=0.0, max=1.0, help="Default min confidence."),
+        trust_remote_code: bool = typer.Option(
+            False,
+            "--trust-remote-code",
+            help="Allow a backend that executes the repo's own Python (vela). Off by default.",
+        ),
     ) -> None:
         """Serve an encoder (PII/NER token classifier) behind the OpenAI surface.
 
@@ -502,7 +507,10 @@ def create_app(
         typer.echo(f"docie encoder [{model}] -> http://{host}:{port}/v1")
         uvicorn.run(
             create_encoder_app(
-                model_id=model, backend_kind=backend, default_threshold=threshold
+                model_id=model,
+                backend_kind=backend,
+                default_threshold=threshold,
+                trust_remote_code=trust_remote_code,
             ),
             host=host,
             port=port,

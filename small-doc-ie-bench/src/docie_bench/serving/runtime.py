@@ -1046,6 +1046,22 @@ def _encoder_backend_arg(extra_args: tuple[str, ...]) -> str:
     return "auto"
 
 
+VELA_EXECUTABLE_ENV = "DOCIE_VELA_EXECUTABLE"
+
+
+def _vela_executable(spec: RuntimeLaunchSpec) -> str | None:
+    """The interpreter a Vela deployment runs under, when configured.
+
+    Vela's modeling code targets a newer transformers than the GLiNER-capped
+    encoder environment, so the image points this at a separate one.
+    """
+    if _encoder_backend_arg(spec.extra_args) != "vela":
+        return None
+    return spec.executable or spec.env.get(VELA_EXECUTABLE_ENV) or os.environ.get(
+        VELA_EXECUTABLE_ENV
+    )
+
+
 class EncoderRuntime(RuntimeAdapter):
     """Launch ``docie encoder`` — the OpenAI-compatible shim over a
     token-classification model (see ``docie_bench.encoders.server``).
@@ -1063,6 +1079,8 @@ class EncoderRuntime(RuntimeAdapter):
     features = frozenset()
 
     def resolve_executable(self, spec: RuntimeLaunchSpec) -> str | None:
+        if configured := _vela_executable(spec):
+            return self._which(configured)
         # The console script may be off PATH inside a container; the current
         # interpreter can always launch the CLI module instead (see
         # build_command), so the encoder never reads as "not installed".
@@ -1083,7 +1101,18 @@ class EncoderRuntime(RuntimeAdapter):
         # one of the GLiNER libraries (the server auto-picks gliner2 by id).
         backend = _encoder_backend_arg(spec.extra_args)
         missing: str | None = None
-        if backend in {"classifier", "sequence_classification"}:
+        if backend == "vela":
+            if _vela_executable(spec):
+                return capabilities
+            if (
+                importlib.util.find_spec("torch") is None
+                or importlib.util.find_spec("transformers") is None
+            ):
+                missing = (
+                    "Vela needs torch and transformers on the serving node; set "
+                    f"{VELA_EXECUTABLE_ENV} to an environment that has them"
+                )
+        elif backend in {"classifier", "sequence_classification"}:
             if importlib.util.find_spec("transformers") is None:
                 missing = (
                     "transformers is not installed on the serving node "
@@ -1115,8 +1144,11 @@ class EncoderRuntime(RuntimeAdapter):
         self.validate(spec)
         # Base lookup (no interpreter fallback): a found console script runs
         # directly; otherwise launch the CLI module with this interpreter.
-        found = RuntimeAdapter.resolve_executable(self, spec)
-        base = (found,) if found else (sys.executable, "-m", "docie_bench.serving.cli")
+        if _vela_executable(spec):
+            base: tuple[str, ...] = (str(self.resolve_executable(spec)),)
+        else:
+            found = RuntimeAdapter.resolve_executable(self, spec)
+            base = (found,) if found else (sys.executable, "-m", "docie_bench.serving.cli")
         return (
             *base,
             "encoder",
