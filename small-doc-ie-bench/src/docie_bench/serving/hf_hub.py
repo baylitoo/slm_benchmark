@@ -998,6 +998,13 @@ async def inspect_repo(
         gguf_header_read=decision_header_read,
         architectures=architectures,
     )
+    from docie_bench.serving.model_store import FAMILIES
+
+    suggested_contract = FAMILIES.get(result.family or "")
+    # A family that always launches with --trust-remote-code needs the approval
+    # even when config.json (and its auto_map) could not be read.
+    if suggested_contract is not None and suggested_contract.trust_remote_code:
+        needs_trust_remote_code = True
     snapshot_files = snapshot_files_for(siblings) if not has_gguf else []
     from docie_bench.serving.model_store import FAMILIES
 
@@ -1026,7 +1033,9 @@ async def inspect_repo(
     if result.verdict == "unsupported":
         blockers.append({"code": "unsupported", "message": result.reason})
     elif result.verdict == "needs_family":
-        blockers.append({"code": "family_required", "message": result.reason})
+        # A missing projector/GGUF is not answered by picking a family.
+        code = "artifact_missing" if result.missing_artifact else "family_required"
+        blockers.append({"code": code, "message": result.reason})
     if not options:
         multipart = any(file.is_multipart and not file.is_mmproj for file in ggufs)
         message = (
@@ -1084,12 +1093,9 @@ async def inspect_repo(
                 ),
             }
         )
-        from docie_bench.serving.model_store import FAMILIES
-
-        suggested = FAMILIES.get(result.family or "")
         trusted_family = (
             result.family
-            if suggested is not None and suggested.trust_remote_code
+            if suggested_contract is not None and suggested_contract.trust_remote_code
             else "transformers_trust_remote_code"
         )
         recommendations.append(
