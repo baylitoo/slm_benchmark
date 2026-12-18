@@ -78,8 +78,8 @@ class VelaBackend:
             raise ValueError(answer.get("message") or answer["error"])
         return [
             {
-                "label": span.get("label"),
-                "text": span.get("text"),
+                "type": span.get("label"),
+                "value": span.get("text"),
                 "start": span.get("start"),
                 "end": span.get("end"),
                 "score": span.get("score"),

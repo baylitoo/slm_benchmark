@@ -141,7 +141,7 @@ def test_backend_maps_spans_for_the_chat_surface() -> None:
     backend = VelaBackend("vela", engine=FakeEngine())
     entities = backend.predict("Marie Dubois a appelé.", ["PERSON"], 0.5)
     assert entities == [
-        {"label": "PERSON", "text": "Marie Dubois", "start": 0, "end": 12, "score": 0.99}
+        {"type": "PERSON", "value": "Marie Dubois", "start": 0, "end": 12, "score": 0.99}
     ]
 
 

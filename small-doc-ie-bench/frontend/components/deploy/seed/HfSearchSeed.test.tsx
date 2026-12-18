@@ -176,6 +176,44 @@ describe("HfSearchSeed preflight", () => {
       screen.getByRole("combobox", { name: "Model family" }),
       "transformers_trust_remote_code",
     );
+    expect(screen.getByRole("button", { name: /Download & seed/ })).toBeDisabled();
+    await userEvent.click(screen.getByRole("checkbox", { name: /trust its code/ }));
+    expect(screen.getByRole("button", { name: /Download & seed/ })).toBeEnabled();
+  });
+
+  it("keeps a suggested trusting family blocked until the code is approved", async () => {
+    vi.mocked(api.searchHf).mockResolvedValue([{ id: "vllm-sr/vela3.1-pico-150m" }]);
+    vi.mocked(api.inspectHf).mockResolvedValue({
+      repo: "vllm-sr/vela3.1-pico-150m",
+      verdict: "needs_family",
+      readiness: "blocked",
+      family: "encoder_vela",
+      runtime: "encoder",
+      reason: "Vela decision encoder",
+      needs_trust_remote_code: true,
+      blockers: [
+        { code: "remote_code_approval_required", message: "Executes repository code." },
+      ],
+    });
+
+    render(
+      <ToastProvider>
+        <HfSearchSeed
+          families={[
+            { name: "encoder_vela", analyzer: true, decision: true, trust_remote_code: true },
+          ]}
+          existingStoreNames={[]}
+          onSeeded={vi.fn()}
+        />
+      </ToastProvider>,
+    );
+    await userEvent.type(screen.getByPlaceholderText(/Search models/), "vela");
+    await userEvent.click(screen.getByRole("button", { name: "Search" }));
+    await userEvent.click(await screen.findByText("vllm-sr/vela3.1-pico-150m"));
+
+    expect(screen.getByRole("combobox", { name: "Model family" })).toHaveValue("encoder_vela");
+    expect(screen.getByRole("button", { name: /Download & seed/ })).toBeDisabled();
+    await userEvent.click(screen.getByRole("checkbox", { name: /trust its code/ }));
     expect(screen.getByRole("button", { name: /Download & seed/ })).toBeEnabled();
   });
 
