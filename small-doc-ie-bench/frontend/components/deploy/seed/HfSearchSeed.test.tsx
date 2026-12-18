@@ -185,7 +185,7 @@ describe("HfSearchSeed preflight", () => {
     vi.mocked(api.searchHf).mockResolvedValue([{ id: "vllm-sr/vela3.1-pico-150m" }]);
     vi.mocked(api.inspectHf).mockResolvedValue({
       repo: "vllm-sr/vela3.1-pico-150m",
-      verdict: "needs_family",
+      verdict: "supported",
       readiness: "blocked",
       family: "encoder_vela",
       runtime: "encoder",
@@ -215,6 +215,44 @@ describe("HfSearchSeed preflight", () => {
     expect(screen.getByRole("button", { name: /Download & seed/ })).toBeDisabled();
     await userEvent.click(screen.getByRole("checkbox", { name: /trust its code/ }));
     expect(screen.getByRole("button", { name: /Download & seed/ })).toBeEnabled();
+  });
+
+  it("lifts the family-required block once a family is selected", async () => {
+    vi.mocked(api.searchHf).mockResolvedValue([{ id: "owner/new-arch" }]);
+    vi.mocked(api.inspectHf).mockResolvedValue({
+      repo: "owner/new-arch",
+      verdict: "needs_family",
+      readiness: "blocked",
+      family: "openai_chat",
+      reason: "unknown architecture",
+      blockers: [{ code: "family_required", message: "unknown architecture" }],
+    });
+
+    renderSearch([]);
+    await userEvent.type(screen.getByPlaceholderText(/Search models/), "new");
+    await userEvent.click(screen.getByRole("button", { name: "Search" }));
+    await userEvent.click(await screen.findByText("owner/new-arch"));
+
+    expect(screen.getByRole("button", { name: /Download & seed/ })).toBeEnabled();
+  });
+
+  it("keeps a repo missing its artifact blocked whatever the family", async () => {
+    vi.mocked(api.searchHf).mockResolvedValue([{ id: "owner/vision-GGUF" }]);
+    vi.mocked(api.inspectHf).mockResolvedValue({
+      repo: "owner/vision-GGUF",
+      verdict: "needs_family",
+      readiness: "blocked",
+      family: "openai_chat",
+      reason: "vision architecture but the repo ships no mmproj projector",
+      blockers: [{ code: "artifact_missing", message: "no mmproj projector" }],
+    });
+
+    renderSearch([]);
+    await userEvent.type(screen.getByPlaceholderText(/Search models/), "vision");
+    await userEvent.click(screen.getByRole("button", { name: "Search" }));
+    await userEvent.click(await screen.findByText("owner/vision-GGUF"));
+
+    expect(screen.getByRole("button", { name: /Download & seed/ })).toBeDisabled();
   });
 
   it("asks before reusing an existing store name", async () => {

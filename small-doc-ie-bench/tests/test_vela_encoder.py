@@ -53,13 +53,13 @@ class FakeEngine:
         return ANSWER
 
 
-def test_vela_repo_needs_a_confirmed_family_never_supported() -> None:
+def test_vela_repo_resolves_to_its_family_and_names_the_trust_step() -> None:
     verdict = resolve_family(
         "ultrabert", has_gguf=False, has_safetensors=True, has_mmproj=False,
         repo_id="vllm-sr/vela3.1-pico-150m", tags=VELA_TAGS,
         pipeline_tag="zero-shot-classification", architectures=("UltrabertModel",),
     )
-    assert (verdict.verdict, verdict.family) == ("needs_family", "encoder_vela")
+    assert (verdict.verdict, verdict.family) == ("supported", "encoder_vela")
     assert "trust_remote_code" in verdict.reason
 
 
@@ -175,3 +175,43 @@ def test_systemone_on_a_non_decision_encoder_is_501() -> None:
     with TestClient(create_encoder_app(model_id="gliner", backend=Ner())) as client:
         response = client.post("/v1/systemone", json={"state": "x", "questions": {"q": {}}})
     assert response.status_code == 501
+
+
+def test_vela_approval_is_required_even_when_config_is_unreadable() -> None:
+    import httpx
+
+    from docie_bench.serving.hf_hub import inspect_repo
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.startswith("/api/models/"):
+            return httpx.Response(
+                200,
+                json={
+                    "pipeline_tag": "zero-shot-classification",
+                    "tags": list(VELA_TAGS),
+                    "siblings": [
+                        {"rfilename": "model.safetensors", "size": 580_000_000},
+                        {"rfilename": "vela3_encoder.py", "size": 40_000},
+                        {"rfilename": "config.json", "size": 2_000},
+                    ],
+                },
+            )
+        return httpx.Response(503)
+
+    async def run() -> dict[str, Any]:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            return await inspect_repo("vllm-sr/vela3.1-pico-150m", client=client)
+
+    result = asyncio.run(run())
+    assert result["family"] == "encoder_vela"
+    assert result["needs_trust_remote_code"] is True
+    assert "remote_code_approval_required" in {b["code"] for b in result["blockers"]}
+
+
+def test_a_repo_missing_its_projector_is_not_unblocked_by_a_family() -> None:
+    verdict = resolve_family(
+        "qwen2vl", has_gguf=True, has_safetensors=False, has_mmproj=False,
+        repo_id="owner/Qwen2-VL-2B-GGUF",
+    )
+    assert verdict.verdict == "needs_family"
+    assert verdict.missing_artifact is True

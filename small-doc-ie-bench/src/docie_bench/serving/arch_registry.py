@@ -187,6 +187,9 @@ class SupportVerdict:
     # A caveat about RUNTIME (not family) support — e.g. "needs a recent
     # llama-server". None when the runtime support is long-standing.
     runtime_note: str | None = None
+    # needs_family because the repo itself cannot be served (no projector, no
+    # GGUF), not because the family is uncertain: choosing a family won't fix it.
+    missing_artifact: bool = False
 
 
 Confidence = Literal["confirmed", "guessed"]
@@ -273,6 +276,7 @@ def _transcription_verdict(
             f"speech-to-text architecture {architecture!r} needs its audio encoder (mmproj), "
             "but this repo ships none — pick a repo that includes one",
             runtime_note=TRANSCRIPTION_RUNTIME_NOTE,
+            missing_artifact=True,
         )
     return SupportVerdict(
         "supported",
@@ -411,6 +415,7 @@ def _decision_verdict(
             "decision metadata (ggml-org publishes them as ggml-org/<name>-GGUF). "
             "A model that answers in text needs a chat family instead.",
             runtime_note=DECISION_RUNTIME_NOTE,
+            missing_artifact=True,
         )
     return SupportVerdict(
         "needs_family",
@@ -598,13 +603,15 @@ def resolve_family(
     # Vela packages carry the decision-model tag but no GGUF: the decision
     # branch below would call them unservable. Never "supported": serving one
     # executes the repo's Python, so the operator confirms the family.
+    # Supported, not needs_family: the inspector's remote-code blocker (the
+    # repo's config.json has auto_map) is the explicit approval step.
     if _is_vela(signals, has_gguf=has_gguf):
         return SupportVerdict(
-            "needs_family",
+            "supported",
             "encoder_vela",
             "Vela decision encoder → encoder_vela (/v1/systemone: choice, yes/no and "
             "spans). Loading it runs the repo's own Python on the serving node "
-            "(trust_remote_code); confirm only if you trust that code.",
+            "(trust_remote_code); approve it only if you trust that code.",
         )
 
     # Text classifiers share encoder backbones with decision models and, for
@@ -680,6 +687,7 @@ def resolve_family(
                 f"base_model lineage indicates NuExtract3 ({architecture!r} backbone), "
                 "but no GGUF is present — NuExtract3 is served via llama-server and "
                 "needs a GGUF file; find a GGUF repo of this model.",
+                missing_artifact=True,
             )
         if not has_mmproj:
             return SupportVerdict(
@@ -688,6 +696,7 @@ def resolve_family(
                 "NuExtract3 needs a vision projector but this repo ships no mmproj — "
                 "pick a repo that includes one",
                 runtime_note=runtime_note,
+                missing_artifact=True,
             )
         return SupportVerdict(
             "supported", "nuextract3", f"NuExtract3 ({architecture!r} extraction contract)"
@@ -761,6 +770,7 @@ def resolve_family(
                 "backbone), but no GGUF is present — reranking is served via "
                 "llama-server's --reranking mode and needs a GGUF file; find a GGUF "
                 "repo of this model.",
+                missing_artifact=True,
             )
         return SupportVerdict(
             "supported",
@@ -822,6 +832,7 @@ def resolve_family(
                 f"vision architecture {architecture!r} but the repo ships no mmproj "
                 "projector — pick a repo that includes one",
                 runtime_note=runtime_note,
+                missing_artifact=True,
             )
         return SupportVerdict(
             "supported",

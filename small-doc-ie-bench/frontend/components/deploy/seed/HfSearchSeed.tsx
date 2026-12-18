@@ -113,6 +113,8 @@ export function HfSearchSeed({
   const selectedFit = artifact?.fits_node ?? inspect?.fits_node;
   const activeBlockers = (inspect?.blockers ?? []).filter((blocker) => {
     if (blocker.code === "insufficient_memory") return selectedFit === false;
+    // The family select below is the answer to "needs a family".
+    if (blocker.code === "family_required") return !family;
     if (blocker.code === "remote_code_approval_required") {
       return !(remoteCodeApproved && families?.find((f) => f.name === family)?.trust_remote_code);
     }
