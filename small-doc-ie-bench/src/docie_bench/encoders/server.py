@@ -50,6 +50,7 @@ from docie_bench.schemas.dynamic import (
     gliformer_model_from_json_schema,
     gliformer_records_plan,
 )
+from docie_bench.torch_compat import ensure_torch_jit_script
 
 logger = logging.getLogger("docie_bench.encoders.server")
 
@@ -587,6 +588,7 @@ def build_backend(model_id: str, kind: str = "auto", *, trust_remote_code: bool 
     is a prefix of the other, but ordering makes that independent of how the
     names read.
     """
+    ensure_torch_jit_script()
     from docie_bench.encoders.classification import (
         GliclassBackend,
         NliBackend,

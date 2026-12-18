@@ -182,6 +182,9 @@ class HfTransformersBackend:
         # on the vision class being present (a hard import would kill it too).
         image_text_cls = getattr(transformers, "AutoModelForImageTextToText", None)
 
+        from docie_bench.torch_compat import ensure_torch_jit_script
+
+        ensure_torch_jit_script()
         self.model_id = model_id
         self._torch = torch
         self._processor = None

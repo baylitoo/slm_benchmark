@@ -156,6 +156,9 @@ class SentenceTransformersMultiVectorBackend:
                 f"sentence-transformers {installed} has no MultiVectorEncoder"
             ) from exc
 
+        from docie_bench.torch_compat import ensure_torch_jit_script
+
+        ensure_torch_jit_script()
         self.model_id = model_id
         self._model = MultiVectorEncoder(model_id)
         # Bounded per-query-token average, not the unbounded raw MaxSim sum.
