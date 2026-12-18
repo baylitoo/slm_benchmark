@@ -332,10 +332,12 @@ _ENCODER_TASK = "document_type"
 
 @dataclass
 class EncoderClassifier:
-    """Zero-shot classification by a GLiNER2 encoder deployment.
+    """Zero-shot classification by an encoder deployment.
 
-    Uses the encoder server's ``tasks`` schema (GLiNER2 ``classify_text``);
-    its answer is a label, a list of labels, or ``{label, confidence}`` rows.
+    Sends both the GLiNER2 ``tasks`` schema (``classify_text``) and ``labels``,
+    which zero-shot classifiers (GLiClass, NLI) score instead; their answer is
+    ``classification`` rows, GLiNER2's is a label, a list of labels, or
+    ``{label, confidence}`` rows.
     """
 
     profile: ModelProfile
@@ -353,11 +355,15 @@ class EncoderClassifier:
                 "model": self.profile.model,
                 "messages": [{"role": "user", "content": text[:MAX_MODEL_CHARS]}],
                 "tasks": {_ENCODER_TASK: {"labels": names, "multi_label": multi_label}},
+                "labels": names,
             },
         )
         payload = completion.get("docie_encoder")
         if not isinstance(payload, dict):
             payload = _content_json(completion)
+        rows_scored = payload.get("classification") if isinstance(payload, dict) else None
+        if isinstance(rows_scored, list):
+            return _ranked(labels, _scores_by_name(names, rows_scored, key="score"))
         moderation = payload.get("moderation") if isinstance(payload, dict) else None
         if not isinstance(moderation, dict) or _ENCODER_TASK not in moderation:
             raise ClassifierError(
@@ -365,22 +371,26 @@ class EncoderClassifier:
             )
         answer = moderation[_ENCODER_TASK]
         rows = answer if isinstance(answer, list) else [answer]
-        by_folded = {normalize(name): name for name in names}
-        scores: dict[str, float] = {}
-        for row in rows:
-            label, confidence = (
-                (row.get("label"), row.get("confidence", 1.0))
-                if isinstance(row, dict)
-                else (row, 1.0)
-            )
-            name = by_folded.get(normalize(str(label or "")))
-            if name is None:
-                continue
-            try:
-                scores[name] = min(max(float(confidence), 0.0), 1.0)
-            except (TypeError, ValueError):
-                scores[name] = 1.0
-        return _ranked(labels, scores)
+        return _ranked(labels, _scores_by_name(names, rows, key="confidence"))
+
+
+def _scores_by_name(names: Sequence[str], rows: Sequence[Any], *, key: str) -> dict[str, float]:
+    """Encoder answer rows (a bare label or ``{label, <key>}``) keyed by the
+    requested label they name, scores clamped to [0, 1]."""
+    by_folded = {normalize(name): name for name in names}
+    scores: dict[str, float] = {}
+    for row in rows:
+        label, score = (
+            (row.get("label"), row.get(key, 1.0)) if isinstance(row, dict) else (row, 1.0)
+        )
+        name = by_folded.get(normalize(str(label or "")))
+        if name is None:
+            continue
+        try:
+            scores[name] = min(max(float(score), 0.0), 1.0)
+        except (TypeError, ValueError):
+            scores[name] = 1.0
+    return scores
 
 
 _SCHEMA_ENFORCING_STYLES = {"openai_json_schema", "llamacpp_schema"}

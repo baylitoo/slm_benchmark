@@ -1112,7 +1112,7 @@ class EncoderRuntime(RuntimeAdapter):
                     "Vela needs torch and transformers on the serving node; set "
                     f"{VELA_EXECUTABLE_ENV} to an environment that has them"
                 )
-        elif backend in {"classifier", "sequence_classification"}:
+        elif backend in {"classifier", "sequence_classification", "nli"}:
             if importlib.util.find_spec("transformers") is None:
                 missing = (
                     "transformers is not installed on the serving node "
