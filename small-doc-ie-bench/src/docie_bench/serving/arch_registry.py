@@ -598,13 +598,15 @@ def resolve_family(
     # Vela packages carry the decision-model tag but no GGUF: the decision
     # branch below would call them unservable. Never "supported": serving one
     # executes the repo's Python, so the operator confirms the family.
+    # Supported, not needs_family: the inspector's remote-code blocker (the
+    # repo's config.json has auto_map) is the explicit approval step.
     if _is_vela(signals, has_gguf=has_gguf):
         return SupportVerdict(
-            "needs_family",
+            "supported",
             "encoder_vela",
             "Vela decision encoder → encoder_vela (/v1/systemone: choice, yes/no and "
             "spans). Loading it runs the repo's own Python on the serving node "
-            "(trust_remote_code); confirm only if you trust that code.",
+            "(trust_remote_code); approve it only if you trust that code.",
         )
 
     # Text classifiers share encoder backbones with decision models and, for

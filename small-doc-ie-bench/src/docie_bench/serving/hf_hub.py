@@ -1093,8 +1093,8 @@ async def inspect_repo(
             else "transformers_trust_remote_code"
         )
         recommendations.append(
-            f"Review the repository code, then explicitly select {trusted_family} "
-            "only if it is trusted."
+            f"Review the repository code; seed it with the {trusted_family} family and "
+            "approve the code only if you trust it."
         )
     if recommended_quant:
         recommendations.append(

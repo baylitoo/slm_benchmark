@@ -53,13 +53,13 @@ class FakeEngine:
         return ANSWER
 
 
-def test_vela_repo_needs_a_confirmed_family_never_supported() -> None:
+def test_vela_repo_resolves_to_its_family_and_names_the_trust_step() -> None:
     verdict = resolve_family(
         "ultrabert", has_gguf=False, has_safetensors=True, has_mmproj=False,
         repo_id="vllm-sr/vela3.1-pico-150m", tags=VELA_TAGS,
         pipeline_tag="zero-shot-classification", architectures=("UltrabertModel",),
     )
-    assert (verdict.verdict, verdict.family) == ("needs_family", "encoder_vela")
+    assert (verdict.verdict, verdict.family) == ("supported", "encoder_vela")
     assert "trust_remote_code" in verdict.reason
 
 
