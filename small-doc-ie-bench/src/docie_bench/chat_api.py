@@ -32,7 +32,7 @@ from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, PlainTextResponse, Response, StreamingResponse
 from fastapi.routing import APIRoute
-from pydantic import BaseModel, ConfigDict, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from docie_bench import authz
 from docie_bench.agents.api import (
@@ -45,6 +45,7 @@ from docie_bench.audio import (
     audio_length,
     prepare_audio,
     read_audio_upload,
+    wav_seconds,
 )
 from docie_bench.inngest.serving_api import trigger_deployment_load
 from docie_bench.llm.model_profiles import ModelProfile
@@ -1529,6 +1530,127 @@ async def rerank(request: Request, tenant: TenantParam) -> Any:
 
 
 _TRANSCRIPTION_FORMATS = frozenset({"json", "text"})
+# OpenAI caps speech input at 4096 characters; the upstream generates at most
+# its frame limit (about 40 s for LFM3-Audio) per request anyway.
+_SPEECH_MAX_CHARS = 4096
+_SPEECH_FORMATS = frozenset({"wav", "pcm"})
+# OpenAI's built-in voice names: llama-server rejects them for a model with
+# predefined voices, so they mean "the model's default voice" here.
+_OPENAI_VOICES = frozenset({
+    "alloy", "ash", "ballad", "coral", "echo", "fable", "nova", "onyx", "sage", "shimmer",
+    "verse",
+})
+
+
+class SpeechRequest(BaseModel):
+    model: str = ""
+    input: str = Field(default="", max_length=_SPEECH_MAX_CHARS)
+    voice: str | None = None
+    response_format: str = "wav"
+    speed: float | None = Field(default=None, gt=0, le=4)
+    #: Not in the OpenAI API: the spoken language (ISO code, e.g. "nl").
+    language: str | None = Field(default=None, min_length=2, max_length=16)
+
+
+@router.post("/v1/audio/speech")
+async def audio_speech(tenant: TenantParam, body: SpeechRequest) -> Any:
+    """OpenAI text-to-speech over a ``speech`` deployment.
+
+    JSON ``model`` + ``input``; optional ``voice`` (the model's own voices,
+    e.g. ``female``/``male``; OpenAI names fall back to the default voice),
+    ``response_format`` (``wav`` or ``pcm``), ``speed`` and ``language``.
+    Forwarded to the upstream llama-server's ``/audio/speech``; the audio is
+    returned as is, at the model's own sample rate. Nothing is kept.
+    """
+    if not authz.decide(tenant, "inference:execute", legacy=True):
+        return openai_error(
+            "requires the inference:execute permission",
+            status_code=403,
+            error_type="permission_denied",
+        )
+    if not body.model:
+        return openai_error(
+            "missing required 'model' field (a speech deployment)",
+            status_code=400,
+            error_type="invalid_request_error",
+        )
+    if not body.input.strip():
+        return openai_error(
+            "'input' is empty", status_code=400, error_type="invalid_request_error"
+        )
+    if body.response_format not in _SPEECH_FORMATS:
+        return openai_error(
+            f"response_format {body.response_format!r} is not supported; use one of "
+            f"{', '.join(sorted(_SPEECH_FORMATS))}",
+            status_code=400,
+            error_type="invalid_request_error",
+        )
+    resolved = await _resolve_or_error(body.model)
+    if isinstance(resolved, JSONResponse):
+        return resolved
+    profile = resolved
+
+    payload: dict[str, Any] = {
+        "model": profile.model,
+        "input": body.input,
+        "response_format": body.response_format,
+    }
+    if body.voice and body.voice.lower() not in _OPENAI_VOICES:
+        payload["voice"] = body.voice
+    if body.speed is not None and body.speed != 1.0:
+        payload["speed"] = body.speed
+    if body.language:
+        payload["lang"] = body.language
+    client: httpx.AsyncClient = _client()
+    started = time.perf_counter()
+    outcome: dict[str, Any] | JSONResponse
+    audio: bytes = b""
+    content_type = "audio/wav"
+    try:
+        upstream = await client.post(
+            f"{profile.base_url}/audio/speech",
+            json=payload,
+            headers={"Authorization": f"Bearer {profile.api_key}"},
+            timeout=profile.timeout_seconds,
+        )
+    except httpx.RequestError as exc:
+        outcome = openai_error(
+            f"upstream {profile.base_url} is unreachable: {exc}",
+            status_code=502,
+            error_type="upstream_unavailable",
+        )
+    else:
+        if upstream.status_code >= 400:
+            outcome = _speech_error(upstream)
+        else:
+            outcome = {}
+            audio = upstream.content
+            content_type = upstream.headers.get("content-type", content_type)
+    _record_usage_outcome(
+        profile.name,
+        "speak",
+        tenant.tenant_id,
+        started,
+        outcome,
+        tenant.api_key_id,
+        audio_seconds=wav_seconds(audio) if body.response_format == "wav" else None,
+    )
+    if isinstance(outcome, JSONResponse):
+        return outcome
+    recency.stamp_served_profile(profile.name)
+    return Response(content=audio, media_type=content_type)
+
+
+def _speech_error(upstream: httpx.Response) -> JSONResponse:
+    try:
+        detail = upstream.json().get("error", {}).get("message")
+    except ValueError:
+        detail = None
+    return openai_error(
+        f"the speech model refused the request: {detail or upstream.text[:300]}",
+        status_code=400 if upstream.status_code < 500 else 502,
+        error_type="invalid_request_error" if upstream.status_code < 500 else "upstream_error",
+    )
 
 
 @router.post("/v1/audio/transcriptions")

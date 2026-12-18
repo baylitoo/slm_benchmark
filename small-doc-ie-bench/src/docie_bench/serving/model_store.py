@@ -111,6 +111,9 @@ class FamilyContract:
     # Speech-to-text: a GGUF plus its audio mmproj, answered by llama-server on
     # /v1/audio/transcriptions — never chat/extraction.
     transcription: bool = False
+    # Text-to-speech: a GGUF plus a projector that generates audio, answered by
+    # llama-server on /v1/audio/speech -- never chat/extraction.
+    speech: bool = False
     # An analyzer (encoder) family: a transformers/safetensors checkpoint served
     # by the ENCODER runtime (docie encoder), NOT llama.cpp. Stored as a
     # directory snapshot rather than a single GGUF, and typed "encoder".
@@ -507,6 +510,19 @@ FAMILIES: dict[str, FamilyContract] = {
         needs_mmproj=True,
         transcription=True,
         default_timeout_seconds=600.0,
+        ollama_faithful=False,
+    ),
+    # Text-to-speech GGUFs served by llama-server's mtmd audio generation
+    # (LiquidAI/LFM3-Audio-2B-GGUF: fr/en/nl among 19 languages, voices
+    # "female"/"male"). The mmproj holds the depthformer and codec decoder.
+    "speech": FamilyContract(
+        name="speech",
+        template_delivery=TemplateDelivery.OPENAI_JSON_SCHEMA,  # unused on the audio path
+        response_format_style="none",
+        prompt_profile="strict_extraction_v1",
+        needs_mmproj=True,
+        speech=True,
+        default_timeout_seconds=300.0,
         ollama_faithful=False,
     ),
     # Decision models (Laya, Julia-1, Kev, lev, lfm2-d1, ...): an encoder or

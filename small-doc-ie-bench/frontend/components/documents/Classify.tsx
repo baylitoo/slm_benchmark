@@ -23,11 +23,11 @@ import {
 import {
   deploymentModelType,
   fileToBase64,
-  decisionDeploymentNames,
   getDeployments,
   getStore,
   isLiveDeployment,
   renderDocument,
+  withoutNonChatModels,
 } from "@/lib/api";
 import {
   classifyDocument,
@@ -98,13 +98,8 @@ export function Classify({ active: _active }: { active: boolean }) {
 
   const models = useMemo(() => {
     const wanted = backend === "encoder" ? "encoder" : "chat";
-    const decisionNames = decisionDeploymentNames(store.data);
-    return (deployments.data ?? [])
-      .filter(
-        (r) =>
-          isLiveDeployment(r) &&
-          deploymentModelType(r, undefined, undefined, decisionNames) === wanted,
-      )
+    return withoutNonChatModels(deployments.data ?? [], store.data)
+      .filter((r) => isLiveDeployment(r) && deploymentModelType(r) === wanted)
       .map((r) => r.spec?.name)
       .filter((name): name is string => !!name);
   }, [deployments.data, store.data, backend]);

@@ -10,7 +10,7 @@ import {
   modelPickerOptions,
   rerankerDeploymentNames,
   selectableDeployments,
-  withoutDecisionModels,
+  withoutNonChatModels,
   type DeploymentRecord,
   type ModelFamily,
   type ModelPickerOption,
@@ -32,7 +32,7 @@ export function searchModelOptions(
 ): SearchModelOptions {
   const embeddingNames = embeddingDeploymentNames(store, families);
   const rerankerNames = rerankerDeploymentNames(store, families);
-  const usable = withoutDecisionModels(selectableDeployments(deployments ?? []), store);
+  const usable = withoutNonChatModels(selectableDeployments(deployments ?? []), store);
   const typeOf = (d: DeploymentRecord) =>
     deploymentModelType(
       { ...d, spec: { ...d.spec, name: d.replica_group || d.spec?.name } } as DeploymentRecord,

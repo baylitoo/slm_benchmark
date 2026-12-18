@@ -50,7 +50,7 @@ import {
   listSchemas,
   modelPickerOptions,
   selectableDeployments,
-  withoutDecisionModels,
+  withoutNonChatModels,
   testMcpServer,
   updateAgent,
   visionDeploymentNames,
@@ -692,7 +692,7 @@ export function CreateView({
   const chatPicker = useMemo(
     () =>
       modelPickerOptions(
-        withoutDecisionModels(selectableDeployments(deployments.data ?? []), store.data).filter(
+        withoutNonChatModels(selectableDeployments(deployments.data ?? []), store.data).filter(
           (d) => deploymentModelType(d) === "chat",
         ),
       ),
